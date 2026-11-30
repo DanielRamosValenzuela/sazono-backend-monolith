@@ -11,7 +11,7 @@ Cada adquirente se integra distinto, por eso hay un puerto y adaptadores interca
 ```
 CardTerminalPort { start, poll, cancel }   (application/ports/card-terminal.port.ts)
   SimulatedCardTerminalAdapter             (hecho)
-  MercadoPagoPointAdapter                  (fase 2: escrito y probado con respuestas simuladas; falta validar contra la API real)
+  MercadoPagoPointAdapter                  (fase 2: validado contra la API real con el dispositivo virtual)
   Getnet / Klap / Transbank                (fase 3: según lo que entregue cada adquirente)
   agente local en el PC de caja            (para serial/USB, mismo problema que la impresión)
 ```
@@ -101,11 +101,11 @@ Adaptador `infrastructure/mercado-pago-point.adapter.ts`, lógica pura en `domai
 - **Credenciales:** terminal con `config.testMode=true` usa `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` (token de prueba APP_USR del .env, nunca productivo). Sin modo de prueba usa el token OAuth de la cuenta de Mercado Pago conectada del restaurante, con cobro real. Los scopes de terminal ya están en la conexión OAuth actual.
 - **Dispositivo virtual de pruebas:** `NEWLAND_N950__SBX0000001`. Con token de prueba el estado se simula con `POST /v1/orders/{id}/events` (`status`: processed, failed, canceled, expired, refunded, action_required; opcional `payment_method_type`, `installments`, `payment_method_id`). Tarda hasta 10 s (40 s en action_required). No sirve para la medición de calidad de integración que Mercado Pago pide antes de producción: eso exige un terminal real.
 - Migración `20261201120000_card_terminal_mercado_pago_point` (valor nuevo del enum).
-- Estado: 19 pruebas unitarias con `fetch` simulado. **Sin validar contra la API real** hasta tener el token de prueba.
+- Estado: 19 pruebas unitarias con `fetch` simulado y 15 comprobaciones E2E contra la API real de Mercado Pago (aplicación Sazono Orders, token de prueba, dispositivo virtual `NEWLAND_N950__SBX0000001`): crear la orden, aprobar con crédito y con débito, rechazo, cancelar (la orden en `created` se cancela por API), expiración, ID de terminal obligatorio, config saneada y dos pagos registrados sin duplicar. Respuesta real de aprobación: marca `Visa`, `reference_id` como código de autorización, sin últimos 4 dígitos.
 
 ## 10. Pendiente
 
-- Validar Mercado Pago Point contra la API real con el dispositivo virtual (necesita `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN`); medición de calidad y salida a producción con un terminal real.
+- Mercado Pago Point: medición de calidad y salida a producción con un terminal real (el dispositivo virtual no sirve para eso); webhooks opcionales en lugar de consultar cada 4 s; probar el cobro real con la cuenta OAuth conectada del restaurante (hoy desconectada en QA).
 - Getnet, Klap, Transbank: sin documentación pública. Preguntar a cada adquirente por API o protocolo para integradores, modelo del terminal (Smart POS Android cambia el camino) y costo de habilitación.
 - Agente local para terminales serial o USB.
 - Cobro con terminal para cuentas de mesa y split desde el salón (hoy solo el mostrador tiene cobro manual en la UI).
