@@ -10,6 +10,7 @@ export type TerminalTarget = {
 
 export type TerminalChargeRequest = {
   chargeId: string;
+  restaurantId: string;
   totalAmount: number;
   currency: string;
   terminal: TerminalTarget;

@@ -135,5 +135,6 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
     JwtAuthGuard,
     ProfileTypeGuard,
   ],
+  exports: [RestaurantPaymentAccountRepository],
 })
 export class PaymentsModule {}

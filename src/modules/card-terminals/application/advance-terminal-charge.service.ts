@@ -23,7 +23,17 @@ import type {
   TerminalChargeRequest,
 } from './ports/card-terminal.port';
 
-export type ChargeWithTerminal = TerminalCharge & { terminal: CardTerminal };
+export type TerminalWithBranch = CardTerminal & {
+  branch: { restaurantId: string };
+};
+
+export type ChargeWithTerminal = TerminalCharge & {
+  terminal: TerminalWithBranch;
+};
+
+export const TERMINAL_INCLUDE = {
+  terminal: { include: { branch: { select: { restaurantId: true } } } },
+} as const;
 
 export type ApproveOptions = {
   from: TerminalChargeStatus[];
@@ -51,6 +61,7 @@ export function toTerminalRequest(
 
   return {
     chargeId: charge.id,
+    restaurantId: charge.terminal.branch.restaurantId,
     totalAmount: charge.amount.add(charge.tipAmount).toNumber(),
     currency: charge.currency,
     providerReference: charge.providerReference,
@@ -278,7 +289,7 @@ export class AdvanceTerminalChargeService {
   load(chargeId: string): Promise<ChargeWithTerminal | null> {
     return this.prisma.terminalCharge.findUnique({
       where: { id: chargeId },
-      include: { terminal: true },
+      include: TERMINAL_INCLUDE,
     });
   }
 

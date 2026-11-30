@@ -1527,6 +1527,7 @@ model PrintTicketCounter {
 
 enum CardTerminalAdapter {
   SIMULATED
+  MERCADO_PAGO_POINT
 }
 
 enum TerminalChargeStatus {

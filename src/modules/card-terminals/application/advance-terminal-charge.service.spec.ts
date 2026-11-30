@@ -21,7 +21,13 @@ function makeCharge(overrides: Overrides = {}) {
     expiresAt: new Date(Date.now() + 60_000),
     createdAt: new Date(),
     requestedByStaffId: 's1',
-    terminal: { id: 't1', externalId: null, config: {}, adapter: 'SIMULATED' },
+    terminal: {
+      id: 't1',
+      externalId: null,
+      config: {},
+      adapter: 'SIMULATED',
+      branch: { restaurantId: 'r1' },
+    },
     ...overrides,
   };
 }

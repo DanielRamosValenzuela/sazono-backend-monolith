@@ -28,6 +28,7 @@ import type {
 import {
   AdvanceTerminalChargeService,
   providerNameFor,
+  TERMINAL_INCLUDE,
   toTerminalRequest,
   type ChargeWithTerminal,
 } from './advance-terminal-charge.service';
@@ -431,7 +432,7 @@ export class TerminalChargesService {
   ): Promise<ChargeWithTerminal> {
     const charge = await this.prisma.terminalCharge.findFirst({
       where: { id: chargeId, branchId },
-      include: { terminal: true },
+      include: TERMINAL_INCLUDE,
     });
 
     if (!charge) {

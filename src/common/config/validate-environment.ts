@@ -360,6 +360,10 @@ class EnvironmentVariables {
   @IsBoolean()
   CARD_TERMINAL_WORKER_ENABLED = true;
 
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_POINT_TEST_ACCESS_TOKEN?: string;
+
   @Transform(({ value }) => toNumber(value, 4000))
   @IsInt()
   @Min(1000)

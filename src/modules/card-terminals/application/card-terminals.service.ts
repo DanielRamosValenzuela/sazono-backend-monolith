@@ -1,9 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Role, type CardTerminal } from '@prisma/client';
+import {
+  CardTerminalAdapter,
+  Prisma,
+  Role,
+  type CardTerminal,
+} from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -41,6 +47,31 @@ function mapTerminal(terminal: CardTerminal): CardTerminalResponse {
     config: terminal.config,
     active: terminal.active,
   };
+}
+
+const PRINT_OPTIONS = ['no_ticket', 'seller_ticket'];
+
+export function sanitizeTerminalConfig(
+  config: Record<string, unknown> | undefined,
+): Prisma.InputJsonObject {
+  const clean: Record<string, number | boolean | string> = {};
+
+  if (typeof config?.delayMs === 'number' && config.delayMs >= 0) {
+    clean.delayMs = Math.min(config.delayMs, 600_000);
+  }
+
+  if (typeof config?.testMode === 'boolean') {
+    clean.testMode = config.testMode;
+  }
+
+  if (
+    typeof config?.printOnTerminal === 'string' &&
+    PRINT_OPTIONS.includes(config.printOnTerminal)
+  ) {
+    clean.printOnTerminal = config.printOnTerminal;
+  }
+
+  return clean;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -88,6 +119,15 @@ export class CardTerminalsService {
     );
     const name = dto.name.trim();
 
+    if (
+      dto.adapter === CardTerminalAdapter.MERCADO_PAGO_POINT &&
+      !dto.externalId?.trim()
+    ) {
+      throw new BadRequestException(
+        'Indica el ID del terminal de Mercado Pago Point (por ejemplo NEWLAND_N950__SBX0000001).',
+      );
+    }
+
     try {
       const terminal = await this.prisma.$transaction(async (tx) => {
         const created = await tx.cardTerminal.create({
@@ -96,7 +136,7 @@ export class CardTerminalsService {
             name,
             adapter: dto.adapter,
             externalId: dto.externalId?.trim() || null,
-            config: (dto.config ?? {}) as Prisma.InputJsonValue,
+            config: sanitizeTerminalConfig(dto.config),
           },
         });
 
@@ -151,7 +191,7 @@ export class CardTerminalsService {
               ? { externalId: dto.externalId.trim() || null }
               : {}),
             ...(dto.config !== undefined
-              ? { config: dto.config as Prisma.InputJsonValue }
+              ? { config: sanitizeTerminalConfig(dto.config) }
               : {}),
             ...(dto.active !== undefined ? { active: dto.active } : {}),
           },

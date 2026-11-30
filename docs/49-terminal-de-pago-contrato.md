@@ -11,7 +11,7 @@ Cada adquirente se integra distinto, por eso hay un puerto y adaptadores interca
 ```
 CardTerminalPort { start, poll, cancel }   (application/ports/card-terminal.port.ts)
   SimulatedCardTerminalAdapter             (hecho)
-  MercadoPagoPointAdapter                  (fase 2: API en la nube)
+  MercadoPagoPointAdapter                  (fase 2: escrito y probado con respuestas simuladas; falta validar contra la API real)
   Getnet / Klap / Transbank                (fase 3: según lo que entregue cada adquirente)
   agente local en el PC de caja            (para serial/USB, mismo problema que la impresión)
 ```
@@ -91,9 +91,21 @@ Se crea desde `/admin/terminales`. En la caja (mesa virtual), "Tarjeta (terminal
 - E2E contra el backend local con la base de QA (32 comprobaciones): permisos, idempotencia y su reuso, doble cobro por cuenta y por terminal, monto sobre el saldo y decimales, aprobado, rechazado, cancelar, cancelación rechazada, vencimiento a `UNKNOWN`, bloqueo de nuevos cobros, resolución manual aprobada y no cobrada, número de operación duplicado, borrado y desactivación. Esta prueba detectó que el simulador permitía cancelar con el terminal sin respuesta (corregido).
 - Navegador: cobro desde la mesa virtual hasta "Pago aprobado".
 
-## 9. Pendiente
+## 9. Mercado Pago Point (fase 2)
 
-- Adaptador Mercado Pago Point (fase 2): `POST /v1/orders` con terminal en modo PDV, idempotencia y webhooks. Requiere un terminal Point real o cuenta de pruebas.
+Adaptador `infrastructure/mercado-pago-point.adapter.ts`, lógica pura en `domain/mercado-pago-point.ts`. Usa `fetch` directo a `api.mercadopago.com`.
+
+- **Enviar:** `POST /v1/orders` (`type: point`, `external_reference` = id del cobro, `expiration_time` desde el tiempo máximo, monto entero CLP, `config.point.terminal_id` = `externalId` del terminal, `print_on_terminal` `no_ticket` por defecto). `X-Idempotency-Key` = id del cobro. Un 4xx (por ejemplo `already_queued_order_for_terminal`) cuenta como no entregado; un 5xx o corte de red queda `UNKNOWN`.
+- **Consultar:** `GET /v1/orders/{id}`. `processed` aprueba (crédito o débito según `payment_method.type`, marca desde `payment_method.id`); `failed` rechaza; `canceled` y `expired` cancelan; `created`, `at_terminal` y `action_required` esperan. No usa webhooks: el conciliador consulta cada 4 s.
+- **Cancelar:** `POST /v1/orders/{id}/cancel`. Con la orden en `created` se cancela; si el terminal ya la tomó la API responde 4xx y se informa que hay que cancelar en el terminal.
+- **Credenciales:** terminal con `config.testMode=true` usa `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` (token de prueba APP_USR del .env, nunca productivo). Sin modo de prueba usa el token OAuth de la cuenta de Mercado Pago conectada del restaurante, con cobro real. Los scopes de terminal ya están en la conexión OAuth actual.
+- **Dispositivo virtual de pruebas:** `NEWLAND_N950__SBX0000001`. Con token de prueba el estado se simula con `POST /v1/orders/{id}/events` (`status`: processed, failed, canceled, expired, refunded, action_required; opcional `payment_method_type`, `installments`, `payment_method_id`). Tarda hasta 10 s (40 s en action_required). No sirve para la medición de calidad de integración que Mercado Pago pide antes de producción: eso exige un terminal real.
+- Migración `20261201120000_card_terminal_mercado_pago_point` (valor nuevo del enum).
+- Estado: 19 pruebas unitarias con `fetch` simulado. **Sin validar contra la API real** hasta tener el token de prueba.
+
+## 10. Pendiente
+
+- Validar Mercado Pago Point contra la API real con el dispositivo virtual (necesita `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN`); medición de calidad y salida a producción con un terminal real.
 - Getnet, Klap, Transbank: sin documentación pública. Preguntar a cada adquirente por API o protocolo para integradores, modelo del terminal (Smart POS Android cambia el camino) y costo de habilitación.
 - Agente local para terminales serial o USB.
 - Cobro con terminal para cuentas de mesa y split desde el salón (hoy solo el mostrador tiene cobro manual en la UI).
