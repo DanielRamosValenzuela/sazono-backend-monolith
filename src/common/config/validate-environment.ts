@@ -356,6 +356,25 @@ class EnvironmentVariables {
   @IsBoolean()
   PRINTING_WORKER_ENABLED = true;
 
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  CARD_TERMINAL_WORKER_ENABLED = true;
+
+  @Transform(({ value }) => toNumber(value, 4000))
+  @IsInt()
+  @Min(1000)
+  CARD_TERMINAL_WORKER_INTERVAL_MS = 4000;
+
+  @Transform(({ value }) => toNumber(value, 120))
+  @IsInt()
+  @Min(20)
+  CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS = 120;
+
+  @Transform(({ value }) => toNumber(value, 4000))
+  @IsInt()
+  @Min(0)
+  CARD_TERMINAL_SIMULATOR_DELAY_MS = 4000;
+
   @Transform(({ value }) => toNumber(value, 2000))
   @IsInt()
   @Min(500)

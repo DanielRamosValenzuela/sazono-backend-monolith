@@ -277,6 +277,8 @@ model Branch {
   printers            Printer[]
   printDevices        PrintDevice[]
   printJobs           PrintJob[]
+  cardTerminals       CardTerminal[]
+  terminalCharges     TerminalCharge[]
   billSequence        Int                   @default(0) @map("bill_sequence")
   createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -664,6 +666,7 @@ model Bill {
   billItems             BillItem[]
   billSplits            BillSplit[]
   payments              Payment[]
+  terminalCharges       TerminalCharge[]
   paymentAttempts       PaymentAttempt[]
   refunds               Refund[]
   taxDocuments          TaxDocument[]
@@ -1520,4 +1523,75 @@ model PrintTicketCounter {
 
   @@id([preparationStationId, businessDate])
   @@map("print_ticket_counters")
+}
+
+enum CardTerminalAdapter {
+  SIMULATED
+}
+
+enum TerminalChargeStatus {
+  PENDING
+  SENT
+  APPROVED
+  DECLINED
+  CANCELLED
+  EXPIRED
+  UNKNOWN
+}
+
+model CardTerminal {
+  id         String              @id @default(uuid()) @db.Uuid
+  branchId   String              @map("branch_id") @db.Uuid
+  name       String
+  adapter    CardTerminalAdapter
+  externalId String?             @map("external_id")
+  config     Json                @default("{}")
+  active     Boolean             @default(true)
+  lastSeenAt DateTime?           @map("last_seen_at") @db.Timestamptz(3)
+  branch     Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  charges    TerminalCharge[]
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([branchId, name])
+  @@index([branchId, active])
+  @@map("card_terminals")
+}
+
+model TerminalCharge {
+  id                 String               @id @default(uuid()) @db.Uuid
+  branchId           String               @map("branch_id") @db.Uuid
+  billId             String               @map("bill_id") @db.Uuid
+  terminalId         String               @map("terminal_id") @db.Uuid
+  idempotencyKey     String               @map("idempotency_key")
+  amount             Decimal              @db.Decimal(12, 2)
+  tipAmount          Decimal              @default(0) @map("tip_amount") @db.Decimal(12, 2)
+  currency           String               @default("CLP")
+  status             TerminalChargeStatus @default(PENDING)
+  providerReference  String?              @map("provider_reference")
+  authorizationCode  String?              @map("authorization_code")
+  cardBrand          String?              @map("card_brand")
+  cardLast4          String?              @map("card_last4")
+  paymentMethod      PaymentMethod?       @map("payment_method")
+  failureReason      String?              @map("failure_reason")
+  manualResolution   Boolean              @default(false) @map("manual_resolution")
+  resolutionNote     String?              @map("resolution_note")
+  requestedByStaffId String?              @map("requested_by_staff_id") @db.Uuid
+  resolvedByStaffId  String?              @map("resolved_by_staff_id") @db.Uuid
+  paymentId          String?              @unique @map("payment_id") @db.Uuid
+  sentAt             DateTime?            @map("sent_at") @db.Timestamptz(3)
+  expiresAt          DateTime?            @map("expires_at") @db.Timestamptz(3)
+  completedAt        DateTime?            @map("completed_at") @db.Timestamptz(3)
+  branch             Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  bill               Bill                 @relation(fields: [billId], references: [id], onDelete: Cascade)
+  terminal           CardTerminal         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([branchId, idempotencyKey])
+  @@index([billId])
+  @@index([terminalId, status])
+  @@index([status, expiresAt])
+  @@index([branchId, createdAt])
+  @@map("terminal_charges")
 }

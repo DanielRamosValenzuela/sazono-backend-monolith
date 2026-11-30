@@ -29,6 +29,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { TaxDocumentsModule } from './modules/tax-documents/tax-documents.module';
+import { CardTerminalsModule } from './modules/card-terminals/card-terminals.module';
 import { PrintingModule } from './modules/printing/printing.module';
 import { PlatformBillingModule } from './modules/platform-billing/platform-billing.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -93,6 +94,7 @@ import { StaffModule } from './modules/staff/staff.module';
     BillingModule,
     TaxDocumentsModule,
     PrintingModule,
+    CardTerminalsModule,
     PaymentsModule,
     CashModule,
     PlatformBillingModule,
