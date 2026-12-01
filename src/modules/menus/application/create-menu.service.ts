@@ -2,7 +2,7 @@
 import { Role, MenuStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { mapMenuListItem } from './menu-mapper';
+import { MENU_COUNTS_INCLUDE, mapMenuListItem } from './menu-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   CreateMenuDto,
@@ -42,13 +42,7 @@ export class CreateMenuService {
           status: MenuStatus.DRAFT,
           version: (latestMenu?.version ?? 0) + 1,
         },
-        include: {
-          categories: {
-            include: {
-              items: true,
-            },
-          },
-        },
+        include: MENU_COUNTS_INCLUDE,
       });
     });
 

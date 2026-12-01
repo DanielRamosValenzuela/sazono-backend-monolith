@@ -2,7 +2,7 @@
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { mapMenuListItem } from './menu-mapper';
+import { MENU_COUNTS_INCLUDE, mapMenuListItem } from './menu-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   ListMenusQueryDto,
@@ -35,13 +35,7 @@ export class ListMenusService {
         where: {
           branchId: query.branchId,
         },
-        include: {
-          categories: {
-            include: {
-              items: true,
-            },
-          },
-        },
+        include: MENU_COUNTS_INCLUDE,
         orderBy: [{ version: 'desc' }],
       }),
     ]);
