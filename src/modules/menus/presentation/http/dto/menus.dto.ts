@@ -808,3 +808,20 @@ export class UpsertItemTranslationDto {
   @MaxLength(1000)
   description?: string;
 }
+
+export class UpdateAvailabilityDto {
+  @ApiProperty({
+    description:
+      'false marca el item o la opcion como agotado; true la reactiva.',
+  })
+  @IsBoolean()
+  isAvailable!: boolean;
+}
+
+export class MenuItemAvailabilityResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  menuItemId!: string;
+
+  @ApiProperty()
+  isAvailable!: boolean;
+}

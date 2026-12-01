@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -24,8 +25,10 @@ import { ReorderMenuItemsService } from './application/reorder-menu-items.servic
 import { SetMenuItemModifierGroupsService } from './application/set-menu-item-modifier-groups.service';
 import { UpdateMenuService } from './application/update-menu.service';
 import { UpdateMenuCategoryService } from './application/update-menu-category.service';
+import { UpdateMenuItemAvailabilityService } from './application/update-menu-item-availability.service';
 import { UpdateMenuItemService } from './application/update-menu-item.service';
 import { UpdateModifierGroupService } from './application/update-modifier-group.service';
+import { UpdateModifierOptionAvailabilityService } from './application/update-modifier-option-availability.service';
 import { UpdateModifierOptionService } from './application/update-modifier-option.service';
 import { UpdatePreparationStationService } from './application/update-preparation-station.service';
 import { UploadModifierOptionImageService } from './application/upload-modifier-option-image.service';
@@ -36,7 +39,7 @@ import { MenusController } from './presentation/http/menus.controller';
 import { QrMenuController } from './presentation/http/qr-menu.controller';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AuditModule],
   controllers: [MenusController, QrMenuController],
   providers: [
     CreatePreparationStationService,
@@ -51,11 +54,13 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     CreateMenuItemService,
     UpdateMenuCategoryService,
     UpdateMenuItemService,
+    UpdateMenuItemAvailabilityService,
     CreateModifierGroupService,
     UpdateModifierGroupService,
     ListModifierGroupsService,
     CreateModifierOptionService,
     UpdateModifierOptionService,
+    UpdateModifierOptionAvailabilityService,
     SetMenuItemModifierGroupsService,
     ReorderMenuCategoriesService,
     ReorderMenuItemsService,

@@ -20,3 +20,6 @@ export const MENU_AVAILABILITY_ROLES: Role[] = [
   Role.KITCHEN,
   Role.BAR,
 ];
+
+export const pickAvailabilityActorRole = (roles: Role[]): Role | null =>
+  MENU_AVAILABILITY_ROLES.find((role) => roles.includes(role)) ?? null;

@@ -51,8 +51,10 @@ import { ReorderMenuCategoriesService } from '../../application/reorder-menu-cat
 import { ReorderMenuItemsService } from '../../application/reorder-menu-items.service';
 import { UpdateMenuService } from '../../application/update-menu.service';
 import { UpdateMenuCategoryService } from '../../application/update-menu-category.service';
+import { UpdateMenuItemAvailabilityService } from '../../application/update-menu-item-availability.service';
 import { UpdateMenuItemService } from '../../application/update-menu-item.service';
 import { UpdateModifierGroupService } from '../../application/update-modifier-group.service';
+import { UpdateModifierOptionAvailabilityService } from '../../application/update-modifier-option-availability.service';
 import { UpdateModifierOptionService } from '../../application/update-modifier-option.service';
 import { UploadModifierOptionImageService } from '../../application/upload-modifier-option-image.service';
 import { UploadMenuItemImageService } from '../../application/upload-menu-item-image.service';
@@ -72,6 +74,7 @@ import {
   MenuCategoryResponseDto,
   MenuDetailResponseDto,
   PublishMenuResponseDto,
+  MenuItemAvailabilityResponseDto,
   MenuItemResponseDto,
   MenuListItemResponseDto,
   ModifierGroupResponseDto,
@@ -80,6 +83,7 @@ import {
   ReorderMenuCategoriesDto,
   ReorderMenuItemsDto,
   SetMenuItemModifierGroupsDto,
+  UpdateAvailabilityDto,
   UpdateMenuCategoryDto,
   UpdateMenuDto,
   UpdateMenuItemDto,
@@ -106,11 +110,13 @@ export class MenusController {
     private readonly createMenuItemService: CreateMenuItemService,
     private readonly updateMenuCategoryService: UpdateMenuCategoryService,
     private readonly updateMenuItemService: UpdateMenuItemService,
+    private readonly updateMenuItemAvailabilityService: UpdateMenuItemAvailabilityService,
     private readonly createModifierGroupService: CreateModifierGroupService,
     private readonly updateModifierGroupService: UpdateModifierGroupService,
     private readonly listModifierGroupsService: ListModifierGroupsService,
     private readonly createModifierOptionService: CreateModifierOptionService,
     private readonly updateModifierOptionService: UpdateModifierOptionService,
+    private readonly updateModifierOptionAvailabilityService: UpdateModifierOptionAvailabilityService,
     private readonly setMenuItemModifierGroupsService: SetMenuItemModifierGroupsService,
     private readonly reorderMenuCategoriesService: ReorderMenuCategoriesService,
     private readonly reorderMenuItemsService: ReorderMenuItemsService,
@@ -336,6 +342,25 @@ export class MenusController {
     return this.updateMenuItemService.execute(authUser, menuItemId, dto);
   }
 
+  @Patch('items/:menuItemId/availability')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Marca un item como agotado o lo reactiva, tambien sobre la carta publicada. ADMIN, SUPERVISOR, CASHIER, KITCHEN y BAR.',
+  })
+  updateMenuItemAvailability(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+    @Body() dto: UpdateAvailabilityDto,
+  ): Promise<MenuItemAvailabilityResponseDto> {
+    return this.updateMenuItemAvailabilityService.execute(
+      authUser,
+      menuItemId,
+      dto,
+    );
+  }
+
   @Post('modifier-groups')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -400,6 +425,25 @@ export class MenusController {
     @Body() dto: UpdateModifierOptionDto,
   ): Promise<ModifierOptionResponseDto> {
     return this.updateModifierOptionService.execute(
+      authUser,
+      modifierOptionId,
+      dto,
+    );
+  }
+
+  @Patch('modifier-options/:modifierOptionId/availability')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Marca una opcion de modificador como agotada o la reactiva. ADMIN, SUPERVISOR, CASHIER, KITCHEN y BAR.',
+  })
+  updateModifierOptionAvailability(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+    @Body() dto: UpdateAvailabilityDto,
+  ): Promise<ModifierOptionResponseDto> {
+    return this.updateModifierOptionAvailabilityService.execute(
       authUser,
       modifierOptionId,
       dto,
