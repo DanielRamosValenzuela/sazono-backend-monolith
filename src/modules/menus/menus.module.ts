@@ -12,6 +12,7 @@ import { DeleteMenuService } from './application/delete-menu.service';
 import { DuplicateMenuService } from './application/duplicate-menu.service';
 import { GetMenuDetailService } from './application/get-menu-detail.service';
 import { GetPublishedMenuByQrService } from './application/get-published-menu-by-qr.service';
+import { GetPublishedMenuForStaffService } from './application/get-published-menu-for-staff.service';
 import { ListMenusService } from './application/list-menus.service';
 import { ListModifierGroupsService } from './application/list-modifier-groups.service';
 import { ListPreparationStationsService } from './application/list-preparation-stations.service';
@@ -45,6 +46,7 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     ListMenusService,
     GetMenuDetailService,
     GetPublishedMenuByQrService,
+    GetPublishedMenuForStaffService,
     CreateMenuCategoryService,
     CreateMenuItemService,
     UpdateMenuCategoryService,

@@ -38,6 +38,7 @@ import { CreatePreparationStationService } from '../../application/create-prepar
 import { DeleteMenuService } from '../../application/delete-menu.service';
 import { DuplicateMenuService } from '../../application/duplicate-menu.service';
 import { GetMenuDetailService } from '../../application/get-menu-detail.service';
+import { GetPublishedMenuForStaffService } from '../../application/get-published-menu-for-staff.service';
 import { ListMenusService } from '../../application/list-menus.service';
 import { ListModifierGroupsService } from '../../application/list-modifier-groups.service';
 import { ListPreparationStationsService } from '../../application/list-preparation-stations.service';
@@ -100,6 +101,7 @@ export class MenusController {
     private readonly createMenuService: CreateMenuService,
     private readonly listMenusService: ListMenusService,
     private readonly getMenuDetailService: GetMenuDetailService,
+    private readonly getPublishedMenuForStaffService: GetPublishedMenuForStaffService,
     private readonly createMenuCategoryService: CreateMenuCategoryService,
     private readonly createMenuItemService: CreateMenuItemService,
     private readonly updateMenuCategoryService: UpdateMenuCategoryService,
@@ -207,6 +209,20 @@ export class MenusController {
     @Query() query: ListModifierGroupsQueryDto,
   ): Promise<ModifierGroupResponseDto[]> {
     return this.listModifierGroupsService.execute(authUser, query);
+  }
+
+  @Get('published')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Retorna la carta publicada de la sucursal para tomar pedidos (todos los roles operativos), incluyendo items agotados.',
+  })
+  getPublishedMenuForStaff(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Query() query: ListMenusQueryDto,
+  ): Promise<MenuDetailResponseDto> {
+    return this.getPublishedMenuForStaffService.execute(authUser, query);
   }
 
   @Get(':menuId')
