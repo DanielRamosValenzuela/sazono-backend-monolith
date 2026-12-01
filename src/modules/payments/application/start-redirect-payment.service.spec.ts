@@ -40,6 +40,7 @@ describe('StartRedirectPaymentService', () => {
   const resolveAvailableMock = jest.fn();
   const paymentGatewayResolver: PaymentGatewayResolverPort = {
     resolveAvailable: resolveAvailableMock,
+    hasConnectedAccount: jest.fn().mockResolvedValue(false),
   };
 
   const failPaymentService = new FailPaymentService();

@@ -70,6 +70,7 @@ describe('PayQrOrderService', () => {
   const resolveAvailableMock = jest.fn().mockResolvedValue([]);
   const paymentGatewayResolver: PaymentGatewayResolverPort = {
     resolveAvailable: resolveAvailableMock,
+    hasConnectedAccount: jest.fn().mockResolvedValue(false),
   };
   const mercadoPagoConfig = {
     qrGatewayRequired: false,

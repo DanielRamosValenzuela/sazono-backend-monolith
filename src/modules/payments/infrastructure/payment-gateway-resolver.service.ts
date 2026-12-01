@@ -20,6 +20,15 @@ export class PaymentGatewayResolverService implements PaymentGatewayResolverPort
     private readonly paymentGatewayRegistry: PaymentGatewayRegistry,
   ) {}
 
+  async hasConnectedAccount(restaurantId: string): Promise<boolean> {
+    const accounts =
+      await this.restaurantPaymentAccountRepository.findConnectedByRestaurant(
+        restaurantId,
+      );
+
+    return accounts.length > 0;
+  }
+
   async resolveAvailable(
     restaurantId: string,
   ): Promise<ResolvedPaymentGateway[]> {

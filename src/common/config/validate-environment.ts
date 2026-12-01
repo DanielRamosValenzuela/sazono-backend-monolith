@@ -215,9 +215,9 @@ class EnvironmentVariables {
   @IsString()
   PAYMENTS_OAUTH_UI_RETURN_URL?: string;
 
-  @Transform(({ value }) => toBoolean(value, false))
+  @Transform(({ value }) => toBoolean(value, true))
   @IsBoolean()
-  PAYMENTS_QR_GATEWAY_REQUIRED = false;
+  PAYMENTS_QR_GATEWAY_REQUIRED = true;
 
   @Transform(({ value }) => toNumber(value, 0))
   @IsInt()

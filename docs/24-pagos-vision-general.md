@@ -69,9 +69,9 @@ para el form-POST):
 | Pago de participante de split | `POST split-participants/:token/pay` | `POST split-participants/:token/pay/redirect` | `pay-bill-split-participant` / `startForSplitParticipant` |
 
 Si falta la cuenta conectada, el checkout, o si el cliente no elige ninguna
-opcion `redirect`, el cobro cae al mismo registro offline de siempre — salvo
-que `PAYMENTS_QR_GATEWAY_REQUIRED=true`, en cuyo caso se rechaza en vez de
-aprobar sin cobro real. Ver doc 12 para las reglas de negocio de cada flujo
+opcion `redirect`, el cobro se rechaza en vez de aprobarse sin cobro real. Solo
+un restaurante sin ninguna cuenta conectada cae al registro offline, y unicamente
+con `PAYMENTS_QR_GATEWAY_REQUIRED=false`. Ver doc 12 para las reglas de negocio de cada flujo
 y doc 21/22 para el detalle de cada pasarela.
 
 ## Que esta activo hoy vs inactivo por configuracion
@@ -84,7 +84,7 @@ modo offline (`STAFF_OFFLINE` siempre; `QR_ONLINE` cae a registro manual).
 |---|---|---|
 | `MERCADOPAGO_ENABLED` | `false` | `PaymentAccountsController` sigue registrado, pero generar una `authorization-url` falla con `503` claro. El arranque nunca se rompe |
 | `TRANSBANK_ENABLED` | `false` | Los endpoints `payment-accounts/transbank/*` fallan con `503` claro. `ReconcileTransbankPaymentsScheduler` nunca se registra (no hay job corriendo) |
-| `PAYMENTS_QR_GATEWAY_REQUIRED` | `false` | Un pago QR sin cuenta conectada (o checkout incompleto) cae silenciosamente a registro offline en vez de rechazarse. Con `true`, se rechaza en vez de aprobar sin cobro real |
+| `PAYMENTS_QR_GATEWAY_REQUIRED` | `true` | Un pago QR sin cuenta conectada (o checkout incompleto) se rechaza en vez de aprobar sin cobro real. Con `false` (solo QA/demo) un restaurante SIN pasarela registra el pago offline; un restaurante con cuenta conectada se rechaza siempre. En produccion con `false` el arranque emite una advertencia |
 | `PAYMENTS_APPLICATION_FEE_BPS` | `0` | Sazono no cobra comision de plataforma sobre ningun cobro (campo reservado en el puerto, nunca enviado al proveedor todavia) |
 | `PAYMENTS_ENCRYPTION_KEY` | vacia | Obligatoria si `MERCADOPAGO_ENABLED=true` (cifra `accessToken`/`refreshToken` en reposo); Transbank no la necesita (no guarda secretos por restaurante) |
 
@@ -196,10 +196,10 @@ para tener el panorama completo.
    envian todavia; Sazono no cobra comision de plataforma.
 4. **Sin reembolsos ni anulaciones** con impacto financiero sobre ordenes o
    pagos ya aprobados, en ninguno de los dos proveedores.
-5. **`PAYMENTS_QR_GATEWAY_REQUIRED=false` por default**: un pago QR sin
-   pasarela conectada (o checkout incompleto) cae silenciosamente a registro
-   offline en vez de rechazarse — "aprobado" no siempre significa "el dinero
-   paso de verdad por una pasarela real" a menos que se active esta bandera.
+5. **`PAYMENTS_QR_GATEWAY_REQUIRED=true` por default**: un pago QR sin
+   pasarela conectada (o checkout incompleto) se rechaza. Un restaurante sin
+   pasarela no puede tomar pagos por QR hasta conectar una; con `false` (QA)
+   se registra offline sin cobro real.
 
 ## Referencias
 

@@ -64,7 +64,9 @@ export type ChargePaymentResult =
     };
 
 const NO_GATEWAY_CONNECTED_FAILURE_REASON =
-  'Este restaurante todavia no tiene una pasarela de pago conectada.';
+  'Este restaurante todavía no tiene una pasarela de pago conectada.';
+const GATEWAY_UNAVAILABLE_FAILURE_REASON =
+  'La pasarela de pago no está disponible en este momento. Intenta de nuevo o pide ayuda al personal.';
 const MISSING_CHECKOUT_FAILURE_REASON =
   'Falta el token de la tarjeta para completar el pago.';
 
@@ -95,8 +97,17 @@ export class ChargePaymentService {
       );
     }
 
-    if (this.mercadoPagoConfig.qrGatewayRequired) {
-      return this.rejectMissingGatewayOrCheckout(preferredGateway);
+    const gatewayConnected =
+      preferredGateway !== null ||
+      (await this.paymentGatewayResolver.hasConnectedAccount(
+        request.restaurantId,
+      ));
+
+    if (gatewayConnected || this.mercadoPagoConfig.qrGatewayRequired) {
+      return this.rejectMissingGatewayOrCheckout(
+        preferredGateway,
+        gatewayConnected,
+      );
     }
 
     return this.recordOffline(request);
@@ -185,6 +196,7 @@ export class ChargePaymentService {
 
   private rejectMissingGatewayOrCheckout(
     resolvedGateway: ResolvedPaymentGateway | null,
+    gatewayConnected: boolean,
   ): ChargePaymentResult {
     return {
       kind: 'SETTLED',
@@ -193,7 +205,9 @@ export class ChargePaymentService {
         resolvedGateway?.gateway.providerName ?? MERCADOPAGO_PROVIDER_NAME,
       failureReason: resolvedGateway
         ? MISSING_CHECKOUT_FAILURE_REASON
-        : NO_GATEWAY_CONNECTED_FAILURE_REASON,
+        : gatewayConnected
+          ? GATEWAY_UNAVAILABLE_FAILURE_REASON
+          : NO_GATEWAY_CONNECTED_FAILURE_REASON,
     };
   }
 

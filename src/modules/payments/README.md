@@ -109,9 +109,12 @@ El cobro pasa siempre por `ChargePaymentService`, que decide la ruta segun el
   cuenta conectada del restaurante via el puerto `PAYMENT_GATEWAY_RESOLVER`.
   Solo cobra de verdad si ademas viene un `checkout` (cardToken +
   paymentMethodId + installments) en el mismo request; si falta cualquiera de
-  los dos, cae al mismo registro offline salvo que
-  `PAYMENTS_QR_GATEWAY_REQUIRED=true`, en cuyo caso se rechaza en vez de
-  aprobar sin cobro real.
+  los dos, se rechaza (409) en vez de aprobar sin cobro real: un restaurante
+  con una cuenta CONNECTED nunca cae al registro offline, aunque sus
+  credenciales no se puedan resolver. Solo un restaurante SIN ninguna cuenta
+  conectada puede caer al registro offline, y unicamente si
+  `PAYMENTS_QR_GATEWAY_REQUIRED=false` (default `true`; el arranque en
+  produccion con `false` emite una advertencia).
 
 `PAYMENT_GATEWAY_RESOLVER` esta implementado por
 `PaymentGatewayResolverService.resolveAvailable(restaurantId)`, que devuelve
