@@ -143,6 +143,108 @@ describe('PushNotificationService', () => {
     });
   });
 
+  it('sends in chunks of at most 500 tokens', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+
+    staffDeviceTokenFindManyMock.mockResolvedValue(
+      Array.from({ length: 1200 }, (_, index) => ({
+        id: `token-${index}`,
+        fcmToken: `fcm-${index}`,
+        soundEnabled: true,
+      })),
+    );
+    sendEachForMulticastMock.mockImplementation(
+      ({ tokens }: { tokens: string[] }) =>
+        Promise.resolve({
+          responses: tokens.map(() => ({ success: true })),
+        }),
+    );
+
+    await service.sendToStaffUsers(['staff-1'], {
+      title: 'Nueva orden',
+      body: 'Hay una nueva orden.',
+    });
+
+    const sizes = sendEachForMulticastMock.mock.calls.map(
+      ([message]: [{ tokens: string[] }]) => message.tokens.length,
+    );
+
+    expect(sizes).toEqual([500, 500, 200]);
+  });
+
+  it('keeps cleaning invalid tokens when one chunk fails', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+
+    staffDeviceTokenFindManyMock.mockResolvedValue(
+      Array.from({ length: 501 }, (_, index) => ({
+        id: `token-${index}`,
+        fcmToken: `fcm-${index}`,
+        soundEnabled: true,
+      })),
+    );
+    sendEachForMulticastMock
+      .mockRejectedValueOnce(new Error('fcm down'))
+      .mockResolvedValueOnce({
+        responses: [
+          {
+            success: false,
+            error: { code: 'messaging/registration-token-not-registered' },
+          },
+        ],
+      });
+
+    await expect(
+      service.sendToStaffUsers(['staff-1'], {
+        title: 'Nueva orden',
+        body: 'Hay una nueva orden.',
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(sendEachForMulticastMock).toHaveBeenCalledTimes(2);
+    expect(staffDeviceTokenDeleteManyMock).toHaveBeenCalledWith({
+      where: { id: { in: ['token-500'] } },
+    });
+  });
+
+  it('chunks data-only pushes to branch roles too', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+
+    staffUserBranchRoleFindManyMock.mockResolvedValue([
+      { staffUserId: 'staff-1' },
+    ]);
+    staffDeviceTokenFindManyMock.mockResolvedValue(
+      Array.from({ length: 501 }, (_, index) => ({
+        id: `token-${index}`,
+        fcmToken: `fcm-${index}`,
+      })),
+    );
+    sendEachForMulticastMock.mockImplementation(
+      ({ tokens }: { tokens: string[] }) =>
+        Promise.resolve({ responses: tokens.map(() => ({ success: true })) }),
+    );
+
+    await service.sendDataToBranchRoles('branch-1', [Role.ADMIN], {
+      type: 'PRINT_WAKE',
+    });
+
+    expect(sendEachForMulticastMock).toHaveBeenCalledTimes(2);
+    expect(sendEachForMulticastMock.mock.calls[0][0].data).toEqual({
+      type: 'PRINT_WAKE',
+    });
+  });
+
   it('resolves branch roles before notifying', async () => {
     const firebaseAdminService = {
       isEnabled: true,

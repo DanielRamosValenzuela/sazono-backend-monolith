@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsString,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 
 const DEVICE_PLATFORMS = ['android', 'ios', 'web'] as const;
@@ -14,7 +15,7 @@ export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 export class RegisterDeviceTokenDto {
   @ApiProperty({ example: 'f7z9...' })
   @IsString()
-  @IsNotEmpty()
+  @MinLength(20)
   @MaxLength(4096)
   fcmToken!: string;
 
