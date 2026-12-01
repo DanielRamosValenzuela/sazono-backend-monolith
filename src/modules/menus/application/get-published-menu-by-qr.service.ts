@@ -22,6 +22,7 @@ export class GetPublishedMenuByQrService {
       include: {
         branch: {
           include: {
+            restaurant: { select: { name: true } },
             settings: {
               include: {
                 defaultMenu: true,
@@ -78,7 +79,12 @@ export class GetPublishedMenuByQrService {
       },
     });
 
-    const qrOrderingEnabled = table.branch.settings?.qrOrderingEnabled ?? true;
+    const qrContext = {
+      qrOrderingEnabled: table.branch.settings?.qrOrderingEnabled ?? true,
+      table: { code: table.code, name: table.name },
+      restaurantName: table.branch.restaurant.name,
+      branchName: table.branch.name,
+    };
 
     const menu = {
       ...storedMenu,
@@ -88,7 +94,7 @@ export class GetPublishedMenuByQrService {
     if (!locale || locale === menu.defaultLanguage) {
       return {
         ...mapMenuDetail(menu, true, undefined, true),
-        qrOrderingEnabled,
+        ...qrContext,
       };
     }
 
@@ -118,7 +124,7 @@ export class GetPublishedMenuByQrService {
 
     return {
       ...detail,
-      qrOrderingEnabled,
+      ...qrContext,
       categories: detail.categories.map((category) => {
         const categoryTranslation = translationsByEntity
           .get(category.menuCategoryId)

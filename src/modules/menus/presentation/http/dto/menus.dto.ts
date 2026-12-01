@@ -518,9 +518,26 @@ export class PublishMenuResponseDto extends MenuDetailResponseDto {
   warnings!: MenuPublishWarningDto[];
 }
 
+export class QrMenuTableDto {
+  @ApiProperty({ example: 'M01' })
+  code!: string;
+
+  @ApiProperty({ example: 'Mesa 1' })
+  name!: string;
+}
+
 export class QrMenuResponseDto extends MenuDetailResponseDto {
   @ApiProperty()
   qrOrderingEnabled!: boolean;
+
+  @ApiProperty({ type: QrMenuTableDto })
+  table!: QrMenuTableDto;
+
+  @ApiProperty({ example: 'Sazono Bistro' })
+  restaurantName!: string;
+
+  @ApiProperty({ example: 'Providencia' })
+  branchName!: string;
 }
 
 export class CreatePreparationStationDto {
