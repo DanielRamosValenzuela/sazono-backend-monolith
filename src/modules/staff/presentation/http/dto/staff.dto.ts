@@ -7,13 +7,14 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
-  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 class StaffBranchRoleInputDto {
   @ApiProperty({ format: 'uuid' })
@@ -38,14 +39,15 @@ export class CreateStaffUserDto {
   @IsOptional()
   @IsString()
   @MinLength(8)
+  @MaxLength(128)
   password?: string;
 
-  @ApiProperty({ example: 'Ana' })
-  @IsString()
+  @ApiProperty({ example: 'Ana', maxLength: 80 })
+  @TrimmedString({ max: 80 })
   firstName!: string;
 
-  @ApiProperty({ example: 'Diaz' })
-  @IsString()
+  @ApiProperty({ example: 'Diaz', maxLength: 80 })
+  @TrimmedString({ max: 80 })
   lastName!: string;
 
   @ApiProperty({ type: [StaffBranchRoleInputDto] })
@@ -57,16 +59,14 @@ export class CreateStaffUserDto {
 }
 
 export class UpdateStaffUserDto {
-  @ApiPropertyOptional({ example: 'Ana' })
+  @ApiPropertyOptional({ example: 'Ana', maxLength: 80 })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @TrimmedString({ max: 80 })
   firstName?: string;
 
-  @ApiPropertyOptional({ example: 'Diaz' })
+  @ApiPropertyOptional({ example: 'Diaz', maxLength: 80 })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @TrimmedString({ max: 80 })
   lastName?: string;
 
   @ApiPropertyOptional({

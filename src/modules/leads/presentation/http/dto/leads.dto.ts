@@ -1,19 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { LeadIntent, LeadStatus } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
-  IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 export class CreateLeadDto {
-  @ApiProperty({ example: 'Ana Diaz' })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(120)
+  @ApiProperty({ example: 'Ana Diaz', maxLength: 120 })
+  @TrimmedString({ max: 120 })
   name!: string;
 
   @ApiProperty({ example: 'ana@mirestaurante.cl' })
@@ -22,8 +22,13 @@ export class CreateLeadDto {
 
   @ApiPropertyOptional({ example: '+56912345678' })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }): unknown =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
-  @MaxLength(30)
+  @Matches(/^(\+?[0-9 ()-]{6,30})?$/, {
+    message: 'phone debe ser un telefono valido.',
+  })
   phone?: string;
 
   @ApiPropertyOptional({ example: 'Mi Restaurante' })

@@ -1,35 +1,60 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsDefined,
   IsEmail,
+  IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
+  IsTimeZone,
+  Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
+
+export const RESTAURANT_LANGUAGES = ['es', 'en'] as const;
+export const RESTAURANT_CURRENCIES = [
+  'CLP',
+  'USD',
+  'EUR',
+  'MXN',
+  'COP',
+  'PEN',
+  'ARS',
+  'UYU',
+] as const;
+export const RESTAURANT_MAX_BRANCH_QUOTA = 100;
 
 class RestaurantBootstrapInputDto {
-  @ApiProperty({ example: 'Sazono Demo Providencia' })
-  @IsString()
+  @ApiProperty({ example: 'Sazono Demo Providencia', maxLength: 120 })
+  @TrimmedString({ max: 120 })
   name!: string;
 
-  @ApiProperty({ example: 'Sazono Demo SpA', required: false })
+  @ApiProperty({
+    example: 'Sazono Demo SpA',
+    required: false,
+    maxLength: 160,
+  })
   @IsOptional()
-  @IsString()
+  @TrimmedString({ max: 160, allowEmpty: true })
   legalName?: string;
 
-  @ApiProperty({ example: 'es' })
-  @IsString()
+  @ApiProperty({ example: 'es', enum: RESTAURANT_LANGUAGES })
+  @IsIn(RESTAURANT_LANGUAGES)
   defaultLanguage = 'es';
 
   @ApiProperty({ example: 'America/Santiago' })
   @IsString()
+  @IsTimeZone()
   timezone = 'America/Santiago';
 
-  @ApiProperty({ example: 'CLP' })
-  @IsString()
+  @ApiProperty({ example: 'CLP', enum: RESTAURANT_CURRENCIES })
+  @IsIn(RESTAURANT_CURRENCIES)
   currency = 'CLP';
 
   @ApiProperty({
@@ -41,6 +66,7 @@ class RestaurantBootstrapInputDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(RESTAURANT_MAX_BRANCH_QUOTA)
   branchQuota?: number;
 }
 
@@ -52,24 +78,29 @@ class FirstAdminBootstrapInputDto {
   @ApiProperty({ example: 'Sazono1234!' })
   @IsString()
   @MinLength(8)
+  @MaxLength(128)
   password!: string;
 
-  @ApiProperty({ example: 'Daniel' })
-  @IsString()
+  @ApiProperty({ example: 'Daniel', maxLength: 80 })
+  @TrimmedString({ max: 80 })
   firstName!: string;
 
-  @ApiProperty({ example: 'Perez' })
-  @IsString()
+  @ApiProperty({ example: 'Perez', maxLength: 80 })
+  @TrimmedString({ max: 80 })
   lastName!: string;
 }
 
 export class BootstrapRestaurantDto {
   @ApiProperty({ type: RestaurantBootstrapInputDto })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => RestaurantBootstrapInputDto)
   restaurant!: RestaurantBootstrapInputDto;
 
   @ApiProperty({ type: FirstAdminBootstrapInputDto })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => FirstAdminBootstrapInputDto)
   admin!: FirstAdminBootstrapInputDto;

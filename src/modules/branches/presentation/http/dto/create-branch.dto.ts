@@ -10,6 +10,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 class CreateBranchSettingsDto {
   @ApiPropertyOptional({ default: true })
@@ -71,13 +72,16 @@ class CreateBranchSettingsDto {
 }
 
 export class CreateBranchDto {
-  @ApiProperty({ example: 'Providencia' })
-  @IsString()
+  @ApiProperty({ example: 'Providencia', maxLength: 120 })
+  @TrimmedString({ max: 120 })
   name!: string;
 
-  @ApiPropertyOptional({ example: 'Av. Providencia 1234, Santiago' })
+  @ApiPropertyOptional({
+    example: 'Av. Providencia 1234, Santiago',
+    maxLength: 250,
+  })
   @IsOptional()
-  @IsString()
+  @TrimmedString({ max: 250, allowEmpty: true })
   address?: string;
 
   @ApiPropertyOptional({ type: CreateBranchSettingsDto })
