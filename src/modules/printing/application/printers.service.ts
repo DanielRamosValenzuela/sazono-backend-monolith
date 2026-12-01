@@ -9,6 +9,7 @@ import {
   Prisma,
   PrintJobKind,
   PrintJobStatus,
+  PrinterTransport,
   Role,
   type Printer,
 } from '@prisma/client';
@@ -131,6 +132,15 @@ export class PrintersService {
     return mapPrinter(await this.loadPrinter(branchId, printerId));
   }
 
+  async capabilities(
+    authUser: JwtPayload,
+    branchId: string,
+  ): Promise<{ tcpEnabled: boolean }> {
+    await this.branchAccess.ensureAccess(authUser, branchId, PRINT_READ_ROLES);
+
+    return { tcpEnabled: this.config.tcpEnabled };
+  }
+
   async create(
     authUser: JwtPayload,
     branchId: string,
@@ -144,6 +154,7 @@ export class PrintersService {
     const name = dto.name.trim();
     const connection = this.connectionOrThrow(dto.transport, dto.connection);
 
+    this.assertTcpAllowed(dto.transport);
     this.assertCodepage(dto.codepage);
     await this.assertNameFree(branchId, name);
     await this.assertStations(branchId, dto.stationIds);
@@ -240,6 +251,10 @@ export class PrintersService {
               : undefined),
         )
       : null;
+
+    if (connection && this.tcpTargetChanged(current, transport, connection)) {
+      this.assertTcpAllowed(transport);
+    }
 
     const updated = await this.prisma.printer
       .update({
@@ -520,6 +535,8 @@ export class PrintersService {
       });
     }
 
+    this.assertTcpAllowed(printer.transport);
+
     const branch = await this.prisma.branch.findUnique({
       where: { id: branchId },
       select: { restaurant: { select: { timezone: true } } },
@@ -584,6 +601,32 @@ export class PrintersService {
     }
 
     return result.connection;
+  }
+
+  private assertTcpAllowed(transport: Printer['transport']): void {
+    if (transport === PrinterTransport.TCP && !this.config.tcpEnabled) {
+      throw new ConflictException({
+        message:
+          'La impresión por red directa desde el servidor no está habilitada en este entorno. Usa Tablet Android o Computador.',
+        code: 'PRINTING_TCP_DISABLED',
+      });
+    }
+  }
+
+  private tcpTargetChanged(
+    current: Printer,
+    transport: Printer['transport'],
+    connection: Record<string, unknown>,
+  ): boolean {
+    if (current.transport !== transport) {
+      return true;
+    }
+
+    const previous = (current.connection ?? {}) as Record<string, unknown>;
+
+    return (
+      previous.host !== connection.host || previous.port !== connection.port
+    );
   }
 
   private assertCodepage(codepage: string | undefined): void {

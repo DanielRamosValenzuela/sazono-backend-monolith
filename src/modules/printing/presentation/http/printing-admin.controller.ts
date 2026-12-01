@@ -48,6 +48,18 @@ export class PrintingAdminController {
     private readonly devices: PrintDevicesService,
   ) {}
 
+  @Get('capabilities')
+  @ApiOperation({
+    summary:
+      'Capacidades de impresión del servidor (por ejemplo red directa TCP). ADMIN y SUPERVISOR.',
+  })
+  capabilities(
+    @CurrentAuthUser() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.printers.capabilities(user, branchId);
+  }
+
   @Get('printers')
   @ApiOperation({ summary: 'Lista las impresoras. ADMIN y SUPERVISOR.' })
   listPrinters(
