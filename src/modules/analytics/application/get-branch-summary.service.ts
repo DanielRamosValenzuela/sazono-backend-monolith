@@ -24,7 +24,6 @@ import {
 } from '../../../common/time/restaurant-time';
 
 const DEFAULT_SERIES_DAYS = 7;
-const DEFAULT_TOP_ITEMS_WINDOW_DAYS = 30;
 const MAX_RANGE_DAYS = 92;
 
 type ResolvedRange = { start: Date; end: Date };
@@ -64,15 +63,6 @@ export class GetBranchSummaryService {
         todayKey,
         timeZone,
       );
-    const ordersByStatusRange: ResolvedRange = customRange ?? todayRange;
-    const topItemsRange: ResolvedRange =
-      customRange ??
-      this.rangeFromKeys(
-        addDaysToDateKey(todayKey, -(DEFAULT_TOP_ITEMS_WINDOW_DAYS - 1)),
-        todayKey,
-        timeZone,
-      );
-
     const seriesCoversToday =
       zonedDateKey(seriesRange.start, timeZone) <= todayKey &&
       todayKey <= zonedDateKey(seriesRange.end, timeZone);
@@ -101,13 +91,13 @@ export class GetBranchSummaryService {
           ),
       this.branchAnalyticsRepository.groupOrdersByStatusInRange(
         branchId,
-        ordersByStatusRange.start,
-        ordersByStatusRange.end,
+        seriesRange.start,
+        seriesRange.end,
       ),
       this.branchAnalyticsRepository.findTopItemsInRange(
         branchId,
-        topItemsRange.start,
-        topItemsRange.end,
+        seriesRange.start,
+        seriesRange.end,
       ),
     ]);
 

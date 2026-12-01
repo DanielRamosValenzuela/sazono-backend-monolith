@@ -83,7 +83,9 @@ describe('GetBranchSummaryService', () => {
     jest.useRealTimers();
   });
 
-  it('uses independent default windows (7 day series including today, today orders, 30 day top items)', async () => {
+  it('uses the same 7 day window including today for the series, orders by status and top items when no range is given', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-16T18:00:00.000Z'));
+
     await service.execute(authUser, 'branch-1', {});
 
     expect(findPeriodBucketsMock).toHaveBeenCalledTimes(1);
@@ -93,25 +95,16 @@ describe('GetBranchSummaryService', () => {
     ];
     expect(grain).toBe('day');
     expect(filter.timeZone).toBe('America/Santiago');
-    expect(
-      Math.round(
-        (filter.end.getTime() - filter.start.getTime()) / (24 * 3600 * 1000),
-      ),
-    ).toBe(7);
+    expect(filter.start.toISOString()).toBe('2026-07-10T04:00:00.000Z');
+    expect(filter.end.toISOString()).toBe('2026-07-17T04:00:00.000Z');
 
-    const [ordersStart, ordersEnd] =
-      groupOrdersByStatusInRangeMock.mock.calls[0].slice(1);
-    expect(
-      (ordersEnd as Date).getTime() - (ordersStart as Date).getTime(),
-    ).toBeLessThan(24 * 60 * 60 * 1000);
-
-    const [topStart, topEnd] = findTopItemsInRangeMock.mock.calls[0].slice(1);
-    expect(
-      Math.floor(
-        ((topEnd as Date).getTime() - (topStart as Date).getTime()) /
-          (24 * 60 * 60 * 1000),
-      ) + 1,
-    ).toBe(30);
+    for (const call of [
+      groupOrdersByStatusInRangeMock.mock.calls[0],
+      findTopItemsInRangeMock.mock.calls[0],
+    ]) {
+      expect((call[1] as Date).toISOString()).toBe('2026-07-10T04:00:00.000Z');
+      expect((call[2] as Date).toISOString()).toBe('2026-07-17T03:59:59.999Z');
+    }
   });
 
   it('applies the same custom range to the series, orders-by-status and top items in the restaurant timezone', async () => {
