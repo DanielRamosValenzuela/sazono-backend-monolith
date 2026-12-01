@@ -227,6 +227,7 @@ export type HierarchyLineRecord = {
   amount: Prisma.Decimal.Value;
   quantity: number;
   cancelled_quantity: number;
+  modifiers_amount?: Prisma.Decimal.Value;
 };
 
 export type OrderDetailHeaderRecord = {
@@ -625,20 +626,7 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  async findHierarchyLines(
-    filter: HierarchyFilter,
-  ): Promise<HierarchyLineRecord[]> {
-    const [refundLines, lines] = await Promise.all([
-      this.findRefundItemLines(filter),
-      this.findSoldHierarchyLines(filter),
-    ]);
-
-    return [...lines, ...refundLines];
-  }
-
-  private findRefundItemLines(
-    filter: HierarchyFilter,
-  ): Promise<HierarchyLineRecord[]> {
+  findRefundItemLines(filter: HierarchyFilter): Promise<HierarchyLineRecord[]> {
     const modifierShare = filter.includeModifiers
       ? Prisma.sql`0`
       : Prisma.sql`ri.quantity * mods.delta`;
@@ -665,37 +653,35 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  findSoldHierarchyLines(
-    filter: HierarchyFilter,
+  findCancelledQuantityLines(
+    filter: BillFilter,
   ): Promise<HierarchyLineRecord[]> {
-    const unitPrice = filter.includeModifiers
-      ? Prisma.sql`oi.price_snapshot`
-      : Prisma.sql`(oi.price_snapshot - mods.delta)`;
-    const sold = Prisma.sql`(oi.status::text <> 'CANCELLED' AND o.status::text IN (${Prisma.join(SOLD_ORDER_STATUSES)}))`;
-
     return this.prisma.$queryRaw<HierarchyLineRecord[]>(Prisma.sql`
       SELECT
         oi.category_path_snapshot AS category_path,
         oi.name_snapshot AS item_name,
         ps.name AS station_name,
-        COALESCE(SUM(${unitPrice} * oi.quantity - COALESCE(bi.discount_amount, 0)) FILTER (WHERE ${sold}), 0) AS amount,
-        COALESCE(SUM(oi.quantity) FILTER (WHERE ${sold}), 0)::int AS quantity,
-        COALESCE(SUM(oi.quantity) FILTER (WHERE oi.status::text = 'CANCELLED'), 0)::int AS cancelled_quantity
+        0 AS amount,
+        0 AS quantity,
+        COALESCE(SUM(oi.quantity), 0)::int AS cancelled_quantity
       FROM (${eligibleBillsSql(filter)}) e
       JOIN orders o ON o.bill_id = e.id
       JOIN order_items oi ON oi.order_id = o.id
       JOIN preparation_stations ps ON ps.id = oi.preparation_station_id
-      LEFT JOIN bill_items bi
-        ON bi.order_item_id = oi.id AND bi.bill_id = e.id AND bi.status::text = 'OPEN'
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(m.price_delta_snapshot), 0) AS delta
-        FROM order_item_modifiers m
-        WHERE m.order_item_id = oi.id
-      ) mods ON TRUE
+      WHERE oi.status::text = 'CANCELLED'
       GROUP BY oi.category_path_snapshot, oi.name_snapshot, ps.name
-      HAVING COALESCE(SUM(oi.quantity) FILTER (WHERE ${sold}), 0) > 0
-        OR COALESCE(SUM(oi.quantity) FILTER (WHERE oi.status::text = 'CANCELLED'), 0) > 0
     `);
+  }
+
+  async findCollectedTotal(filter: BillFilter): Promise<Prisma.Decimal> {
+    const rows = await this.prisma.$queryRaw<
+      { total: Prisma.Decimal.Value }[]
+    >(Prisma.sql`
+      SELECT COALESCE(SUM(e.total), 0) AS total
+      FROM (${eligibleBillsSql(filter)}) e
+    `);
+
+    return new Prisma.Decimal(rows[0]?.total ?? 0);
   }
 
   findCollectedBillLines(
@@ -715,7 +701,8 @@ export class ReportsPrismaRepository {
         ps.name AS station_name,
         COALESCE(SUM(${unitPrice} * oi.quantity - COALESCE(bi.discount_amount, 0)), 0) AS amount,
         COALESCE(SUM(oi.quantity), 0)::int AS quantity,
-        0 AS cancelled_quantity
+        0 AS cancelled_quantity,
+        COALESCE(SUM(mods.delta * oi.quantity), 0) AS modifiers_amount
       FROM (${eligibleBillsSql(filter)}) e
       JOIN orders o ON o.bill_id = e.id
       JOIN order_items oi ON oi.order_id = o.id

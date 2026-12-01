@@ -21,7 +21,7 @@ import {
   type HierarchyLineRecord,
 } from '../infrastructure/reports.prisma.repository';
 import { buildCashSessionRows, type CashSessionRow } from './cash-session-rows';
-import { normalizePath } from './hierarchy-tree';
+import { UNALLOCATED_LABEL, normalizePath } from './hierarchy-tree';
 import { ZERO, money, percent, toBillFilter } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
 import { METHOD_LABELS, type MethodKey } from './report-types';
@@ -236,19 +236,87 @@ export function allocateCollectedLines(
     );
 
     shares[largest] = shares[largest].add(collected.sub(sum(shares)));
-    billLines.forEach((line, index) =>
-      result.push({
+    billLines.forEach((line, index) => {
+      const record: HierarchyLineRecord = {
         category_path: line.category_path,
         item_name: line.item_name,
         station_name: line.station_name,
         amount: shares[index],
         quantity: line.quantity,
         cancelled_quantity: 0,
-      }),
-    );
+      };
+
+      if (line.modifiers_amount !== undefined) {
+        record.modifiers_amount = modifiersShare(shares[index], line);
+      }
+
+      result.push(record);
+    });
   }
 
   return result;
+}
+
+function modifiersShare(
+  share: Prisma.Decimal,
+  line: CollectedBillLineRecord,
+): Prisma.Decimal {
+  const lineAmount = new Prisma.Decimal(line.amount);
+  const modifiers = new Prisma.Decimal(line.modifiers_amount ?? 0);
+
+  if (lineAmount.lte(0) || modifiers.lte(0)) {
+    return ZERO;
+  }
+
+  return Prisma.Decimal.min(
+    share,
+    share.mul(modifiers).div(lineAmount).toDecimalPlaces(0),
+  );
+}
+
+export function withUnallocatedRemainder(
+  allocated: HierarchyLineRecord[],
+  collectedTotal: Prisma.Decimal.Value,
+): HierarchyLineRecord[] {
+  const remainder = new Prisma.Decimal(collectedTotal).sub(
+    sum(allocated.map((line) => line.amount)),
+  );
+
+  if (remainder.isZero()) {
+    return allocated;
+  }
+
+  return [
+    ...allocated,
+    {
+      category_path: [UNALLOCATED_LABEL],
+      item_name: UNALLOCATED_LABEL,
+      station_name: '-',
+      amount: remainder,
+      quantity: 0,
+      cancelled_quantity: 0,
+    },
+  ];
+}
+
+export function buildCollectedHierarchyLines(
+  lines: CollectedBillLineRecord[],
+  collectedTotal: Prisma.Decimal.Value,
+  includeModifiers: boolean,
+): HierarchyLineRecord[] {
+  const withRemainder = withUnallocatedRemainder(
+    allocateCollectedLines(lines),
+    collectedTotal,
+  );
+
+  if (includeModifiers) {
+    return withRemainder;
+  }
+
+  return withRemainder.map((line) => ({
+    ...line,
+    amount: new Prisma.Decimal(line.amount).sub(line.modifiers_amount ?? 0),
+  }));
 }
 
 export function buildDailyZCategories(
@@ -471,7 +539,9 @@ export class GetDailyZService {
       refunds,
       afterRefunds: buildDailyZAfterRefunds(sales, refunds),
       byMethod: buildDailyZMethods(methods),
-      byCategory: buildDailyZCategories(allocateCollectedLines(lines)),
+      byCategory: buildDailyZCategories(
+        withUnallocatedRemainder(allocateCollectedLines(lines), sales.total),
+      ),
       cashClosing,
     };
   }

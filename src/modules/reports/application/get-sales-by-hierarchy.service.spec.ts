@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type {
+  CollectedBillLineRecord,
   HierarchyLineRecord,
   ReportsPrismaRepository,
 } from '../infrastructure/reports.prisma.repository';
@@ -53,6 +55,23 @@ function record(
   };
 }
 
+function collected(
+  billId: string,
+  collectedAmount: number,
+  path: string[] | null,
+  itemName: string,
+  amount: number,
+  quantity: number,
+  modifiers = 0,
+): CollectedBillLineRecord {
+  return {
+    ...record(path, itemName, amount, quantity),
+    bill_id: billId,
+    collected: collectedAmount,
+    modifiers_amount: modifiers,
+  };
+}
+
 describe('hierarchyToCsvRows', () => {
   it('neutralises names that start like a formula', () => {
     const rows = hierarchyToCsvRows({
@@ -89,12 +108,18 @@ describe('hierarchyToCsvRows', () => {
 
 describe('GetSalesByHierarchyService', () => {
   const resolveMock = jest.fn();
-  const findHierarchyLinesMock = jest.fn();
+  const findCollectedBillLinesMock = jest.fn();
+  const findCollectedTotalMock = jest.fn();
+  const findCancelledQuantityLinesMock = jest.fn();
+  const findRefundItemLinesMock = jest.fn();
   const findPeriodRefundTotalsMock = jest.fn();
   const service = new GetSalesByHierarchyService(
     { resolve: resolveMock } as unknown as ReportScopeService,
     {
-      findHierarchyLines: findHierarchyLinesMock,
+      findCollectedBillLines: findCollectedBillLinesMock,
+      findCollectedTotal: findCollectedTotalMock,
+      findCancelledQuantityLines: findCancelledQuantityLinesMock,
+      findRefundItemLines: findRefundItemLinesMock,
       findPeriodRefundTotals: findPeriodRefundTotalsMock,
     } as unknown as ReportsPrismaRepository,
   );
@@ -103,12 +128,17 @@ describe('GetSalesByHierarchyService', () => {
     jest.clearAllMocks();
     findPeriodRefundTotalsMock.mockResolvedValue({ consumption: 0, tip: 0 });
     resolveMock.mockResolvedValue(scope);
-    findHierarchyLinesMock.mockResolvedValue([
-      record(['Cafe', 'Bebidas Calientes'], 'Latte', 7000, 2),
-      record(['Cafe'], '=HYPERLINK("x")', 1000, 1, 2),
-      record([], 'Huerfano', 500, 1),
-      record(null, 'Huerfano', 500, 1),
+    findCollectedBillLinesMock.mockResolvedValue([
+      collected('b1', 9000, ['Cafe', 'Bebidas Calientes'], 'Latte', 7000, 2),
+      collected('b1', 9000, ['Cafe'], '=HYPERLINK("x")', 1000, 1),
+      collected('b1', 9000, [], 'Huerfano', 500, 1),
+      collected('b1', 9000, null, 'Huerfano', 500, 1),
     ]);
+    findCollectedTotalMock.mockResolvedValue(new Prisma.Decimal(9000));
+    findCancelledQuantityLinesMock.mockResolvedValue([
+      record(['Cafe'], '=HYPERLINK("x")', 0, 0, 2),
+    ]);
+    findRefundItemLinesMock.mockResolvedValue([]);
   });
 
   it('resolves the scope for full access roles only and for the requested range', async () => {
@@ -131,7 +161,7 @@ describe('GetSalesByHierarchyService', () => {
       to: '2026-07-15',
     });
 
-    expect(findHierarchyLinesMock).toHaveBeenCalledWith({
+    const baseFilter = {
       ...EMPTY_FILTERS,
       branchId: 'branch-1',
       start: scope.start,
@@ -139,6 +169,16 @@ describe('GetSalesByHierarchyService', () => {
       timeZone: 'America/Santiago',
       cashierId: null,
       methods: [],
+    };
+
+    expect(findCollectedBillLinesMock).toHaveBeenCalledWith({
+      ...baseFilter,
+      includeModifiers: true,
+    });
+    expect(findCollectedTotalMock).toHaveBeenCalledWith(baseFilter);
+    expect(findCancelledQuantityLinesMock).toHaveBeenCalledWith(baseFilter);
+    expect(findRefundItemLinesMock).toHaveBeenCalledWith({
+      ...baseFilter,
       includeModifiers: true,
     });
     expect(response).toMatchObject({
@@ -179,10 +219,94 @@ describe('GetSalesByHierarchyService', () => {
       includeModifiers: 'false',
     });
 
-    expect(findHierarchyLinesMock.mock.calls[0][0]).toMatchObject({
+    expect(findRefundItemLinesMock.mock.calls[0][0]).toMatchObject({
       includeModifiers: false,
     });
+    expect(findCollectedBillLinesMock.mock.calls[0][0]).toMatchObject({
+      includeModifiers: true,
+    });
     expect(response.includeModifiers).toBe(false);
+  });
+
+  it('allocates the collected amount of a partially paid bill instead of its ordered value', async () => {
+    findCollectedBillLinesMock.mockResolvedValue([
+      collected('partial', 4000, ['Cafe'], 'Latte', 6000, 2),
+      collected('partial', 4000, ['Postres'], 'Torta', 4000, 1),
+    ]);
+    findCollectedTotalMock.mockResolvedValue(new Prisma.Decimal(4000));
+    findCancelledQuantityLinesMock.mockResolvedValue([]);
+
+    const response = await service.execute(authUser, 'branch-1', {
+      from: '2026-07-14',
+      to: '2026-07-15',
+    });
+
+    expect(response.totals.amount).toBe('4000');
+    expect(response.nodes.map((node) => [node.name, node.amount])).toEqual([
+      ['Cafe', '2400'],
+      ['Postres', '1600'],
+    ]);
+  });
+
+  it('keeps the total equal to the collected money when a paid bill has no sold lines', async () => {
+    findCollectedBillLinesMock.mockResolvedValue([
+      collected('paid', 5000, ['Cafe'], 'Latte', 5000, 1),
+    ]);
+    findCollectedTotalMock.mockResolvedValue(new Prisma.Decimal(5000 + 18000));
+    findCancelledQuantityLinesMock.mockResolvedValue([
+      record(['Cafe'], 'Latte', 0, 0, 3),
+    ]);
+
+    const response = await service.execute(authUser, 'branch-1', {
+      from: '2026-07-14',
+      to: '2026-07-15',
+    });
+
+    expect(response.totals.amount).toBe('23000');
+    expect(response.nodes.map((node) => [node.name, node.amount])).toEqual([
+      ['(Sin detalle de productos)', '18000'],
+      ['Cafe', '5000'],
+    ]);
+    expect(
+      response.nodes.find((node) => node.name === 'Cafe')?.cancelledQuantity,
+    ).toBe(3);
+  });
+
+  it('subtracts itemised refunds so the total equals the collected money minus refunds', async () => {
+    findRefundItemLinesMock.mockResolvedValue([
+      record(['Cafe', 'Bebidas Calientes'], 'Latte', -3500, -1),
+    ]);
+
+    const response = await service.execute(authUser, 'branch-1', {
+      from: '2026-07-14',
+      to: '2026-07-15',
+    });
+
+    expect(response.totals.amount).toBe('5500');
+  });
+
+  it('drops the modifier value from the product amounts when modifiers are excluded', async () => {
+    findCollectedBillLinesMock.mockResolvedValue([
+      collected('b1', 9000, ['Cafe'], 'Latte', 6000, 2, 1000),
+      collected('b1', 9000, ['Postres'], 'Torta', 3000, 1),
+    ]);
+    findCancelledQuantityLinesMock.mockResolvedValue([]);
+
+    const included = await service.execute(authUser, 'branch-1', {
+      from: '2026-07-14',
+      to: '2026-07-15',
+    });
+    const excluded = await service.execute(authUser, 'branch-1', {
+      from: '2026-07-14',
+      to: '2026-07-15',
+      includeModifiers: 'false',
+    });
+
+    expect(included.totals.amount).toBe('9000');
+    expect(excluded.totals.amount).toBe('8000');
+    expect(excluded.nodes.find((node) => node.name === 'Cafe')?.amount).toBe(
+      '5000',
+    );
   });
 
   it('drills down with a parentId and echoes it with the breadcrumb', async () => {
@@ -210,7 +334,7 @@ describe('GetSalesByHierarchyService', () => {
         parentId: 'not-a-node',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(findHierarchyLinesMock).not.toHaveBeenCalled();
+    expect(findCollectedBillLinesMock).not.toHaveBeenCalled();
   });
 
   it('ignores parentId for flat groupings', async () => {
@@ -246,7 +370,7 @@ describe('GetSalesByHierarchyService', () => {
     await expect(service.execute(authUser, 'branch-1', {})).rejects.toThrow(
       'forbidden',
     );
-    expect(findHierarchyLinesMock).not.toHaveBeenCalled();
+    expect(findCollectedBillLinesMock).not.toHaveBeenCalled();
   });
 
   it('exports the current view as csv with BOM, semicolons, Spanish headers and neutralised formulas', async () => {

@@ -159,19 +159,22 @@ describe('GetPaymentsReportService filters', () => {
 
 describe('GetSalesByHierarchyService filters', () => {
   const resolveMock = jest.fn();
-  const findHierarchyLinesMock = jest.fn();
+  const findCollectedBillLinesMock = jest.fn();
   const findPeriodRefundTotalsMock = jest.fn();
   const service = new GetSalesByHierarchyService(
     { resolve: resolveMock } as unknown as ReportScopeService,
     {
-      findHierarchyLines: findHierarchyLinesMock,
+      findCollectedBillLines: findCollectedBillLinesMock,
+      findCollectedTotal: jest.fn().mockResolvedValue(0),
+      findCancelledQuantityLines: jest.fn().mockResolvedValue([]),
+      findRefundItemLines: jest.fn().mockResolvedValue([]),
       findPeriodRefundTotals: findPeriodRefundTotalsMock,
     } as unknown as ReportsPrismaRepository,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
-    findHierarchyLinesMock.mockResolvedValue([]);
+    findCollectedBillLinesMock.mockResolvedValue([]);
     findPeriodRefundTotalsMock.mockResolvedValue({ consumption: 0, tip: 0 });
   });
 
@@ -212,7 +215,7 @@ describe('GetSalesByHierarchyService filters', () => {
       }),
       { forCsv: false, fullAccessOnly: true },
     );
-    expect(findHierarchyLinesMock).toHaveBeenCalledWith(
+    expect(findCollectedBillLinesMock).toHaveBeenCalledWith(
       expect.objectContaining({
         cashierId: UUID,
         methods: ['CASH'],
@@ -245,7 +248,7 @@ describe('GetSalesByHierarchyService filters', () => {
       expect.anything(),
       { forCsv: true, fullAccessOnly: true },
     );
-    expect(findHierarchyLinesMock).toHaveBeenCalledWith(
+    expect(findCollectedBillLinesMock).toHaveBeenCalledWith(
       expect.objectContaining({ cashierId: UUID, tableId: UUID }),
     );
   });

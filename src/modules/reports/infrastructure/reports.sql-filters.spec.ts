@@ -314,27 +314,34 @@ describe('ReportsPrismaRepository filters', () => {
     });
   });
 
-  describe('findHierarchyLines', () => {
-    it('applies the bill level filters to the eligible bills', async () => {
-      const query = await last(() =>
-        repository.findHierarchyLines({
-          ...base,
-          waiterId: uuid,
-          zoneId: uuid,
-          weekdays: [6, 7],
-          sources: ['CASHIER'],
-          cashierId: uuid,
-          methods: ['CASH'],
-          includeModifiers: true,
-        }),
-      );
+  describe('hierarchy queries', () => {
+    const hierarchyFilter = {
+      ...base,
+      waiterId: uuid,
+      zoneId: uuid,
+      weekdays: [6, 7],
+      sources: ['CASHIER' as const],
+      cashierId: uuid,
+      methods: ['CASH' as const],
+      includeModifiers: true,
+    };
 
-      expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
-      expect(query.sql).toContain('t.zone_id = ?::uuid');
-      expect(query.sql).toContain('EXTRACT(ISODOW FROM');
-      expect(query.sql).toContain('p.source IN (?)');
-      expect(query.sql).toContain('p.staff_user_id = ?::uuid');
-    });
+    it.each([
+      ['findCollectedBillLines'],
+      ['findCancelledQuantityLines'],
+      ['findCollectedTotal'],
+    ] as const)(
+      '%s applies the bill level filters to the eligible bills',
+      async (method) => {
+        const query = await last(() => repository[method](hierarchyFilter));
+
+        expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+        expect(query.sql).toContain('t.zone_id = ?::uuid');
+        expect(query.sql).toContain('EXTRACT(ISODOW FROM');
+        expect(query.sql).toContain('p.source IN (?)');
+        expect(query.sql).toContain('p.staff_user_id = ?::uuid');
+      },
+    );
   });
 
   describe('findPaymentsPage', () => {

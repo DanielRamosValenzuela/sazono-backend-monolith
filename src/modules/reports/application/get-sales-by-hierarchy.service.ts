@@ -5,6 +5,7 @@ import {
   ReportsPrismaRepository,
   type HierarchyLineRecord,
 } from '../infrastructure/reports.prisma.repository';
+import { buildCollectedHierarchyLines } from './get-daily-z.service';
 import type { CsvDownload } from './get-sales-by-order.service';
 import {
   buildHierarchyView,
@@ -194,13 +195,34 @@ export class GetSalesByHierarchyService {
       cashierId: scope.cashierId,
       methods: scope.methods,
     };
-    const [records, refunds] = await Promise.all([
-      this.reportsRepository.findHierarchyLines({
+    const [
+      collectedLines,
+      collectedTotal,
+      cancelledLines,
+      refundLines,
+      refunds,
+    ] = await Promise.all([
+      this.reportsRepository.findCollectedBillLines({
+        ...filter,
+        includeModifiers: true,
+      }),
+      this.reportsRepository.findCollectedTotal(filter),
+      this.reportsRepository.findCancelledQuantityLines(filter),
+      this.reportsRepository.findRefundItemLines({
         ...filter,
         includeModifiers,
       }),
       this.reportsRepository.findPeriodRefundTotals(filter),
     ]);
+    const records = [
+      ...buildCollectedHierarchyLines(
+        collectedLines,
+        collectedTotal,
+        includeModifiers,
+      ),
+      ...cancelledLines,
+      ...refundLines,
+    ];
     const view = buildHierarchyView(
       toHierarchyLines(records),
       groupBy,
