@@ -9,10 +9,11 @@ export class GetRestaurantBySlugService {
   async execute(slug: string): Promise<RestaurantBySlugResponseDto> {
     const restaurant = await this.prisma.restaurant.findUnique({
       where: {
-        slug,
+        slug: slug.trim().toLowerCase(),
       },
       select: {
         name: true,
+        slug: true,
         status: true,
       },
     });
@@ -23,6 +24,7 @@ export class GetRestaurantBySlugService {
 
     return {
       name: restaurant.name,
+      slug: restaurant.slug,
       isActive: restaurant.status === 'ACTIVE',
     };
   }

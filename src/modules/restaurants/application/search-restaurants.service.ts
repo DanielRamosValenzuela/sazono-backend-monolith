@@ -4,6 +4,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { RestaurantSearchResultDto } from '../presentation/http/dto/search-restaurants.dto';
 
 const MAX_RESULTS = 5;
+const CANDIDATE_POOL = 25;
 
 @Injectable()
 export class SearchRestaurantsService {
@@ -20,7 +21,7 @@ export class SearchRestaurantsService {
       where: {
         status: RestaurantStatus.ACTIVE,
         name: {
-          startsWith: normalizedQuery,
+          contains: normalizedQuery,
           mode: 'insensitive',
         },
       },
@@ -31,9 +32,16 @@ export class SearchRestaurantsService {
       orderBy: {
         name: 'asc',
       },
-      take: MAX_RESULTS,
+      take: CANDIDATE_POOL,
     });
 
-    return restaurants;
+    const lowered = normalizedQuery.toLowerCase();
+    const startsWithQuery = (name: string): boolean =>
+      name.toLowerCase().startsWith(lowered);
+
+    return [
+      ...restaurants.filter(({ name }) => startsWithQuery(name)),
+      ...restaurants.filter(({ name }) => !startsWithQuery(name)),
+    ].slice(0, MAX_RESULTS);
   }
 }
