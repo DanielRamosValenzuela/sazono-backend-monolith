@@ -299,6 +299,7 @@ export class TaxProviderAccountService {
   async resolveCredentials(
     restaurantId: string,
     environment?: TaxProviderEnvironment,
+    options: { includeDisabled?: boolean } = {},
   ): Promise<{
     accountId: string;
     credentials: TaxProviderCredentials;
@@ -307,7 +308,9 @@ export class TaxProviderAccountService {
       where: {
         restaurantId,
         provider: TaxProvider.OPENFACTURA,
-        status: TaxProviderAccountStatus.ACTIVE,
+        ...(options.includeDisabled
+          ? {}
+          : { status: TaxProviderAccountStatus.ACTIVE }),
         ...(environment ? { environment } : {}),
       },
       orderBy: { updatedAt: 'desc' },

@@ -368,6 +368,41 @@ describe('TaxDocumentsService.getPdf', () => {
       ConflictException,
     );
   });
+
+  it('reads the pdf with the environment of the document even if the provider was disconnected', async () => {
+    const ctx = build(
+      row({
+        ...issued,
+        requestSnapshot: {
+          version: 1,
+          kind: 'BOLETA',
+          environment: 'SANDBOX',
+        },
+      }),
+    );
+
+    await ctx.service.getPdf(authUser, 'td-1');
+
+    expect(ctx.accounts.resolveCredentials).toHaveBeenCalledWith(
+      'rest-1',
+      'SANDBOX',
+      { includeDisabled: true },
+    );
+  });
+
+  it('falls back to the active account for documents without a stored environment', async () => {
+    const ctx = build(
+      row({ ...issued, requestSnapshot: { version: 1, kind: 'BOLETA' } }),
+    );
+
+    await ctx.service.getPdf(authUser, 'td-1');
+
+    expect(ctx.accounts.resolveCredentials).toHaveBeenCalledWith(
+      'rest-1',
+      undefined,
+      { includeDisabled: false },
+    );
+  });
 });
 
 describe('TaxDocumentsService.retry edge cases', () => {

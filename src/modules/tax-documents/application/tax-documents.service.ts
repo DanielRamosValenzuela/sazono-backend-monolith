@@ -356,7 +356,14 @@ export class TaxDocumentsService {
       });
     }
 
-    const resolved = await this.accounts.resolveCredentials(doc.restaurantId);
+    const environment = isTaxSnapshot(doc.requestSnapshot)
+      ? doc.requestSnapshot.environment
+      : undefined;
+    const resolved = await this.accounts.resolveCredentials(
+      doc.restaurantId,
+      environment,
+      { includeDisabled: environment !== undefined },
+    );
 
     if (!resolved) {
       throw new ConflictException({

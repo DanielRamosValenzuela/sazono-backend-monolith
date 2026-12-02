@@ -450,6 +450,32 @@ describe('TaxProviderAccountService.resolveCredentials', () => {
 
     await expect(ctx.service.resolveCredentials('rest-1')).resolves.toBeNull();
   });
+
+  it('only matches an ACTIVE account by default and any status when disabled ones are included', async () => {
+    const ctx = build();
+
+    await ctx.service.resolveCredentials('rest-1', 'SANDBOX');
+    await ctx.service.resolveCredentials('rest-1', 'SANDBOX', {
+      includeDisabled: true,
+    });
+
+    const [byDefault, withDisabled] =
+      ctx.prisma.restaurantTaxProviderAccount.findFirst.mock.calls.map(
+        (call: [{ where: Record<string, unknown> }]) => call[0].where,
+      );
+
+    expect(byDefault).toEqual({
+      restaurantId: 'rest-1',
+      provider: 'OPENFACTURA',
+      status: 'ACTIVE',
+      environment: 'SANDBOX',
+    });
+    expect(withDisabled).toEqual({
+      restaurantId: 'rest-1',
+      provider: 'OPENFACTURA',
+      environment: 'SANDBOX',
+    });
+  });
 });
 
 describe('listMissingFiscalData', () => {
