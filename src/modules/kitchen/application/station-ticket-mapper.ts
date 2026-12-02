@@ -69,7 +69,7 @@ export const STATION_TICKET_INCLUDE = {
     },
   },
   stationTicketItems: {
-    orderBy: [{ createdAt: 'asc' as const }],
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
     include: {
       orderItem: {
         include: {

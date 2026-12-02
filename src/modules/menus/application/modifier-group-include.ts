@@ -1,4 +1,8 @@
-const optionsOrder = { sortOrder: 'asc' as const };
+const optionsOrder = [
+  { sortOrder: 'asc' as const },
+  { createdAt: 'asc' as const },
+  { id: 'asc' as const },
+];
 const groupsOrder = [{ sortOrder: 'asc' as const }, { name: 'asc' as const }];
 
 const leafGroup = { options: { orderBy: optionsOrder } };

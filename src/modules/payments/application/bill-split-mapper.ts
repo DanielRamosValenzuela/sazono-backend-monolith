@@ -23,7 +23,7 @@ export type BillSplitWithParticipants = {
 
 export const BILL_SPLIT_INCLUDE = {
   participants: {
-    orderBy: [{ createdAt: 'asc' as const }],
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
   },
 } satisfies Prisma.BillSplitInclude;
 

@@ -95,6 +95,17 @@ describe('CreateBillSplitService', () => {
     expect(result.splitMode).toBe(BillSplitMode.BY_AMOUNT);
     expect(result.participants).toHaveLength(2);
     expect(billSplitCreateMock).toHaveBeenCalled();
+
+    const created = (
+      billSplitCreateMock.mock.calls[0][0] as {
+        data: { participants: { create: Array<{ createdAt: Date }> } };
+      }
+    ).data.participants.create;
+
+    expect(created.map((row) => row.createdAt.getTime())).toEqual([
+      created[0].createdAt.getTime(),
+      created[0].createdAt.getTime() + 1,
+    ]);
   });
 
   it('rejects splits when allocations do not match the remaining balance', async () => {
