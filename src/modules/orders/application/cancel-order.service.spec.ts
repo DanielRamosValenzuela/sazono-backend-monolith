@@ -9,6 +9,7 @@ import {
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { CancelOrderService } from './cancel-order.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
@@ -48,6 +49,9 @@ describe('CancelOrderService', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   const authUser = {
     sub: 'auth-1',
     profileType: LoginProfileType.STAFF,
@@ -59,7 +63,7 @@ describe('CancelOrderService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CancelOrderService(prisma, BranchAccessService);
+    service = new CancelOrderService(prisma, BranchAccessService, auditService);
   });
 
   it('cancels an awaiting payment QR order without touching the bill', async () => {
@@ -73,10 +77,21 @@ describe('CancelOrderService', () => {
     });
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
       branchId: 'branch-1',
       roles: ['WAITER'],
     });
-    transactionMock.mockResolvedValue([]);
+    const preOrderUpdateMock = jest.fn().mockResolvedValue({});
+    const preOrderItemUpdateManyMock = jest
+      .fn()
+      .mockResolvedValue({ count: 0 });
+    const preTx = {
+      order: { update: preOrderUpdateMock },
+      orderItem: { updateMany: preOrderItemUpdateManyMock },
+    };
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) => callback(preTx),
+    );
     orderFindUniqueOrThrowMock.mockResolvedValue({
       id: 'order-1',
       tableSessionId: 'session-1',
@@ -92,10 +107,25 @@ describe('CancelOrderService', () => {
       stationTickets: [],
     });
 
-    const result = await service.execute(authUser, 'order-1', {});
+    const result = await service.execute(authUser, 'order-1', {
+      reason: 'Se equivoco de mesa',
+    });
 
     expect(result.status).toBe(OrderStatus.CANCELLED);
     expect(transactionMock).toHaveBeenCalled();
+    expect(preOrderUpdateMock).toHaveBeenCalled();
+    expect(auditRecordMock).toHaveBeenCalledWith(preTx, {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: 'WAITER',
+      action: 'ORDER_CANCELLED',
+      entityType: 'Order',
+      entityId: 'order-1',
+      before: { status: OrderStatus.AWAITING_PAYMENT, billId: 'bill-1' },
+      after: { status: OrderStatus.CANCELLED },
+      reason: 'Se equivoco de mesa',
+    });
   });
 
   it('allows a WAITER to cancel a ROUTED order (queued, no ticket started yet)', async () => {
@@ -195,6 +225,15 @@ describe('CancelOrderService', () => {
       status: OrderStatus.CANCELLED,
       notes: 'cliente cambio de opinion',
     });
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'ORDER_CANCELLED',
+        entityId: 'order-2',
+        before: { status: OrderStatus.ROUTED, billId: 'bill-1' },
+        reason: 'cliente cambio de opinion',
+      }),
+    );
   });
 
   it('still blocks a WAITER from cancelling an order that is IN_PREPARATION', async () => {
@@ -353,5 +392,6 @@ describe('CancelOrderService', () => {
       code: 'REFUND_REQUIRED',
       billId: 'bill-8',
     });
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 });

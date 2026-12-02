@@ -14,6 +14,11 @@ import {
   Role,
   StationTicketStatus,
 } from '@prisma/client';
+import { highestRole } from '../../../common/audit/actor-role';
+import {
+  AuditService,
+  type AuditRecordInput,
+} from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { lockBill } from '../../billing/application/lock-bill';
@@ -43,6 +48,16 @@ const IN_PRODUCTION_STATUSES: OrderStatus[] = [
   OrderStatus.READY,
 ];
 
+type CancelAudit = Pick<
+  AuditRecordInput,
+  | 'restaurantId'
+  | 'branchId'
+  | 'actorStaffUserId'
+  | 'actorRole'
+  | 'before'
+  | 'reason'
+>;
+
 export const REFUND_REQUIRED_CODE = 'REFUND_REQUIRED';
 
 export const refundRequiredBody = (billId: string) => ({
@@ -57,6 +72,7 @@ export class CancelOrderService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -84,6 +100,14 @@ export class CancelOrderService {
     );
 
     const reason = dto.reason?.trim() || null;
+    const audit = {
+      restaurantId: context.restaurantId,
+      branchId: order.branchId,
+      actorStaffUserId: context.staffUserId,
+      actorRole: highestRole(context.roles),
+      before: { status: order.status, billId: order.billId },
+      reason,
+    };
 
     const isQueuedNotStarted = QUEUED_NOT_STARTED_STATUSES.includes(
       order.status,
@@ -91,7 +115,7 @@ export class CancelOrderService {
     const isInProduction = IN_PRODUCTION_STATUSES.includes(order.status);
 
     if (PRE_PRODUCTION_STATUSES.includes(order.status)) {
-      await this.cancelPreProductionOrder(order.id, reason);
+      await this.cancelPreProductionOrder(order.id, reason, audit);
     } else if (isQueuedNotStarted || isInProduction) {
       if (isInProduction) {
         const isSupervisor =
@@ -109,7 +133,12 @@ export class CancelOrderService {
         throw new ConflictException(refundRequiredBody(order.billId));
       }
 
-      await this.cancelInProductionOrder(order, reason, context.staffUserId);
+      await this.cancelInProductionOrder(
+        order,
+        reason,
+        context.staffUserId,
+        audit,
+      );
     } else {
       throw new ConflictException(
         'La orden indicada ya fue entregada o cancelada.',
@@ -128,9 +157,10 @@ export class CancelOrderService {
   private async cancelPreProductionOrder(
     orderId: string,
     reason: string | null,
+    audit: CancelAudit,
   ): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.order.update({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({
         where: {
           id: orderId,
         },
@@ -138,16 +168,31 @@ export class CancelOrderService {
           status: OrderStatus.CANCELLED,
           ...(reason ? { notes: reason } : {}),
         },
-      }),
-      this.prisma.orderItem.updateMany({
+      });
+      await tx.orderItem.updateMany({
         where: {
           orderId,
         },
         data: {
           status: OrderItemStatus.CANCELLED,
         },
-      }),
-    ]);
+      });
+      await this.recordCancellation(tx, orderId, audit);
+    });
+  }
+
+  private recordCancellation(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    audit: CancelAudit,
+  ): Promise<void> {
+    return this.auditService.record(tx, {
+      ...audit,
+      action: 'ORDER_CANCELLED',
+      entityType: 'Order',
+      entityId: orderId,
+      after: { status: OrderStatus.CANCELLED },
+    });
   }
   private async cancelInProductionOrder(
     order: {
@@ -157,6 +202,7 @@ export class CancelOrderService {
     },
     reason: string | null,
     actorStaffUserId: string | null,
+    audit: CancelAudit,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await lockBill(tx, order.billId);
@@ -292,6 +338,8 @@ export class CancelOrderService {
           ...(reason ? { notes: reason } : {}),
         },
       });
+
+      await this.recordCancellation(tx, order.id, audit);
     });
   }
 }
