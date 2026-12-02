@@ -13,6 +13,7 @@ describe('lockAndReadBill', () => {
         tipAmount: '500.00',
         totalAmount: '11500.00',
         remainingAmount: '9000.00',
+        hasActiveDiscounts: true,
       },
     ]);
     const tx = { $queryRaw: queryRaw } as unknown as Prisma.TransactionClient;
@@ -28,6 +29,7 @@ describe('lockAndReadBill', () => {
     expect(bill.tipAmount).toEqual(new Prisma.Decimal(500));
     expect(bill.totalAmount).toEqual(new Prisma.Decimal(11500));
     expect(bill.remainingAmount).toEqual(new Prisma.Decimal(9000));
+    expect(bill.hasActiveDiscounts).toBe(true);
   });
 
   it('throws NotFoundException when the bill does not exist', async () => {

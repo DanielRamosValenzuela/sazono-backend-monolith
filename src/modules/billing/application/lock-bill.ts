@@ -9,6 +9,7 @@ export type LockedBill = {
   tipAmount: Prisma.Decimal;
   totalAmount: Prisma.Decimal;
   remainingAmount: Prisma.Decimal;
+  hasActiveDiscounts: boolean;
 };
 
 type LockedBillRow = {
@@ -19,6 +20,7 @@ type LockedBillRow = {
   tipAmount: string;
   totalAmount: string;
   remainingAmount: string;
+  hasActiveDiscounts: boolean;
 };
 
 export async function lockBill(
@@ -43,7 +45,11 @@ export async function lockAndReadBill(
         discount_amount::text AS "discountAmount",
         tip_amount::text AS "tipAmount",
         total_amount::text AS "totalAmount",
-        remaining_amount::text AS "remainingAmount"
+        remaining_amount::text AS "remainingAmount",
+        EXISTS (
+          SELECT 1 FROM bill_discounts d
+          WHERE d.bill_id = bills.id AND d.voided_at IS NULL
+        ) AS "hasActiveDiscounts"
       FROM bills
       WHERE id = ${billId}::uuid
       FOR UPDATE
@@ -62,5 +68,6 @@ export async function lockAndReadBill(
     tipAmount: new Prisma.Decimal(row.tipAmount),
     totalAmount: new Prisma.Decimal(row.totalAmount),
     remainingAmount: new Prisma.Decimal(row.remainingAmount),
+    hasActiveDiscounts: row.hasActiveDiscounts,
   };
 }

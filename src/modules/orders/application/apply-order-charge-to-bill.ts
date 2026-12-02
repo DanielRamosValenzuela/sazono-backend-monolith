@@ -42,7 +42,9 @@ export async function applyOrderChargeToBill(
 
   const paidAmount = bill.totalAmount.sub(bill.remainingAmount);
   const subtotalAmount = bill.subtotalAmount.add(chargeAmount);
-  const discountAmount = await refreshBillDiscounts(tx, bill.id);
+  const discountAmount = bill.hasActiveDiscounts
+    ? await refreshBillDiscounts(tx, bill.id)
+    : new Prisma.Decimal(0);
   const { taxAmount, totalAmount } = computeBillTotals(
     subtotalAmount,
     bill.tipAmount,
