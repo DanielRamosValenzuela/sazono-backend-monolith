@@ -220,7 +220,7 @@ describe('refund SQL shape', () => {
       expect(query.sql).toContain('r.branch_id = ?::uuid');
       expect(query.sql).toContain('r.completed_at >= ?');
       expect(query.sql).toContain('r.completed_at < ?');
-      expect(query.sql).toContain('ORDER BY x.completed_at DESC, x.id DESC');
+      expect(query.sql).toContain('ORDER BY x.event_at DESC, x.id DESC');
       expect(query.sql).toContain('bill_has_active_orders');
       expect(query.sql).toMatch(/ao\.status::text IN \(\?(,\s?\?){4}\)/);
       expect(query.values).toContain(51);
@@ -233,6 +233,67 @@ describe('refund SQL shape', () => {
           'READY',
         ]),
       );
+    });
+
+    it('lists only succeeded refunds by default with the plain completed_at range', async () => {
+      const query = await page();
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain("r.status::text = 'SUCCEEDED'");
+      expect(flat).toContain('r.completed_at >= ?');
+      expect(flat).toContain('r.completed_at < ?');
+      expect(flat).not.toContain('r.completed_at IS NULL');
+      expect(flat).toContain('r.completed_at AS event_at');
+    });
+
+    it('keeps the plain completed_at range when only succeeded refunds are requested', async () => {
+      const query = await page({ refundStatuses: ['SUCCEEDED'] });
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('r.status::text IN (?)');
+      expect(flat).not.toContain("r.status::text = 'SUCCEEDED'");
+      expect(flat).not.toContain('r.completed_at IS NULL');
+    });
+
+    it.each([
+      [['FAILED']],
+      [['PENDING', 'REQUIRES_MANUAL_REVIEW']],
+      [['SUCCEEDED', 'FAILED']],
+    ])(
+      'falls back to the request date for refunds that never completed when %j is requested',
+      async (refundStatuses) => {
+        const query = await page({
+          refundStatuses,
+          timeFromMinute: 600,
+        });
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(
+          '(r.completed_at IS NULL AND r.created_at >= ? AND r.created_at < ?)',
+        );
+        expect(flat).toContain(
+          'COALESCE(r.completed_at, r.created_at) AS event_at',
+        );
+        expect(flat).toContain(
+          '(COALESCE(r.completed_at, r.created_at) AT TIME ZONE ?::text)',
+        );
+        expect(flat).not.toContain("r.status::text = 'SUCCEEDED'");
+        expect(flat).toContain('ORDER BY x.event_at DESC, x.id DESC');
+        expect(query.values).toEqual(expect.arrayContaining(refundStatuses));
+      },
+    );
+
+    it('uses the same status rule for the totals', async () => {
+      const failed = await last(() =>
+        repository.findRefundTotals({
+          ...refundsFilter,
+          refundStatuses: ['FAILED'],
+        }),
+      );
+      const def = await last(() => repository.findRefundTotals(refundsFilter));
+
+      expect(failed.sql).toContain('r.completed_at IS NULL AND r.created_at');
+      expect(def.sql).toContain("r.status::text = 'SUCCEEDED'");
     });
 
     it('limits a cashier to the refunds he registered', async () => {

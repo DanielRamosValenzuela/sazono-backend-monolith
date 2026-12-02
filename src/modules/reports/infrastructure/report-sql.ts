@@ -707,11 +707,30 @@ export function periodRefundsSql(filter: BillFilter): Prisma.Sql {
 }
 
 export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
+  const succeededOnly = filter.refundStatuses.every(
+    (status) => status === 'SUCCEEDED',
+  );
+  const eventAt = succeededOnly
+    ? Prisma.sql`r.completed_at`
+    : Prisma.sql`COALESCE(r.completed_at, r.created_at)`;
   const conditions: Prisma.Sql[] = [
     Prisma.sql`r.branch_id = ${filter.branchId}::uuid`,
-    Prisma.sql`r.completed_at >= ${filter.start}`,
-    Prisma.sql`r.completed_at < ${filter.end}`,
   ];
+
+  if (succeededOnly) {
+    conditions.push(
+      Prisma.sql`r.completed_at >= ${filter.start}`,
+      Prisma.sql`r.completed_at < ${filter.end}`,
+    );
+  } else {
+    conditions.push(
+      Prisma.sql`((r.completed_at >= ${filter.start} AND r.completed_at < ${filter.end}) OR (r.completed_at IS NULL AND r.created_at >= ${filter.start} AND r.created_at < ${filter.end}))`,
+    );
+  }
+
+  if (filter.refundStatuses.length === 0) {
+    conditions.push(Prisma.sql`r.status::text = 'SUCCEEDED'`);
+  }
 
   if (filter.scopedToStaffUserId) {
     conditions.push(
@@ -772,7 +791,7 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
   conditions.push(
     ...amountConditionsSql(Prisma.sql`r.amount`, filter),
     ...tipConditionsSql(Prisma.sql`r.tip_amount`, filter),
-    ...timeConditionsSql(Prisma.sql`r.completed_at`, filter, filter.timeZone),
+    ...timeConditionsSql(eventAt, filter, filter.timeZone),
   );
 
   if (filter.q) {
@@ -793,6 +812,8 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
     SELECT
       r.id,
       r.completed_at,
+      r.created_at,
+      ${eventAt} AS event_at,
       r.amount,
       r.tip_amount,
       r.net_amount,

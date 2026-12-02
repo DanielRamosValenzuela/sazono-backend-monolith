@@ -50,7 +50,9 @@ export type RefundItemReportRecord = {
 export type RefundReportRecord = {
   items?: RefundItemReportRecord[];
   id: string;
-  completed_at: Date;
+  completed_at: Date | null;
+  created_at?: Date;
+  event_at?: Date;
   amount: Prisma.Decimal.Value;
   tip_amount: Prisma.Decimal.Value;
   net_amount: Prisma.Decimal.Value;
@@ -369,7 +371,7 @@ const SORT_COLUMNS = {
 } as const;
 
 const REFUND_SORT_COLUMNS = {
-  completedAt: { column: 'completed_at', cast: 'timestamptz' },
+  completedAt: { column: 'event_at', cast: 'timestamptz' },
   amount: { column: 'amount', cast: 'numeric' },
 } as const;
 
@@ -585,6 +587,8 @@ export class ReportsPrismaRepository {
       SELECT
         x.id::text AS id,
         x.completed_at,
+        x.created_at,
+        x.event_at,
         x.amount,
         x.tip_amount,
         x.net_amount,
