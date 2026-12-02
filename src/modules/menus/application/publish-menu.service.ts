@@ -1,9 +1,10 @@
-﻿import {
+import {
   BadRequestException,
   ConflictException,
   Injectable,
 } from '@nestjs/common';
-import { Role, MenuStatus } from '@prisma/client';
+import { MenuStatus, Prisma, Role } from '@prisma/client';
+import { acquireMenuLock } from './acquire-menu-lock';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -14,6 +15,9 @@ import { collectModifierWarnings, mapMenuDetail } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PublishMenuResponseDto } from '../presentation/http/dto/menus.dto';
+
+const PUBLISH_CONFLICT_MESSAGE =
+  'Otra carta se publicó al mismo tiempo o esta carta ya no es un borrador. Recarga e intenta de nuevo.';
 
 @Injectable()
 export class PublishMenuService {
@@ -45,69 +49,83 @@ export class PublishMenuService {
 
     const publishedAt = new Date();
 
-    const publishedMenu = await this.prisma.$transaction(async (tx) => {
-      await tx.menu.updateMany({
-        where: {
-          branchId: menu.branchId,
-          status: MenuStatus.PUBLISHED,
-          id: {
-            not: menu.id,
+    const publishedMenu = await this.prisma
+      .$transaction(async (tx) => {
+        await acquireMenuLock(tx, `menu-publish:${menu.branchId}`);
+
+        await tx.menu.updateMany({
+          where: {
+            branchId: menu.branchId,
+            status: MenuStatus.PUBLISHED,
+            id: {
+              not: menu.id,
+            },
           },
-        },
-        data: {
-          status: MenuStatus.ARCHIVED,
-        },
-      });
+          data: {
+            status: MenuStatus.ARCHIVED,
+          },
+        });
 
-      await tx.menu.update({
-        where: {
-          id: menu.id,
-        },
-        data: {
-          status: MenuStatus.PUBLISHED,
-          publishedAt,
-        },
-      });
+        const { count } = await tx.menu.updateMany({
+          where: {
+            id: menu.id,
+            status: MenuStatus.DRAFT,
+          },
+          data: {
+            status: MenuStatus.PUBLISHED,
+            publishedAt,
+          },
+        });
 
-      await tx.branchSettings.update({
-        where: {
-          branchId: menu.branchId,
-        },
-        data: {
-          defaultMenuId: menu.id,
-        },
-      });
+        if (count === 0) {
+          throw new ConflictException(PUBLISH_CONFLICT_MESSAGE);
+        }
 
-      return tx.menu.findUniqueOrThrow({
-        where: {
-          id: menu.id,
-        },
-        include: {
-          categories: {
-            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-            include: {
-              items: {
-                orderBy: [{ name: 'asc' }],
-                include: {
-                  preparationStation: true,
-                  media: {
-                    orderBy: {
-                      sortOrder: 'asc',
+        await tx.branchSettings.update({
+          where: {
+            branchId: menu.branchId,
+          },
+          data: {
+            defaultMenuId: menu.id,
+          },
+        });
+
+        return tx.menu.findUniqueOrThrow({
+          where: {
+            id: menu.id,
+          },
+          include: {
+            categories: {
+              orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+              include: {
+                items: {
+                  orderBy: [{ name: 'asc' }],
+                  include: {
+                    preparationStation: true,
+                    media: {
+                      orderBy: {
+                        sortOrder: 'asc',
+                      },
                     },
-                  },
-                  modifierGroups: {
-                    orderBy: { sortOrder: 'asc' },
-                    include: {
-                      modifierGroup: { include: MODIFIER_GROUP_TREE_INCLUDE },
+                    modifierGroups: {
+                      orderBy: { sortOrder: 'asc' },
+                      include: {
+                        modifierGroup: { include: MODIFIER_GROUP_TREE_INCLUDE },
+                      },
                     },
                   },
                 },
               },
             },
           },
-        },
+        });
+      })
+      .catch((error: unknown) => {
+        throw error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+          ? new ConflictException(PUBLISH_CONFLICT_MESSAGE)
+          : error;
       });
-    });
 
     const warnings = collectModifierWarnings(
       publishedMenu.categories.flatMap((category) =>
