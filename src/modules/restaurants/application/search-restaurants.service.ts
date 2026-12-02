@@ -5,6 +5,7 @@ import type { RestaurantSearchResultDto } from '../presentation/http/dto/search-
 
 const MAX_RESULTS = 5;
 const CANDIDATE_POOL = 25;
+const LIKE_METACHARACTERS = /[\\%_]/g;
 
 @Injectable()
 export class SearchRestaurantsService {
@@ -21,7 +22,7 @@ export class SearchRestaurantsService {
       where: {
         status: RestaurantStatus.ACTIVE,
         name: {
-          contains: normalizedQuery,
+          contains: normalizedQuery.replace(LIKE_METACHARACTERS, '\\$&'),
           mode: 'insensitive',
         },
       },

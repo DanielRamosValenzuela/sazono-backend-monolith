@@ -64,6 +64,7 @@ export class RestaurantsController {
   }
 
   @Get('by-slug/:slug')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({
     summary:
       'Resuelve el nombre publico de un restaurante por su slug de login. Sin autenticacion.',

@@ -61,6 +61,38 @@ describe('SearchRestaurantsService', () => {
     expect(result).toEqual([{ name: 'Belifest', slug: 'belifest' }]);
   });
 
+  it.each([
+    ['%%', '\\%\\%'],
+    ['a_b', 'a\\_b'],
+    ['a\\b', 'a\\\\b'],
+  ])('escapes LIKE wildcards in %s', async (query, escaped) => {
+    restaurantFindManyMock.mockResolvedValue([]);
+
+    await service.execute(query);
+
+    expect(restaurantFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          name: { contains: escaped, mode: 'insensitive' },
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('keeps prefix ordering based on the literal query when it has wildcards', async () => {
+    restaurantFindManyMock.mockResolvedValue([
+      { name: 'Casa 100%', slug: 'casa-100' },
+      { name: '100% Carne', slug: '100-carne' },
+    ]);
+
+    const result = await service.execute('100%');
+
+    expect(result.map((restaurant) => restaurant.name)).toEqual([
+      '100% Carne',
+      'Casa 100%',
+    ]);
+  });
+
   it('lists prefix matches first and returns at most 5', async () => {
     restaurantFindManyMock.mockResolvedValue(
       [
