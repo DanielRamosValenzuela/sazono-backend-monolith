@@ -5,6 +5,7 @@ import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pa
 import { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 import type { BillSplitParticipantDetailResponseDto } from '../presentation/http/dto/payments.dto';
 import { buildPaymentOptions } from './build-payment-options';
+import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 
 @Injectable()
 export class GetBillSplitParticipantService {
@@ -45,10 +46,12 @@ export class GetBillSplitParticipantService {
     }
 
     const bill = participant.billSplit.bill;
-    const pending = Prisma.Decimal.max(
-      participant.allocatedAmount.sub(participant.paidAmount),
-      0,
-    );
+    const pending = PAYABLE_PARTICIPANT_STATUSES.includes(participant.status)
+      ? Prisma.Decimal.max(
+          participant.allocatedAmount.sub(participant.paidAmount),
+          0,
+        )
+      : new Prisma.Decimal(0);
     const payableAmount = Prisma.Decimal.min(pending, bill.remainingAmount);
 
     const connectedAccounts =

@@ -91,6 +91,22 @@ describe('GetBillSplitParticipantService', () => {
     expect(result).toMatchObject({ payableAmount: '4000', outOfSync: true });
   });
 
+  it('reports a cancelled participant with an unpaid share as not payable', async () => {
+    findFirstMock.mockResolvedValue({
+      ...participant,
+      status: BillSplitParticipantStatus.CANCELLED,
+    });
+    findConnectedByRestaurantMock.mockResolvedValue([]);
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result).toMatchObject({
+      status: BillSplitParticipantStatus.CANCELLED,
+      payableAmount: '0',
+      outOfSync: false,
+    });
+  });
+
   it('reports a cancelled participant that already paid as not payable', async () => {
     findFirstMock.mockResolvedValue({
       ...participant,
