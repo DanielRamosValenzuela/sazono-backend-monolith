@@ -19,6 +19,7 @@ import { computeOrderChargeDelta } from '../../orders/application/apply-order-ch
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { assertNever } from '../domain/assert-never';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { FailPaymentService } from './fail-payment.service';
 import {
   PAYMENT_GATEWAY_RESOLVER,
@@ -119,6 +120,8 @@ export class StartRedirectPaymentService {
         quantity: item.quantity,
       })),
     );
+    assertTipWithinLimit(tipDelta, orderAmount);
+
     const paidAmount = orderAmount.add(tipDelta);
     const currency = order.branch.restaurant.currency;
     const resolvedGateway = await this.resolveRedirectGateway(
@@ -248,6 +251,8 @@ export class StartRedirectPaymentService {
       });
     }
 
+    assertTipWithinLimit(tipDelta, allocationRemaining);
+
     const paidAmount = allocationRemaining.add(tipDelta);
     const currency = bill.branch.restaurant.currency;
     const resolvedGateway = await this.resolveRedirectGateway(
@@ -303,6 +308,8 @@ export class StartRedirectPaymentService {
         remainingAmount: bill.remainingAmount.toString(),
       });
     }
+
+    assertTipWithinLimit(tipDelta, amount);
 
     const paidAmount = amount.add(tipDelta);
     const resolvedGateway = await this.resolveRedirectGateway(

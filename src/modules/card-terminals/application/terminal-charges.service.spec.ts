@@ -91,6 +91,23 @@ describe('TerminalChargesService.create', () => {
     expect(chargeCreateMock).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a tip above the amount to charge before touching the bill', async () => {
+    await expect(
+      service.create(
+        { sub: 'user-1' } as JwtPayload,
+        'branch-1',
+        { ...dto, tipAmount: '5001' },
+        'key-1',
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'TIP_TOO_HIGH' },
+    });
+
+    expect(billFindFirstMock).not.toHaveBeenCalled();
+    expect(chargeCreateMock).not.toHaveBeenCalled();
+  });
+
   it('refuses the charge when a manual payment took part of the balance after the first read', async () => {
     billFindUniqueMock.mockResolvedValue({
       status: BillStatus.PARTIALLY_PAID,

@@ -22,11 +22,18 @@ import {
   IsNumberString,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  CLP_AMOUNT_MESSAGE,
+  CLP_AMOUNT_PATTERN,
+  CLP_TIP_MESSAGE,
+  CLP_TIP_PATTERN,
+} from '../../../domain/clp-amount';
 
 export class PayQrOrderDto {
   @ApiPropertyOptional({
@@ -34,7 +41,7 @@ export class PayQrOrderDto {
     description: 'Propina opcional que se suma al total de la cuenta.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 
   @ApiPropertyOptional({
@@ -84,7 +91,7 @@ export class PayBillDto {
     example: '11800',
     description: 'Monto a pagar contra el saldo pendiente de la cuenta.',
   })
-  @IsNumberString()
+  @Matches(CLP_AMOUNT_PATTERN, { message: CLP_AMOUNT_MESSAGE })
   amount!: string;
 
   @ApiPropertyOptional({
@@ -92,7 +99,7 @@ export class PayBillDto {
     description: 'Propina opcional que se suma al total de la cuenta.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
 
@@ -240,7 +247,7 @@ export class CreateBillSplitParticipantDto {
     example: '11800',
     description: 'Parte del saldo pendiente asignada a este participante.',
   })
-  @IsNumberString()
+  @Matches(CLP_AMOUNT_PATTERN, { message: CLP_AMOUNT_MESSAGE })
   amount!: string;
 }
 
@@ -260,7 +267,7 @@ export class PayBillSplitParticipantDto {
     description: 'Propina opcional que se suma al total de la cuenta.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 
   @ApiPropertyOptional({
@@ -509,7 +516,7 @@ export class StartRedirectOrderPaymentDto {
     description: 'Propina opcional que se suma al total de la orden.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
 
@@ -527,7 +534,7 @@ export class StartRedirectBillPaymentDto {
     example: '11800',
     description: 'Monto a pagar contra el saldo pendiente de la cuenta.',
   })
-  @IsNumberString()
+  @Matches(CLP_AMOUNT_PATTERN, { message: CLP_AMOUNT_MESSAGE })
   amount!: string;
 
   @ApiPropertyOptional({
@@ -535,7 +542,7 @@ export class StartRedirectBillPaymentDto {
     description: 'Propina opcional que se suma al total de la cuenta.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
 
@@ -554,7 +561,7 @@ export class StartRedirectSplitParticipantPaymentDto {
     description: 'Propina opcional que se suma al total de la cuenta.',
   })
   @IsOptional()
-  @IsNumberString()
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
 

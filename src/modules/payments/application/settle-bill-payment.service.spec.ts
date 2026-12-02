@@ -341,6 +341,22 @@ describe('SettleBillPaymentService', () => {
     expect(attemptCreateMock).not.toHaveBeenCalled();
   });
 
+  it('rejects a tip larger than the amount paid before reserving an attempt', async () => {
+    await expect(
+      service.execute(
+        PaymentChannel.STAFF_OFFLINE,
+        openBill,
+        new Prisma.Decimal(10000),
+        new Prisma.Decimal(10001),
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'TIP_TOO_HIGH' },
+    });
+
+    expect(attemptCreateMock).not.toHaveBeenCalled();
+  });
+
   it('rejects payments over a bill that is not payable', async () => {
     await expect(
       service.execute(

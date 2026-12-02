@@ -17,6 +17,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
+import { assertTipWithinLimit } from '../../payments/application/assert-tip-within-limit';
 import { PAYMENT_DUPLICATE_WINDOW_MS } from '../../payments/application/reserve-payment-attempt';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -125,6 +126,8 @@ export class TerminalChargesService {
     if (amount.lte(0)) {
       throw new BadRequestException('El monto a cobrar debe ser mayor a cero.');
     }
+
+    assertTipWithinLimit(tip, amount);
 
     const existing = await this.findByKey(branchId, idempotencyKey);
 

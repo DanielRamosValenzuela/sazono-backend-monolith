@@ -26,8 +26,6 @@ Este slice cierra el ciclo comercial de la mesa:
 
 - `POST /api/v1/qr/tables/:qrToken/orders/:orderId/pay`
 - `POST /api/v1/qr/tables/:qrToken/bill/payments`
-- `POST /api/v1/qr/tables/:qrToken/bill/splits`
-- `GET /api/v1/qr/tables/:qrToken/bill/splits/current`
 - `POST /api/v1/qr/split-participants/:participantToken/pay`
 
 ## Proveedor de pago

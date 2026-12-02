@@ -30,6 +30,7 @@ import {
   type BillAfterPayment,
 } from './apply-payment-to-bill';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import {
   ChargePaymentService,
@@ -140,6 +141,8 @@ export class PayQrOrderService {
         quantity: item.quantity,
       })),
     );
+    assertTipWithinLimit(tipDelta, orderAmount);
+
     const paidAmount = orderAmount.add(tipDelta);
     const currency = order.branch.restaurant.currency;
 

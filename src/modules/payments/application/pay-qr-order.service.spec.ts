@@ -455,6 +455,21 @@ describe('PayQrOrderService', () => {
     });
   });
 
+  it('rejects a tip above the order amount before reserving any attempt', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+
+    await expect(
+      service.execute('qr-token', 'order-1', { tipAmount: '11801' }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'TIP_TOO_HIGH' },
+    });
+
+    expect(attemptCreateMock).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
   it('rejects paying an order that is not awaiting payment', async () => {
     tableFindUniqueMock.mockResolvedValue(table);
     orderFindUniqueMock.mockResolvedValue({

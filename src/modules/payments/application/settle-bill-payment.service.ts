@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
+import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import {
   ChargePaymentService,
@@ -188,6 +189,8 @@ export class SettleBillPaymentService {
         remainingAmount: bill.remainingAmount.toString(),
       });
     }
+
+    assertTipWithinLimit(tipDelta, amount);
 
     await assertNoPaymentInReview(this.prisma, bill.id);
 

@@ -4,15 +4,21 @@ import {
   IsBoolean,
   IsEnum,
   IsIn,
-  IsNumberString,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import {
+  CLP_AMOUNT_MESSAGE,
+  CLP_AMOUNT_PATTERN,
+  CLP_TIP_MESSAGE,
+  CLP_TIP_PATTERN,
+} from '../../../../payments/domain/clp-amount';
 
 export class CreateCardTerminalDto {
   @IsString()
@@ -61,14 +67,12 @@ export class CreateTerminalChargeDto {
   @IsUUID()
   terminalId!: string;
 
-  @IsNumberString({ no_symbols: true })
-  @MaxLength(12)
+  @Matches(CLP_AMOUNT_PATTERN, { message: CLP_AMOUNT_MESSAGE })
   amount!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsNumberString({ no_symbols: true })
-  @MaxLength(12)
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
 

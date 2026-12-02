@@ -9,12 +9,10 @@ import {
   BillStatus,
   Prisma,
   Role,
-  TableStatus,
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { BILL_SPLIT_INCLUDE, mapBillSplit } from './bill-split-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
@@ -49,14 +47,6 @@ export class CreateBillSplitService {
     return this.createSplit(bill, dto);
   }
 
-  async executeForQrToken(
-    qrToken: string,
-    dto: CreateBillSplitDto,
-  ): Promise<BillSplitResponseDto> {
-    const bill = await this.loadBillByQrToken(qrToken);
-    return this.createSplit(bill, dto);
-  }
-
   private async loadSplittableBill(billId: string) {
     const bill = await this.prisma.bill.findUnique({
       where: {
@@ -76,46 +66,6 @@ export class CreateBillSplitService {
     }
 
     return bill;
-  }
-
-  private async loadBillByQrToken(qrToken: string) {
-    const table = await this.prisma.table.findUnique({
-      where: {
-        qrToken,
-      },
-    });
-
-    if (!table || table.isVirtual || table.status === TableStatus.DISABLED) {
-      throw new BadRequestException('El QR indicado no esta disponible.');
-    }
-
-    const activeSession = await this.prisma.tableSession.findFirst({
-      where: {
-        tableId: table.id,
-        status: {
-          in: ACTIVE_TABLE_SESSION_STATUSES,
-        },
-      },
-      include: {
-        bill: {
-          include: {
-            branch: {
-              include: {
-                settings: true,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!activeSession?.bill) {
-      throw new BadRequestException(
-        'La mesa no tiene una cuenta abierta para dividir.',
-      );
-    }
-
-    return activeSession.bill;
   }
 
   private async createSplit(

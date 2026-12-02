@@ -19,6 +19,7 @@ import {
   type BillAfterPayment,
 } from './apply-payment-to-bill';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import {
   ChargePaymentService,
@@ -127,6 +128,8 @@ export class PayBillSplitParticipantService {
         'Este participante no tiene saldo pendiente.',
       );
     }
+
+    assertTipWithinLimit(tipDelta, allocationRemaining);
 
     const paidAmount = allocationRemaining.add(tipDelta);
     const currency = bill.branch.restaurant.currency;
