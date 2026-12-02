@@ -285,7 +285,32 @@ export class PrintDevicesService {
       PRINT_ADMIN_ROLES,
     );
 
-    await this.loadRecord(branchId, deviceId);
+    const device = await this.loadRecord(branchId, deviceId);
+
+    if (!device.active) {
+      const last = await this.load(branchId, deviceId);
+      const removed = await this.prisma.printDevice.deleteMany({
+        where: { id: deviceId, branchId, active: false },
+      });
+
+      if (removed.count === 0) {
+        throw new NotFoundException('El dispositivo indicado no existe.');
+      }
+
+      await this.audit.record(null, {
+        restaurantId: context.restaurantId,
+        branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'PRINT_DEVICE_DELETED',
+        entityType: 'PrintDevice',
+        entityId: deviceId,
+        before: { name: device.name, kind: device.kind },
+      });
+
+      return last;
+    }
+
     const released = await this.prisma.$transaction(async (tx) => {
       await tx.printDevice.update({
         where: { id: deviceId },

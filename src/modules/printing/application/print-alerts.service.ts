@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { PushNotificationService } from '../../notifications/application/push-notification.service';
-import { PrintingConfigService } from './printing-config.service';
 
 type AlertTarget = {
   restaurantId: string;
@@ -14,12 +13,10 @@ type AlertTarget = {
 @Injectable()
 export class PrintAlertsService {
   private readonly logger = new Logger(PrintAlertsService.name);
-  private readonly lastPrinterAlert = new Map<string, number>();
 
   constructor(
     private readonly audit: AuditService,
     private readonly push: PushNotificationService,
-    private readonly config: PrintingConfigService,
   ) {}
 
   async jobFailed(
@@ -37,24 +34,27 @@ export class PrintAlertsService {
   async printerOffline(
     target: AlertTarget,
     info: { printerName: string; lastError: string | null },
-  ): Promise<boolean> {
-    const last = this.lastPrinterAlert.get(target.entityId) ?? 0;
-
-    if (Date.now() - last < this.config.alertCooldownMs) {
-      return false;
-    }
-
-    this.lastPrinterAlert.set(target.entityId, Date.now());
+  ): Promise<void> {
     await this.record(target, 'PRINTER_OFFLINE', {
       lastError: info.lastError,
     });
     await this.notify(target.branchId, {
-      title: 'Impresora sin conexion',
-      body: `${info.printerName} sin conexion. Las comandas siguen en pantalla.`,
+      title: 'Impresora sin conexión',
+      body: `${info.printerName} sin conexión. Las comandas siguen en pantalla.`,
       data: { type: 'PRINTER_OFFLINE', printerId: target.entityId },
     });
+  }
 
-    return true;
+  async printerRecovered(
+    target: AlertTarget,
+    info: { printerName: string },
+  ): Promise<void> {
+    await this.record(target, 'PRINTER_ONLINE', {});
+    await this.notify(target.branchId, {
+      title: 'Impresora de nuevo en línea',
+      body: `${info.printerName} volvió a estar en línea.`,
+      data: { type: 'PRINTER_ONLINE', printerId: target.entityId },
+    });
   }
 
   private async record(

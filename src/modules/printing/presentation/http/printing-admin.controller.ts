@@ -306,7 +306,8 @@ export class PrintingAdminController {
   @Delete('devices/:deviceId')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
-    summary: 'Revoca el dispositivo: su token deja de funcionar. ADMIN.',
+    summary:
+      'Revoca el dispositivo (su token deja de funcionar); si ya estaba revocado, lo elimina. ADMIN.',
   })
   revokeDevice(
     @CurrentAuthUser() user: JwtPayload,

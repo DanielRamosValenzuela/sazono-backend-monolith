@@ -34,6 +34,12 @@ import { PrintingConfigService } from './printing-config.service';
 export const PRINT_ADMIN_ROLES: Role[] = [Role.ADMIN];
 export const PRINT_READ_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR];
 
+const PRINTER_INACTIVE_MARK = 'PRINTER_INACTIVE';
+const UNPRINTED_KINDS: PrintJobKind[] = [
+  PrintJobKind.COMANDA,
+  PrintJobKind.VOID,
+];
+
 export type PrinterWithLinks = Printer & {
   stations: { preparationStationId: string }[];
   devices: { deviceId: string }[];
@@ -256,44 +262,41 @@ export class PrintersService {
       this.assertTcpAllowed(transport);
     }
 
-    const updated = await this.prisma.printer
-      .update({
-        where: { id: printerId },
-        data: {
-          ...(name ? { name } : {}),
-          ...(dto.transport ? { transport: dto.transport } : {}),
-          ...(connection
-            ? { connection: connection as Prisma.InputJsonValue }
-            : {}),
-          ...(dto.paperWidthMm !== undefined
-            ? { paperWidthMm: dto.paperWidthMm }
-            : {}),
-          ...(dto.columns !== undefined ? { columns: dto.columns } : {}),
-          ...(dto.codepage !== undefined ? { codepage: dto.codepage } : {}),
-          ...(dto.escTCodepageId !== undefined
-            ? { escTCodepageId: dto.escTCodepageId }
-            : {}),
-          ...(dto.copies !== undefined ? { copies: dto.copies } : {}),
-          ...(dto.autoCut !== undefined ? { autoCut: dto.autoCut } : {}),
-          ...(dto.cashDrawer !== undefined
-            ? { cashDrawer: dto.cashDrawer }
-            : {}),
-          ...(dto.printVoidSlips !== undefined
-            ? { printVoidSlips: dto.printVoidSlips }
-            : {}),
-          ...(dto.active !== undefined ? { active: dto.active } : {}),
-        },
-        include: LINKS_INCLUDE,
-      })
-      .catch((error: unknown) => {
-        if (isUniqueViolation(error)) {
-          throw new ConflictException(
-            'Ya existe una impresora con ese nombre en la sucursal.',
-          );
-        }
+    const data: Prisma.PrinterUpdateInput = {
+      ...(name ? { name } : {}),
+      ...(dto.transport ? { transport: dto.transport } : {}),
+      ...(connection
+        ? { connection: connection as Prisma.InputJsonValue }
+        : {}),
+      ...(dto.paperWidthMm !== undefined
+        ? { paperWidthMm: dto.paperWidthMm }
+        : {}),
+      ...(dto.columns !== undefined ? { columns: dto.columns } : {}),
+      ...(dto.codepage !== undefined ? { codepage: dto.codepage } : {}),
+      ...(dto.escTCodepageId !== undefined
+        ? { escTCodepageId: dto.escTCodepageId }
+        : {}),
+      ...(dto.copies !== undefined ? { copies: dto.copies } : {}),
+      ...(dto.autoCut !== undefined ? { autoCut: dto.autoCut } : {}),
+      ...(dto.cashDrawer !== undefined ? { cashDrawer: dto.cashDrawer } : {}),
+      ...(dto.printVoidSlips !== undefined
+        ? { printVoidSlips: dto.printVoidSlips }
+        : {}),
+      ...(dto.active !== undefined ? { active: dto.active } : {}),
+    };
+    const { updated, cancelledJobs } = await this.persistUpdate(
+      printerId,
+      data,
+      dto.active === false && current.active,
+    ).catch((error: unknown) => {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException(
+          'Ya existe una impresora con ese nombre en la sucursal.',
+        );
+      }
 
-        throw error;
-      });
+      throw error;
+    });
 
     if (dto.transport && dto.transport !== current.transport) {
       await this.prisma.printDevicePrinter.deleteMany({
@@ -310,7 +313,11 @@ export class PrintersService {
       entityType: 'Printer',
       entityId: printerId,
       before: { name: current.name, transport: current.transport },
-      after: { name: updated.name, transport: updated.transport },
+      after: {
+        name: updated.name,
+        transport: updated.transport,
+        ...(cancelledJobs > 0 ? { cancelledJobs } : {}),
+      },
     });
 
     return mapPrinter(updated);
@@ -327,15 +334,29 @@ export class PrintersService {
       PRINT_ADMIN_ROLES,
     );
     const printer = await this.loadPrinter(branchId, printerId);
-    const inProgress = await this.prisma.printJob.count({
-      where: { printerId, status: PrintJobStatus.CLAIMED },
+    const open = await this.prisma.printJob.count({
+      where: {
+        printerId,
+        OR: [
+          { status: PrintJobStatus.CLAIMED },
+          ...(printer.active
+            ? [
+                {
+                  status: PrintJobStatus.PENDING,
+                  kind: { in: UNPRINTED_KINDS },
+                },
+              ]
+            : []),
+        ],
+      },
     });
 
-    if (inProgress > 0) {
+    if (open > 0) {
       throw new ConflictException({
         message:
-          'La impresora tiene trabajos en curso: espera a que terminen e intenta de nuevo.',
+          'La impresora tiene comandas por imprimir o trabajos en curso: espera a que terminen o desactiva la impresora e intenta de nuevo.',
         code: 'PRINTER_HAS_OPEN_JOBS',
+        openJobs: open,
       });
     }
 
@@ -584,6 +605,40 @@ export class PrintersService {
     }
 
     return printer;
+  }
+
+  private async persistUpdate(
+    printerId: string,
+    data: Prisma.PrinterUpdateInput,
+    cancelPending: boolean,
+  ): Promise<{ updated: PrinterWithLinks; cancelledJobs: number }> {
+    if (!cancelPending) {
+      const updated = await this.prisma.printer.update({
+        where: { id: printerId },
+        data,
+        include: LINKS_INCLUDE,
+      });
+
+      return { updated, cancelledJobs: 0 };
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const cancelled = await tx.printJob.updateMany({
+        where: { printerId, status: PrintJobStatus.PENDING },
+        data: {
+          status: PrintJobStatus.CANCELLED,
+          leaseUntil: null,
+          lastError: PRINTER_INACTIVE_MARK,
+        },
+      });
+      const updated = await tx.printer.update({
+        where: { id: printerId },
+        data,
+        include: LINKS_INCLUDE,
+      });
+
+      return { updated, cancelledJobs: cancelled.count };
+    });
   }
 
   private connectionOrThrow(
