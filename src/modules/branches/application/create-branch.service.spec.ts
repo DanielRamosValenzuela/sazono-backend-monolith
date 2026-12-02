@@ -183,4 +183,32 @@ describe('CreateBranchService', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(transactionMock).not.toHaveBeenCalled();
   });
+
+  it('rejects a staff user whose roles were all removed once the restaurant already has a branch', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-4',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [],
+    });
+    restaurantFindUniqueOrThrowMock.mockResolvedValue({
+      branchQuota: 5,
+      _count: { branches: 1 },
+    });
+
+    await expect(
+      service.execute(
+        {
+          sub: 'auth-4',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-4',
+          restaurantId: 'restaurant-1',
+        },
+        {
+          name: 'Ñuñoa',
+        },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
 });

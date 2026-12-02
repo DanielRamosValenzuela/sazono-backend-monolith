@@ -53,13 +53,11 @@ export class CreateBranchService {
       );
     }
 
-    const canCreateBranch =
-      staffUser.branchRoles.length === 0 ||
-      staffUser.branchRoles.some(
-        (branchRole) => branchRole.role === Role.ADMIN,
-      );
+    const hasAdminRole = staffUser.branchRoles.some(
+      (branchRole) => branchRole.role === Role.ADMIN,
+    );
 
-    if (!canCreateBranch) {
+    if (!hasAdminRole && staffUser.branchRoles.length > 0) {
       throw new ForbiddenException(
         'Solo un admin de sucursal puede crear nuevas sucursales.',
       );
@@ -78,6 +76,12 @@ export class CreateBranchService {
         },
       },
     });
+
+    if (!hasAdminRole && restaurant._count.branches > 0) {
+      throw new ForbiddenException(
+        'Solo un admin de sucursal puede crear nuevas sucursales.',
+      );
+    }
 
     if (restaurant._count.branches >= restaurant.branchQuota) {
       throw new ForbiddenException(
