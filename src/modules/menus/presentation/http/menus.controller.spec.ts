@@ -1,4 +1,5 @@
-import { PATH_METADATA } from '@nestjs/common/constants';
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { MenusController } from './menus.controller';
 
 const getRoutePaths = (): string[] =>
@@ -22,5 +23,31 @@ describe('MenusController route order', () => {
     expect(paths.indexOf('published')).toBeGreaterThan(-1);
     expect(paths.indexOf('published')).toBeLessThan(parameterIndex);
     expect(paths.indexOf('modifier-groups')).toBeLessThan(parameterIndex);
+  });
+
+  it('exposes DELETE routes for items, categories, modifier groups and options', () => {
+    const deletes = Object.getOwnPropertyNames(MenusController.prototype)
+      .filter((name) => name !== 'constructor')
+      .map((name) => {
+        const handler =
+          MenusController.prototype[name as keyof MenusController];
+
+        return {
+          method: Reflect.getMetadata(METHOD_METADATA, handler) as
+            number | undefined,
+          path: Reflect.getMetadata(PATH_METADATA, handler) as string,
+        };
+      })
+      .filter((route) => route.method === RequestMethod.DELETE)
+      .map((route) => route.path);
+
+    expect(deletes).toEqual(
+      expect.arrayContaining([
+        'items/:menuItemId',
+        'categories/:menuCategoryId',
+        'modifier-groups/:modifierGroupId',
+        'modifier-options/:modifierOptionId',
+      ]),
+    );
   });
 });

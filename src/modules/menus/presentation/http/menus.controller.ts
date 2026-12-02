@@ -35,9 +35,13 @@ import { CreateMenuService } from '../../application/create-menu.service';
 import { CreateModifierGroupService } from '../../application/create-modifier-group.service';
 import { CreateModifierOptionService } from '../../application/create-modifier-option.service';
 import { CreatePreparationStationService } from '../../application/create-preparation-station.service';
+import { DeleteMenuCategoryService } from '../../application/delete-menu-category.service';
 import { DeleteMenuCategoryTranslationService } from '../../application/delete-menu-category-translation.service';
+import { DeleteMenuItemService } from '../../application/delete-menu-item.service';
 import { DeleteMenuItemTranslationService } from '../../application/delete-menu-item-translation.service';
 import { DeleteMenuService } from '../../application/delete-menu.service';
+import { DeleteModifierGroupService } from '../../application/delete-modifier-group.service';
+import { DeleteModifierOptionService } from '../../application/delete-modifier-option.service';
 import { DuplicateMenuService } from '../../application/duplicate-menu.service';
 import { GetMenuDetailService } from '../../application/get-menu-detail.service';
 import { GetPublishedMenuForStaffService } from '../../application/get-published-menu-for-staff.service';
@@ -69,6 +73,8 @@ import {
   CreateModifierGroupDto,
   CreateModifierOptionDto,
   CreatePreparationStationDto,
+  DeleteMenuCategoryQueryDto,
+  DeleteModifierGroupQueryDto,
   DuplicateMenuDto,
   ListMenusQueryDto,
   ListModifierGroupsQueryDto,
@@ -135,6 +141,10 @@ export class MenusController {
     private readonly deleteMenuCategoryTranslationService: DeleteMenuCategoryTranslationService,
     private readonly deleteMenuItemTranslationService: DeleteMenuItemTranslationService,
     private readonly updateMenuService: UpdateMenuService,
+    private readonly deleteMenuCategoryService: DeleteMenuCategoryService,
+    private readonly deleteMenuItemService: DeleteMenuItemService,
+    private readonly deleteModifierGroupService: DeleteModifierGroupService,
+    private readonly deleteModifierOptionService: DeleteModifierOptionService,
   ) {}
 
   @Post('preparation-stations')
@@ -672,6 +682,76 @@ export class MenusController {
     @Body() dto: UpdateMenuDto,
   ): Promise<MenuListItemResponseDto> {
     return this.updateMenuService.execute(authUser, menuId, dto);
+  }
+
+  @Delete('categories/:menuCategoryId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina una categoria de una carta draft. Con productos exige cascade=true; con subcategorias responde 409.',
+  })
+  deleteMenuCategory(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
+    @Query() query: DeleteMenuCategoryQueryDto,
+  ): Promise<void> {
+    return this.deleteMenuCategoryService.execute(
+      authUser,
+      menuCategoryId,
+      query,
+    );
+  }
+
+  @Delete('items/:menuItemId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina un item de una carta draft con su imagen, traducciones y grupos asociados.',
+  })
+  deleteMenuItem(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+  ): Promise<void> {
+    return this.deleteMenuItemService.execute(authUser, menuItemId);
+  }
+
+  @Delete('modifier-groups/:modifierGroupId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina un grupo de modificadores con sus opciones y sub-grupos. Si esta asociado a productos responde 409 MODIFIER_GROUP_IN_USE; detach=true lo quita de cartas no publicadas.',
+  })
+  deleteModifierGroup(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierGroupId', ParseUUIDPipe) modifierGroupId: string,
+    @Query() query: DeleteModifierGroupQueryDto,
+  ): Promise<void> {
+    return this.deleteModifierGroupService.execute(
+      authUser,
+      modifierGroupId,
+      query,
+    );
+  }
+
+  @Delete('modifier-options/:modifierOptionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina una opcion de modificador con sus sub-grupos. Responde 409 MODIFIER_OPTION_REQUIRED si dejaria sin opciones un grupo obligatorio de la carta publicada.',
+  })
+  deleteModifierOption(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+  ): Promise<void> {
+    return this.deleteModifierOptionService.execute(authUser, modifierOptionId);
   }
 
   @Delete(':menuId')

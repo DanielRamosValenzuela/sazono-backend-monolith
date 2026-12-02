@@ -675,6 +675,28 @@ export class ListMenusQueryDto {
   branchId!: string;
 }
 
+export class DeleteMenuCategoryQueryDto {
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description:
+      'true elimina tambien los productos de la categoria. Sin esto, una categoria con productos responde 409 CATEGORY_HAS_ITEMS.',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  cascade?: 'true' | 'false';
+}
+
+export class DeleteModifierGroupQueryDto {
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description:
+      'true quita el grupo de los productos de cartas en borrador o archivadas antes de eliminarlo. Una carta publicada siempre bloquea (409 MODIFIER_GROUP_IN_USE).',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  detach?: 'true' | 'false';
+}
+
 export class CreateMenuCategoryDto {
   @ApiProperty({ example: 'Fondos' })
   @Transform(({ value }: { value: unknown }): unknown =>

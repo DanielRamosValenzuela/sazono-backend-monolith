@@ -9,10 +9,12 @@ describe('UpdateMenuCategoryService', () => {
   const categoryFindUniqueMock = jest.fn();
   const categoryUpdateMock = jest.fn();
   const categoryFindManyMock = jest.fn();
+  const categoryFindFirstMock = jest.fn();
   const prisma = {
     menuCategory: {
       findUnique: categoryFindUniqueMock,
       findMany: categoryFindManyMock,
+      findFirst: categoryFindFirstMock,
       update: categoryUpdateMock,
     },
   } as unknown as PrismaService;
@@ -33,6 +35,7 @@ describe('UpdateMenuCategoryService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    categoryFindFirstMock.mockResolvedValue(null);
     service = new UpdateMenuCategoryService(prisma, branchAccessService);
   });
 
@@ -134,6 +137,73 @@ describe('UpdateMenuCategoryService', () => {
       };
 
       expect(args.data).toEqual({ name: 'Cafeteria' });
+    });
+  });
+
+  describe('duplicate names', () => {
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({});
+      categoryFindUniqueMock.mockResolvedValue({
+        id: 'cafe',
+        menuId: 'menu-1',
+        name: 'Cafe',
+        parentId: null,
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      });
+      categoryUpdateMock.mockResolvedValue({
+        id: 'cafe',
+        menuId: 'menu-1',
+        name: 'Cafe',
+        sortOrder: 0,
+        status: MenuCategoryStatus.ACTIVE,
+        parentId: null,
+      });
+    });
+
+    it('rejects a rename onto a sibling name, excluding itself from the lookup', async () => {
+      categoryFindFirstMock.mockResolvedValue({ id: 'postres' });
+
+      await expect(
+        service.execute(authUser, 'cafe', { name: ' Postres ' }),
+      ).rejects.toMatchObject({
+        response: { code: 'CATEGORY_NAME_DUPLICATE' },
+      });
+      expect(categoryFindFirstMock).toHaveBeenCalledWith({
+        where: {
+          menuId: 'menu-1',
+          parentId: null,
+          name: { equals: 'Postres', mode: 'insensitive' },
+          id: { not: 'cafe' },
+        },
+        select: { id: true },
+      });
+      expect(categoryUpdateMock).not.toHaveBeenCalled();
+    });
+
+    it('skips the lookup when neither name nor parent changes', async () => {
+      categoryFindFirstMock.mockResolvedValue({ id: 'postres' });
+
+      await service.execute(authUser, 'cafe', {
+        name: 'Cafe',
+        status: MenuCategoryStatus.ARCHIVED,
+      });
+
+      expect(categoryFindFirstMock).not.toHaveBeenCalled();
+      expect(categoryUpdateMock).toHaveBeenCalled();
+    });
+
+    it('checks the destination level when moving', async () => {
+      categoryFindManyMock.mockResolvedValue([
+        { id: 'cafe', parentId: null },
+        { id: 'postres', parentId: null },
+      ]);
+      categoryFindFirstMock.mockResolvedValue({ id: 'other' });
+
+      await expect(
+        service.execute(authUser, 'cafe', { parentId: 'postres' }),
+      ).rejects.toMatchObject({
+        response: { code: 'CATEGORY_NAME_DUPLICATE' },
+      });
     });
   });
 

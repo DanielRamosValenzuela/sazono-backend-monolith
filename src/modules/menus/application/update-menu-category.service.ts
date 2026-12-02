@@ -7,6 +7,7 @@ import { Role, MenuStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { assertCategoryNameAvailable } from './assert-category-name-available';
 import { assertValidCategoryParent } from './menu-category-tree';
 import type {
   MenuCategoryResponseDto,
@@ -57,6 +58,20 @@ export class UpdateMenuCategoryService {
           select: { id: true, parentId: true },
         }),
         dto.parentId,
+        category.id,
+      );
+    }
+
+    const nextName = dto.name?.trim() ?? category.name;
+    const nextParentId =
+      dto.parentId !== undefined ? dto.parentId : category.parentId;
+
+    if (nextName !== category.name || nextParentId !== category.parentId) {
+      await assertCategoryNameAvailable(
+        this.prisma,
+        category.menuId,
+        nextParentId,
+        nextName,
         category.id,
       );
     }

@@ -9,9 +9,13 @@ import { CreateMenuService } from './application/create-menu.service';
 import { CreateModifierGroupService } from './application/create-modifier-group.service';
 import { CreateModifierOptionService } from './application/create-modifier-option.service';
 import { CreatePreparationStationService } from './application/create-preparation-station.service';
+import { DeleteMenuCategoryService } from './application/delete-menu-category.service';
 import { DeleteMenuCategoryTranslationService } from './application/delete-menu-category-translation.service';
+import { DeleteMenuItemService } from './application/delete-menu-item.service';
 import { DeleteMenuItemTranslationService } from './application/delete-menu-item-translation.service';
 import { DeleteMenuService } from './application/delete-menu.service';
+import { DeleteModifierGroupService } from './application/delete-modifier-group.service';
+import { DeleteModifierOptionService } from './application/delete-modifier-option.service';
 import { DuplicateMenuService } from './application/duplicate-menu.service';
 import { GetMenuDetailService } from './application/get-menu-detail.service';
 import { GetPublishedMenuByQrService } from './application/get-published-menu-by-qr.service';
@@ -75,6 +79,10 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     PublishMenuService,
     DuplicateMenuService,
     DeleteMenuService,
+    DeleteMenuCategoryService,
+    DeleteMenuItemService,
+    DeleteModifierGroupService,
+    DeleteModifierOptionService,
     DeleteMenuCategoryTranslationService,
     DeleteMenuItemTranslationService,
     UpdateMenuService,
