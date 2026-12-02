@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -8,7 +9,7 @@ import { UpdateStaffUserService } from './application/update-staff-user.service'
 import { StaffController } from './presentation/http/staff.controller';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AuditModule],
   controllers: [StaffController],
   providers: [
     CreateStaffUserService,

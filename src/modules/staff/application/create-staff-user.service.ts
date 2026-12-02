@@ -6,6 +6,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
@@ -28,6 +29,7 @@ export class CreateStaffUserService {
     private readonly branchAccessService: BranchAccessService,
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -130,6 +132,26 @@ export class CreateStaffUserService {
             role: assignment.role,
             status: BranchRoleStatus.ACTIVE,
           })),
+        });
+
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId: null,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'STAFF_CREATED',
+          entityType: 'StaffUser',
+          entityId: staffUser.id,
+          after: {
+            email: normalizedEmail,
+            firstName: dto.firstName,
+            lastName: dto.lastName,
+            linkedExistingIdentity: createdAuthUserId === null,
+            branchRoles: uniqueAssignments.map((assignment) => ({
+              branchId: assignment.branchId,
+              role: assignment.role,
+            })),
+          },
         });
 
         return tx.staffUser.findUniqueOrThrow({

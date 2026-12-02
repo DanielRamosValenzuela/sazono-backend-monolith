@@ -1,5 +1,6 @@
 ﻿import { ForbiddenException } from '@nestjs/common';
 import { Role, StaffUserStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { CreateStaffUserService } from './create-staff-user.service';
@@ -80,6 +81,9 @@ describe('CreateStaffUserService', () => {
     deleteUser: deleteUserMock,
   } as unknown as AuthProvider;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: CreateStaffUserService;
 
   beforeEach(() => {
@@ -88,6 +92,7 @@ describe('CreateStaffUserService', () => {
       prisma,
       branchAccessService,
       authProvider,
+      auditService,
     );
   });
 
@@ -184,6 +189,22 @@ describe('CreateStaffUserService', () => {
     expect(createUserMock).toHaveBeenCalled();
     expect(result.email).toBe('ana@sazonodemo.cl');
     expect(result.branchRoles).toHaveLength(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-admin-1',
+      actorRole: Role.ADMIN,
+      action: 'STAFF_CREATED',
+      entityType: 'StaffUser',
+      entityId: 'staff-1',
+      after: {
+        email: 'ana@sazonodemo.cl',
+        firstName: 'Ana',
+        lastName: 'Diaz',
+        linkedExistingIdentity: false,
+        branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+      },
+    });
   });
 
   it('reuses an existing auth identity when the email already exists', async () => {
