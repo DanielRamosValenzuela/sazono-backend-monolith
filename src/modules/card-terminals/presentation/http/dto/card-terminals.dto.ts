@@ -1,16 +1,21 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CardTerminalAdapter, PaymentMethod } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsIn,
+  IsInt,
   IsNumberString,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -98,4 +103,29 @@ export class ResolveTerminalChargeDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+}
+
+export class ListTerminalChargesQueryDto {
+  @IsOptional()
+  @IsUUID()
+  billId?: string;
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  active?: string;
+
+  @IsOptional()
+  @IsDateString()
+  before?: string;
+
+  @IsOptional()
+  @IsUUID()
+  beforeId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }

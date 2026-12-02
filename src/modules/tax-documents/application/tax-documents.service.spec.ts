@@ -141,6 +141,76 @@ describe('TaxDocumentsService.list', () => {
     });
   });
 
+  it('orders newest first with the id as tie-break and keeps the old defaults when no filter is sent', async () => {
+    const ctx = build(row());
+
+    await ctx.service.list(authUser, 'br-1', {});
+
+    expect(ctx.prisma.taxDocument.findMany).toHaveBeenCalledWith({
+      where: { restaurantId: 'rest-1', branchId: 'br-1' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+    });
+  });
+
+  it('filters by type, folio and creation range and honours the page size', async () => {
+    const ctx = build(row());
+
+    await ctx.service.list(authUser, 'br-1', {
+      type: TaxDocumentType.NOTA_CREDITO,
+      folio: 734085,
+      from: '2026-11-01T03:00:00.000Z',
+      to: '2026-12-01T02:59:59.999Z',
+      limit: 25,
+    });
+
+    expect(ctx.prisma.taxDocument.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          restaurantId: 'rest-1',
+          branchId: 'br-1',
+          type: TaxDocumentType.NOTA_CREDITO,
+          folio: 734085,
+          createdAt: {
+            gte: new Date('2026-11-01T03:00:00.000Z'),
+            lte: new Date('2026-12-01T02:59:59.999Z'),
+          },
+        },
+        take: 25,
+      }),
+    );
+  });
+
+  it('pages with a (createdAt, id) keyset so documents created in the same instant are not skipped', async () => {
+    const ctx = build(row());
+    const before = '2026-11-19T15:00:00.000Z';
+
+    await ctx.service.list(authUser, 'br-1', { before, limit: 25 });
+    await ctx.service.list(authUser, 'br-1', {
+      before,
+      beforeId: '11111111-1111-1111-1111-111111111111',
+      limit: 25,
+    });
+
+    const [plain, keyset] = ctx.prisma.taxDocument.findMany.mock
+      .calls as unknown as [{ where: Record<string, unknown> }][];
+
+    expect(plain[0].where.AND).toEqual([
+      { createdAt: { lt: new Date(before) } },
+    ]);
+    expect(keyset[0].where.AND).toEqual([
+      {
+        OR: [
+          { createdAt: { lt: new Date(before) } },
+          {
+            createdAt: new Date(before),
+            id: { lt: '11111111-1111-1111-1111-111111111111' },
+          },
+        ],
+      },
+    ]);
+  });
+
   it('rejects staff without access to the branch', async () => {
     const ctx = build(row(), { forbidden: true });
 

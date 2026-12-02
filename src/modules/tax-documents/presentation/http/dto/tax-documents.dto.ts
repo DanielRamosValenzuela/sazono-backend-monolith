@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsDateString,
   IsEnum,
   IsInt,
   IsOptional,
@@ -12,6 +13,7 @@ import {
 } from 'class-validator';
 import {
   TaxDocumentStatus,
+  TaxDocumentType,
   TaxProviderAccountStatus,
   TaxProviderEnvironment,
 } from '@prisma/client';
@@ -34,6 +36,33 @@ export class ListTaxDocumentsQueryDto {
   @IsOptional()
   @IsEnum(TaxDocumentStatus)
   status?: TaxDocumentStatus;
+
+  @IsOptional()
+  @IsEnum(TaxDocumentType)
+  type?: TaxDocumentType;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  folio?: number;
+
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  @IsOptional()
+  @IsDateString()
+  before?: string;
+
+  @IsOptional()
+  @IsUUID()
+  beforeId?: string;
 
   @IsOptional()
   @Type(() => Number)

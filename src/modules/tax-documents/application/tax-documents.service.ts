@@ -61,6 +61,23 @@ export function nextReissueKey(current: string): string {
 
 type RequestMeta = { ip: string | null; userAgent: string | null };
 
+function beforeCursor(
+  query: Pick<ListTaxDocumentsQueryDto, 'before' | 'beforeId'>,
+): Prisma.TaxDocumentWhereInput {
+  const before = new Date(query.before ?? 0);
+
+  if (!query.beforeId) {
+    return { createdAt: { lt: before } };
+  }
+
+  return {
+    OR: [
+      { createdAt: { lt: before } },
+      { createdAt: before, id: { lt: query.beforeId } },
+    ],
+  };
+}
+
 @Injectable()
 export class TaxDocumentsService {
   constructor(
@@ -82,14 +99,28 @@ export class TaxDocumentsService {
       branchId,
       TAX_DOCUMENT_READ_ROLES,
     );
+    const createdAt: Prisma.DateTimeFilter = {};
+
+    if (query.from) {
+      createdAt.gte = new Date(query.from);
+    }
+
+    if (query.to) {
+      createdAt.lte = new Date(query.to);
+    }
+
     const documents = await this.prisma.taxDocument.findMany({
       where: {
         restaurantId: context.restaurantId,
         branchId,
         ...(query.billId ? { billId: query.billId } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.type ? { type: query.type } : {}),
+        ...(query.folio ? { folio: query.folio } : {}),
+        ...(Object.keys(createdAt).length > 0 ? { createdAt } : {}),
+        ...(query.before ? { AND: [beforeCursor(query)] } : {}),
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit ?? DEFAULT_LIST_LIMIT,
     });
 

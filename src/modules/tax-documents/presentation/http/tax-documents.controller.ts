@@ -104,7 +104,7 @@ export class TaxDocumentsController {
   @Get('branches/:branchId/tax-documents')
   @ApiOperation({
     summary:
-      'Lista los documentos tributarios de la sucursal, filtrables por cuenta y estado.',
+      'Lista los documentos tributarios de la sucursal (mas recientes primero), filtrables por cuenta, estado, tipo, folio y rango de fechas de creacion. Paginacion por cursor: pasa createdAt e id del ultimo documento recibido como before y beforeId.',
   })
   list(
     @CurrentAuthUser() authUser: JwtPayload,
