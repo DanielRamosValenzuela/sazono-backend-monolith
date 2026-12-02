@@ -8,7 +8,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { keepReachableCategories } from './menu-category-tree';
-import { groupTranslationsByEntity, mapMenuDetail } from './menu-mapper';
+import { groupTranslationsByEntity, mapQrMenu } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
 
@@ -65,7 +65,6 @@ export class GetPublishedMenuByQrService {
               },
               orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
               include: {
-                preparationStation: true,
                 media: {
                   orderBy: { sortOrder: 'asc' },
                 },
@@ -90,10 +89,7 @@ export class GetPublishedMenuByQrService {
     };
 
     if (!locale || locale === menu.defaultLanguage) {
-      return {
-        ...mapMenuDetail(menu, true, undefined, true),
-        qrOrderingEnabled,
-      };
+      return mapQrMenu(menu, qrOrderingEnabled);
     }
 
     const categoryIds = menu.categories.map((category) => category.id);
@@ -117,35 +113,11 @@ export class GetPublishedMenuByQrService {
       },
     });
 
-    const translationsByEntity = groupTranslationsByEntity(translations);
-    const detail = mapMenuDetail(menu, true, translationsByEntity, true);
-
-    return {
-      ...detail,
+    return mapQrMenu(
+      menu,
       qrOrderingEnabled,
-      categories: detail.categories.map((category) => {
-        const categoryTranslation = translationsByEntity
-          .get(category.menuCategoryId)
-          ?.find((entry) => entry.locale === locale);
-
-        return {
-          ...category,
-          name: categoryTranslation?.name || category.name,
-          translations: [],
-          items: category.items.map((item) => {
-            const itemTranslation = translationsByEntity
-              .get(item.menuItemId)
-              ?.find((entry) => entry.locale === locale);
-
-            return {
-              ...item,
-              name: itemTranslation?.name || item.name,
-              description: itemTranslation?.description || item.description,
-              translations: [],
-            };
-          }),
-        };
-      }),
-    };
+      groupTranslationsByEntity(translations),
+      locale,
+    );
   }
 }

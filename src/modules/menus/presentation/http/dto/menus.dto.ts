@@ -573,9 +573,122 @@ export class PublishMenuResponseDto extends MenuDetailResponseDto {
   warnings!: MenuPublishWarningDto[];
 }
 
-export class QrMenuResponseDto extends MenuDetailResponseDto {
+export class QrModifierOptionDto {
+  @ApiProperty({ format: 'uuid' })
+  modifierOptionId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({ example: '1500' })
+  priceDelta!: string;
+
+  @ApiProperty()
+  isAvailable!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: String, nullable: true })
+  imageUrl!: string | null;
+
+  @ApiProperty({ type: () => [QrModifierGroupDto] })
+  childGroups!: QrModifierGroupDto[];
+}
+
+export class QrModifierGroupDto {
+  @ApiProperty({ format: 'uuid' })
+  modifierGroupId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({
+    enum: ModifierSelectionType,
+    enumName: 'ModifierSelectionType',
+  })
+  selectionType!: ModifierSelectionType;
+
+  @ApiProperty()
+  minSelect!: number;
+
+  @ApiProperty({ type: Number, nullable: true })
+  maxSelect!: number | null;
+
+  @ApiProperty()
+  isRequired!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: [QrModifierOptionDto] })
+  options!: QrModifierOptionDto[];
+}
+
+export class QrMenuItemDto {
+  @ApiProperty({ format: 'uuid' })
+  menuItemId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  description!: string | null;
+
+  @ApiProperty({ example: '5900' })
+  price!: string;
+
+  @ApiProperty({ enum: MenuItemType, enumName: 'MenuItemType' })
+  itemType!: MenuItemType;
+
+  @ApiProperty()
+  isAvailable!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: String, nullable: true })
+  imageUrl!: string | null;
+
+  @ApiProperty({ type: [QrModifierGroupDto] })
+  modifierGroups!: QrModifierGroupDto[];
+}
+
+export class QrMenuCategoryDto {
+  @ApiProperty({ format: 'uuid' })
+  menuCategoryId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ enum: MenuCategoryStatus, enumName: 'MenuCategoryStatus' })
+  status!: MenuCategoryStatus;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  parentId!: string | null;
+
+  @ApiProperty({ type: [QrMenuItemDto] })
+  items!: QrMenuItemDto[];
+}
+
+export class QrMenuResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  menuId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  defaultLanguage!: string;
+
   @ApiProperty()
   qrOrderingEnabled!: boolean;
+
+  @ApiProperty({ type: [QrMenuCategoryDto] })
+  categories!: QrMenuCategoryDto[];
 }
 
 export class CreatePreparationStationDto {

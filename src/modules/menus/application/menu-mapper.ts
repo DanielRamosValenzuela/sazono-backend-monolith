@@ -18,6 +18,8 @@ import type {
   ModifierGroupResponseDto,
   ModifierOptionResponseDto,
   PreparationStationResponseDto,
+  QrMenuResponseDto,
+  QrModifierGroupDto,
 } from '../presentation/http/dto/menus.dto';
 
 type ModifierOptionRecord = {
@@ -328,3 +330,97 @@ export const mapMenuDetail = (
     })),
   })),
 });
+
+type QrMenuSource = {
+  id: string;
+  name: string;
+  defaultLanguage: string;
+  categories: Array<{
+    id: string;
+    name: string;
+    sortOrder: number;
+    status: MenuCategoryStatus;
+    parentId: string | null;
+    items: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      price: { toString(): string };
+      itemType: MenuItemType;
+      isAvailable: boolean;
+      sortOrder: number;
+      media: Array<{ url: string }>;
+      modifierGroups: Array<{
+        sortOrder: number;
+        modifierGroup: ModifierGroupRecord;
+      }>;
+    }>;
+  }>;
+};
+
+const toQrModifierGroup = (
+  group: ModifierGroupResponseDto,
+): QrModifierGroupDto => ({
+  modifierGroupId: group.modifierGroupId,
+  name: group.name,
+  selectionType: group.selectionType,
+  minSelect: group.minSelect,
+  maxSelect: group.maxSelect,
+  isRequired: group.isRequired,
+  sortOrder: group.sortOrder,
+  options: group.options.map((option) => ({
+    modifierOptionId: option.modifierOptionId,
+    name: option.name,
+    priceDelta: option.priceDelta,
+    isAvailable: option.isAvailable,
+    sortOrder: option.sortOrder,
+    imageUrl: option.imageUrl,
+    childGroups: option.childGroups.map(toQrModifierGroup),
+  })),
+});
+
+export const mapQrMenu = (
+  menu: QrMenuSource,
+  qrOrderingEnabled: boolean,
+  translationsByEntity: Map<string, TranslationEntry[]> = new Map(),
+  locale?: string,
+): QrMenuResponseDto => {
+  const translationOf = (entityId: string): TranslationEntry | undefined =>
+    locale
+      ? translationsByEntity
+          .get(entityId)
+          ?.find((entry) => entry.locale === locale)
+      : undefined;
+
+  return {
+    menuId: menu.id,
+    name: menu.name,
+    defaultLanguage: menu.defaultLanguage,
+    qrOrderingEnabled,
+    categories: menu.categories.map((category) => ({
+      menuCategoryId: category.id,
+      name: translationOf(category.id)?.name || category.name,
+      sortOrder: category.sortOrder,
+      status: category.status,
+      parentId: category.parentId,
+      items: category.items.map((item) => {
+        const translation = translationOf(item.id);
+
+        return {
+          menuItemId: item.id,
+          name: translation?.name || item.name,
+          description: translation?.description || item.description,
+          price: item.price.toString(),
+          itemType: item.itemType,
+          isAvailable: item.isAvailable,
+          sortOrder: item.sortOrder,
+          imageUrl: item.media[0]?.url ?? null,
+          modifierGroups: mapMenuItemModifierGroups(
+            item.modifierGroups,
+            true,
+          ).map(toQrModifierGroup),
+        };
+      }),
+    })),
+  };
+};
