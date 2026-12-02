@@ -12,6 +12,7 @@ import {
   Role,
   StaffUserStatus,
 } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
@@ -44,6 +45,7 @@ export class CreateStaffUserService {
     private readonly branchAccessService: BranchAccessService,
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -107,6 +109,15 @@ export class CreateStaffUserService {
         dto,
       );
       createdAuthUserId = authIdentity.authUserId;
+    } else {
+      const platformAdmin = await this.prisma.platformAdmin.findFirst({
+        where: { authUserId: authIdentity.authUserId },
+        select: { id: true },
+      });
+
+      if (platformAdmin) {
+        throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
+      }
     }
 
     const existingStaffUser = await this.prisma.staffUser.findFirst({
@@ -140,6 +151,24 @@ export class CreateStaffUserService {
             status: BranchRoleStatus.ACTIVE,
           })),
         });
+
+        if (!createdAuthUserId) {
+          await this.auditService.record(tx, {
+            restaurantId: context.restaurantId,
+            branchId: null,
+            actorStaffUserId: context.staffUserId,
+            actorRole: Role.ADMIN,
+            action: 'STAFF_IDENTITY_LINKED',
+            entityType: 'StaffUser',
+            entityId: staffUser.id,
+            after: {
+              branchRoles: uniqueAssignments.map(({ branchId, role }) => ({
+                branchId,
+                role,
+              })),
+            },
+          });
+        }
 
         return tx.staffUser.findUniqueOrThrow({
           where: {

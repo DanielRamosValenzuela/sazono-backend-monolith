@@ -5,6 +5,7 @@
   Logger,
 } from '@nestjs/common';
 import { Prisma, Role, StaffUserStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { CreateStaffUserService } from './create-staff-user.service';
@@ -59,7 +60,10 @@ type TransactionCallback = (transactionClient: TransactionClient) => Promise<{
 describe('CreateStaffUserService', () => {
   const branchFindManyMock = jest.fn();
   const staffFindFirstMock = jest.fn();
+  const platformAdminFindFirstMock = jest.fn();
   const transactionMock = jest.fn();
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   const prisma = {
     branch: {
@@ -67,6 +71,9 @@ describe('CreateStaffUserService', () => {
     },
     staffUser: {
       findFirst: staffFindFirstMock,
+    },
+    platformAdmin: {
+      findFirst: platformAdminFindFirstMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -93,7 +100,10 @@ describe('CreateStaffUserService', () => {
       prisma,
       branchAccessService,
       authProvider,
+      auditService,
     );
+    platformAdminFindFirstMock.mockResolvedValue(null);
+    auditRecordMock.mockResolvedValue(undefined);
   });
 
   it('creates a new auth identity and staff profile', async () => {
@@ -189,6 +199,8 @@ describe('CreateStaffUserService', () => {
     expect(createUserMock).toHaveBeenCalled();
     expect(result.email).toBe('ana@sazonodemo.cl');
     expect(result.branchRoles).toHaveLength(1);
+    expect(platformAdminFindFirstMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   it('reuses an existing auth identity when the email already exists', async () => {
@@ -281,6 +293,53 @@ describe('CreateStaffUserService', () => {
 
     expect(createUserMock).not.toHaveBeenCalled();
     expect(result.authUserId).toBe('auth-existing');
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'STAFF_IDENTITY_LINKED',
+        entityId: 'staff-2',
+        actorStaffUserId: 'staff-admin-1',
+        restaurantId: 'restaurant-1',
+        after: {
+          branchRoles: [{ branchId: 'branch-1', role: Role.CASHIER }],
+        },
+      }),
+    );
+  });
+
+  it('refuses to link an identity that belongs to a platform admin', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+      adminBranchIds: new Set(['branch-1']),
+    });
+    branchFindManyMock.mockResolvedValue([
+      { id: 'branch-1', name: 'Providencia' },
+    ]);
+    findUserByEmailMock.mockResolvedValue({
+      authUserId: 'auth-platform',
+      email: 'root@sazono.cl',
+    });
+    platformAdminFindFirstMock.mockResolvedValue({ id: 'platform-1' });
+
+    await expect(
+      service.execute(
+        {
+          sub: 'auth-admin',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-admin-1',
+          restaurantId: 'restaurant-1',
+        },
+        {
+          email: 'root@sazono.cl',
+          firstName: 'Root',
+          lastName: 'Admin',
+          branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+        },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   it('rejects branch assignments outside admin scope', async () => {
