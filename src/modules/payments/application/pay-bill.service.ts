@@ -28,6 +28,7 @@ export class PayBillService {
     authUser: JwtPayload,
     billId: string,
     dto: PayStaffBillDto,
+    idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     const bill = await this.prisma.bill.findUnique({
       where: {
@@ -82,6 +83,7 @@ export class PayBillService {
           ? PaymentSource.CASHIER
           : PaymentSource.WAITER,
         method: dto.paymentMethod ?? PaymentMethod.CASH,
+        idempotencyKey,
       },
     );
   }

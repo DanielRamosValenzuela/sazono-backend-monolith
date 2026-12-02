@@ -45,6 +45,7 @@ Responsable de intentos de pago, confirmacion de pagos, split bill y conciliacio
 - Si el registro falla despues de un cobro offline el intento queda `FAILED`; si una pasarela ya aprobo el cobro queda `PENDING` y se registra un error para revision manual. Los intentos de redireccion nunca se marcan fallidos desde aqui.
 - Codigos `409` estables: `PAYMENT_EXCEEDS_REMAINING` (con `remainingAmount`), `PAYMENT_IN_PROGRESS`, `PAYMENT_BUSY` (timeout del lock, reintentable), `PAYMENT_REJECTED`, `SPLIT_OUT_OF_SYNC` (la parte del participante supera el saldo de la cuenta) y `BILL_HAS_ACTIVE_CHARGE` (hay un cobro con terminal PENDING/SENT/UNKNOWN; bloquea pagos manuales, QR, redirecciones, descuentos, anular ordenes y abandonar la mesa).
 - `GET /qr/split-participants/:token` devuelve ademas `payableAmount` y `outOfSync`.
+- `POST /payments/bills/:billId` acepta el header opcional `Idempotency-Key` (8 a 100 caracteres `A-Za-z0-9._:-`, `400 PAYMENT_IDEMPOTENCY_KEY_INVALID`). El pago se guarda con `provider_reference = manual-idem-<billId>-<key>` (unico por `provider + provider_reference`, sin migracion): un reintento con la misma clave devuelve el pago ya registrado (con el estado actual de la cuenta) antes de validar estado o saldo, y una peticion concurrente con la misma clave termina con su intento `FAILED` y devuelve el pago ganador. La misma clave con otro monto, propina o cajero responde `409 PAYMENT_IDEMPOTENCY_KEY_REUSED`. Sin header el comportamiento no cambia.
 
 ## Transbank Webpay Plus Mall (Fase 2)
 

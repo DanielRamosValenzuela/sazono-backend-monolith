@@ -5,7 +5,12 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { BillStatus, type PaymentMethod, Prisma } from '@prisma/client';
+import {
+  BillStatus,
+  PaymentAttemptStatus,
+  type PaymentMethod,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
@@ -20,6 +25,12 @@ import {
   FinalizePaymentService,
   PaymentSource,
 } from './finalize-payment.service';
+import {
+  buildIdempotentPaymentReference,
+  findIdempotentPayment,
+  IDEMPOTENT_REPLAY_FAILURE_REASON,
+  type IdempotentPaymentLookup,
+} from './idempotent-payment';
 import { mapPaymentResult } from './payment-result-mapper';
 import {
   OFFLINE_PAYMENT_RECORDER,
@@ -55,6 +66,7 @@ export type PaymentCollector = {
   staffUserId: string;
   source: PaymentSource;
   method: PaymentMethod;
+  idempotencyKey?: string;
 };
 
 @Injectable()
@@ -71,6 +83,83 @@ export class SettleBillPaymentService {
   ) {}
 
   async execute(
+    channel: PaymentChannel,
+    bill: PayableBill,
+    amount: Prisma.Decimal,
+    tipDelta: Prisma.Decimal,
+    checkout?: ChargePaymentCheckout,
+    collector?: PaymentCollector,
+  ): Promise<PaymentResultResponseDto> {
+    const lookup = this.buildIdempotencyLookup(
+      bill.id,
+      amount,
+      tipDelta,
+      collector,
+    );
+
+    if (!lookup) {
+      return this.settle(channel, bill, amount, tipDelta, checkout, collector);
+    }
+
+    const replay = await findIdempotentPayment(this.prisma, lookup);
+
+    if (replay) {
+      return mapPaymentResult(replay.payment, replay.bill, null);
+    }
+
+    try {
+      return await this.settle(
+        channel,
+        bill,
+        amount,
+        tipDelta,
+        checkout,
+        collector,
+      );
+    } catch (error) {
+      const booked = await this.findBookedPayment(lookup);
+
+      if (booked) {
+        return mapPaymentResult(booked.payment, booked.bill, null);
+      }
+
+      throw error;
+    }
+  }
+
+  private buildIdempotencyLookup(
+    billId: string,
+    amount: Prisma.Decimal,
+    tipDelta: Prisma.Decimal,
+    collector?: PaymentCollector,
+  ): IdempotentPaymentLookup | null {
+    if (!collector?.idempotencyKey) {
+      return null;
+    }
+
+    return {
+      billId,
+      idempotencyKey: collector.idempotencyKey,
+      provider: this.offlinePaymentRecorder.providerName,
+      paidAmount: amount.add(tipDelta),
+      tipAmount: tipDelta,
+      staffUserId: collector.staffUserId,
+    };
+  }
+
+  private async findBookedPayment(lookup: IdempotentPaymentLookup) {
+    try {
+      return await findIdempotentPayment(this.prisma, lookup);
+    } catch (error) {
+      if (error instanceof ConflictException) {
+        throw error;
+      }
+
+      return null;
+    }
+  }
+
+  private async settle(
     channel: PaymentChannel,
     bill: PayableBill,
     amount: Prisma.Decimal,
@@ -147,8 +236,38 @@ export class SettleBillPaymentService {
         });
       }
 
+      const idempotencyLookup = this.buildIdempotencyLookup(
+        bill.id,
+        amount,
+        tipDelta,
+        collector,
+      );
+
       const result = await this.prisma.$transaction(async (tx) => {
         await lockBill(tx, bill.id);
+
+        if (idempotencyLookup) {
+          const booked = await findIdempotentPayment(tx, idempotencyLookup);
+
+          if (booked) {
+            await tx.paymentAttempt.updateMany({
+              where: {
+                id: attempt.id,
+                status: PaymentAttemptStatus.PENDING,
+              },
+              data: {
+                status: PaymentAttemptStatus.FAILED,
+                failureReason: IDEMPOTENT_REPLAY_FAILURE_REASON,
+              },
+            });
+
+            return {
+              payment: booked.payment,
+              billAfterPayment: booked.bill,
+            };
+          }
+        }
+
         await assertNoActiveTerminalCharge(tx, bill.id);
 
         const payment = await this.finalizePaymentService.execute(tx, {
@@ -157,7 +276,12 @@ export class SettleBillPaymentService {
           amount: paidAmount,
           currency: bill.currency,
           provider: chargeResult.providerName,
-          providerReference: chargeResult.providerReference,
+          providerReference: idempotencyLookup
+            ? buildIdempotentPaymentReference(
+                bill.id,
+                idempotencyLookup.idempotencyKey,
+              )
+            : chargeResult.providerReference,
           tipAmount: tipDelta,
           method: collector?.method ?? chargeResult.paymentMethod,
           staffUserId: collector?.staffUserId,

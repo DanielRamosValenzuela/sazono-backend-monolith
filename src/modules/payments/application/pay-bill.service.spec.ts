@@ -97,4 +97,23 @@ describe('PayBillService', () => {
       method: PaymentMethod.VOUCHER,
     });
   });
+
+  it('forwards the Idempotency-Key to the settle service as part of the collector', async () => {
+    findUniqueMock.mockResolvedValue(bill(false));
+    ensureAccessMock.mockResolvedValue({
+      roles: [Role.CASHIER],
+      staffUserId: 'staff-7',
+    });
+
+    await service.execute(
+      authUser,
+      'bill-1',
+      { amount: 1000 } as never,
+      'key-12345678',
+    );
+
+    expect(settleMock.mock.calls[0][5]).toMatchObject({
+      idempotencyKey: 'key-12345678',
+    });
+  });
 });

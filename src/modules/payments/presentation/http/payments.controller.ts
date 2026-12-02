@@ -1,10 +1,13 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -16,6 +19,7 @@ import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
+import { PAYMENT_IDEMPOTENCY_KEY_PATTERN } from '../../application/idempotent-payment';
 import { CancelBillSplitService } from '../../application/cancel-bill-split.service';
 import { CreateBillSplitService } from '../../application/create-bill-split.service';
 import { GetCurrentBillSplitService } from '../../application/get-current-bill-split.service';
@@ -46,14 +50,26 @@ export class PaymentsController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Registra un pago total o parcial de una cuenta desde caja, supervisor o admin. En sesiones de mesa virtual tambien puede cobrar un mesero.',
+      'Registra un pago total o parcial de una cuenta desde caja, supervisor o admin. En sesiones de mesa virtual tambien puede cobrar un mesero. El header Idempotency-Key es opcional: con la misma clave un reintento devuelve el pago ya registrado en lugar de cobrar dos veces.',
   })
   payBill(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
     @Body() dto: PayStaffBillDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
-    return this.payBillService.execute(authUser, billId, dto);
+    if (
+      idempotencyKey !== undefined &&
+      !PAYMENT_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)
+    ) {
+      throw new BadRequestException({
+        message:
+          'Idempotency-Key debe tener entre 8 y 100 caracteres: letras, números, punto, guion, guion bajo o dos puntos.',
+        code: 'PAYMENT_IDEMPOTENCY_KEY_INVALID',
+      });
+    }
+
+    return this.payBillService.execute(authUser, billId, dto, idempotencyKey);
   }
 
   @Get('bills/:billId')

@@ -57,6 +57,8 @@ describe('SettleBillPaymentService', () => {
   const attemptUpdateMock = jest.fn();
   const attemptFindFirstMock = jest.fn().mockResolvedValue(null);
   const transactionMock = jest.fn();
+  const paymentFindUniqueMock = jest.fn().mockResolvedValue(null);
+  const billFindUniqueOrThrowMock = jest.fn();
   const prisma = {
     paymentAttempt: {
       create: attemptCreateMock,
@@ -64,6 +66,8 @@ describe('SettleBillPaymentService', () => {
       update: attemptUpdateMock,
       findFirst: attemptFindFirstMock,
     },
+    payment: { findUnique: paymentFindUniqueMock },
+    bill: { findUniqueOrThrow: billFindUniqueOrThrowMock },
     $transaction: transactionMock,
   } as unknown as PrismaService;
 
@@ -94,6 +98,8 @@ describe('SettleBillPaymentService', () => {
     jest.clearAllMocks();
     resolveAvailableMock.mockResolvedValue([]);
     attemptFindFirstMock.mockResolvedValue(null);
+    paymentFindUniqueMock.mockReset().mockResolvedValue(null);
+    billFindUniqueOrThrowMock.mockReset();
     service = new SettleBillPaymentService(
       prisma,
       offlinePaymentRecorder,
@@ -628,6 +634,226 @@ describe('SettleBillPaymentService', () => {
         status: 409,
         response: { code: 'PAYMENT_BUSY' },
       });
+    });
+  });
+
+  describe('Idempotency-Key', () => {
+    const KEY = 'pay-key-0001';
+    const REFERENCE = 'manual-idem-bill-1-pay-key-0001';
+    const collector = {
+      staffUserId: 'staff-9',
+      source: PaymentSource.CASHIER,
+      method: PaymentMethod.CASH,
+      idempotencyKey: KEY,
+    };
+    const booked = {
+      id: 'payment-1',
+      billId: 'bill-1',
+      amount: new Prisma.Decimal(11000),
+      tipAmount: new Prisma.Decimal(1000),
+      currency: 'CLP',
+      provider: 'MANUAL',
+      providerReference: REFERENCE,
+      status: PaymentStatus.PAID,
+      paidAt: new Date('2026-07-07T12:00:00.000Z'),
+      staffUserId: 'staff-9',
+    };
+    const billNow = {
+      id: 'bill-1',
+      status: BillStatus.PAID,
+      subtotalAmount: new Prisma.Decimal(11000),
+      discountAmount: new Prisma.Decimal(0),
+      tipAmount: new Prisma.Decimal(1000),
+      totalAmount: new Prisma.Decimal(11000),
+      remainingAmount: new Prisma.Decimal(0),
+    };
+    const run = (
+      bill: Parameters<SettleBillPaymentService['execute']>[1] = openBill,
+      amount = 10000,
+      tip = 1000,
+    ) =>
+      service.execute(
+        PaymentChannel.STAFF_OFFLINE,
+        bill,
+        new Prisma.Decimal(amount),
+        new Prisma.Decimal(tip),
+        undefined,
+        collector,
+      );
+
+    it('replays the booked payment before any status or balance guard', async () => {
+      paymentFindUniqueMock.mockResolvedValue(booked);
+      billFindUniqueOrThrowMock.mockResolvedValue(billNow);
+
+      const result = await run({
+        ...openBill,
+        status: BillStatus.PAID,
+        remainingAmount: new Prisma.Decimal(0),
+      });
+
+      expect(result).toMatchObject({
+        paymentId: 'payment-1',
+        amount: '11000',
+        bill: { status: BillStatus.PAID, remainingAmount: '0' },
+      });
+      expect(paymentFindUniqueMock).toHaveBeenCalledWith({
+        where: {
+          provider_providerReference: {
+            provider: 'MANUAL',
+            providerReference: REFERENCE,
+          },
+        },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a key reused with a different amount', async () => {
+      paymentFindUniqueMock.mockResolvedValue(booked);
+
+      await expect(run(openBill, 5000, 0)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED' },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a key reused by another cashier', async () => {
+      paymentFindUniqueMock.mockResolvedValue({
+        ...booked,
+        staffUserId: 'staff-1',
+      });
+
+      await expect(run()).rejects.toMatchObject({
+        response: { code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED' },
+      });
+    });
+
+    it('stores the key as a deterministic provider reference on the new payment', async () => {
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+      recordMock.mockResolvedValue({ providerReference: 'manual-random' });
+      const txPaymentCreateMock = jest.fn().mockResolvedValue(booked);
+
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            payment: {
+              findUnique: jest.fn().mockResolvedValue(null),
+              create: txPaymentCreateMock,
+            },
+            bill: {
+              findUniqueOrThrow: jest.fn().mockResolvedValue({
+                id: 'bill-1',
+                tableSessionId: 'session-1',
+                status: BillStatus.OPEN,
+                subtotalAmount: new Prisma.Decimal(23600),
+                discountAmount: new Prisma.Decimal(0),
+                tipAmount: new Prisma.Decimal(0),
+                taxAmount: new Prisma.Decimal(0),
+                totalAmount: new Prisma.Decimal(23600),
+                remainingAmount: new Prisma.Decimal(23600),
+              }),
+              update: jest.fn().mockResolvedValue({}),
+              findUnique: jest.fn().mockResolvedValue(null),
+            },
+            tableSession: { updateMany: jest.fn() },
+            order: { updateMany: jest.fn() },
+            orderItem: { updateMany: jest.fn() },
+          }),
+      );
+
+      await run();
+
+      const data = (
+        txPaymentCreateMock.mock.calls[0] as [{ data: Record<string, unknown> }]
+      )[0].data;
+
+      expect(data.providerReference).toBe(REFERENCE);
+    });
+
+    it('returns the concurrent winner and fails its own attempt instead of booking twice', async () => {
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-2' });
+      recordMock.mockResolvedValue({ providerReference: 'manual-random' });
+      const txAttemptUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const txPaymentCreateMock = jest.fn();
+
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: { updateMany: txAttemptUpdateMany },
+            payment: {
+              findUnique: jest.fn().mockResolvedValue(booked),
+              create: txPaymentCreateMock,
+            },
+            bill: {
+              findUniqueOrThrow: jest.fn().mockResolvedValue({
+                ...billNow,
+                status: BillStatus.PARTIALLY_PAID,
+                remainingAmount: new Prisma.Decimal(12600),
+              }),
+            },
+          }),
+      );
+
+      const result = await run();
+
+      expect(result).toMatchObject({
+        paymentId: 'payment-1',
+        bill: { status: BillStatus.PARTIALLY_PAID },
+      });
+      expect(txPaymentCreateMock).not.toHaveBeenCalled();
+      expect(txAttemptUpdateMany).toHaveBeenCalledWith({
+        where: { id: 'attempt-2', status: PaymentAttemptStatus.PENDING },
+        data: {
+          status: PaymentAttemptStatus.FAILED,
+          failureReason: 'Solicitud repetida con la misma Idempotency-Key.',
+        },
+      });
+    });
+
+    it('returns the booked payment when the settle fails because a concurrent request already paid the bill', async () => {
+      paymentFindUniqueMock
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(booked);
+      billFindUniqueOrThrowMock.mockResolvedValue(billNow);
+      attemptCreateMock.mockRejectedValue(
+        new ConflictException({
+          message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+          code: 'PAYMENT_EXCEEDS_REMAINING',
+        }),
+      );
+
+      const result = await run();
+
+      expect(result).toMatchObject({ paymentId: 'payment-1' });
+    });
+
+    it('rethrows the original error when nothing was booked under the key', async () => {
+      const failure = new ConflictException({
+        message: 'La cuenta indicada no admite pagos en su estado actual.',
+      });
+      attemptCreateMock.mockRejectedValue(failure);
+
+      await expect(run()).rejects.toBe(failure);
+    });
+
+    it('never looks up a payment when no key is sent', async () => {
+      attemptCreateMock.mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service.execute(
+          PaymentChannel.STAFF_OFFLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+          undefined,
+          { ...collector, idempotencyKey: undefined },
+        ),
+      ).rejects.toThrow('boom');
+      expect(paymentFindUniqueMock).not.toHaveBeenCalled();
     });
   });
 });
