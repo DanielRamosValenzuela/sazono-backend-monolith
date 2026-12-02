@@ -35,6 +35,8 @@ import { CreateMenuService } from '../../application/create-menu.service';
 import { CreateModifierGroupService } from '../../application/create-modifier-group.service';
 import { CreateModifierOptionService } from '../../application/create-modifier-option.service';
 import { CreatePreparationStationService } from '../../application/create-preparation-station.service';
+import { DeleteMenuCategoryTranslationService } from '../../application/delete-menu-category-translation.service';
+import { DeleteMenuItemTranslationService } from '../../application/delete-menu-item-translation.service';
 import { DeleteMenuService } from '../../application/delete-menu.service';
 import { DuplicateMenuService } from '../../application/duplicate-menu.service';
 import { GetMenuDetailService } from '../../application/get-menu-detail.service';
@@ -77,6 +79,7 @@ import {
   MenuItemAvailabilityResponseDto,
   MenuItemResponseDto,
   MenuListItemResponseDto,
+  MenuPublishCheckResponseDto,
   ModifierGroupResponseDto,
   ModifierOptionResponseDto,
   PreparationStationResponseDto,
@@ -129,6 +132,8 @@ export class MenusController {
     private readonly publishMenuService: PublishMenuService,
     private readonly duplicateMenuService: DuplicateMenuService,
     private readonly deleteMenuService: DeleteMenuService,
+    private readonly deleteMenuCategoryTranslationService: DeleteMenuCategoryTranslationService,
+    private readonly deleteMenuItemTranslationService: DeleteMenuItemTranslationService,
     private readonly updateMenuService: UpdateMenuService,
   ) {}
 
@@ -295,6 +300,26 @@ export class MenusController {
       menuCategoryId,
       locale,
       dto,
+    );
+  }
+
+  @Delete('categories/:menuCategoryId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traduccion de una categoria para el locale indicado, sobre una carta draft.',
+  })
+  deleteMenuCategoryTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
+    @Param('locale') locale: string,
+  ): Promise<void> {
+    return this.deleteMenuCategoryTranslationService.execute(
+      authUser,
+      menuCategoryId,
+      locale,
     );
   }
 
@@ -527,6 +552,26 @@ export class MenusController {
     );
   }
 
+  @Delete('items/:menuItemId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traduccion de un item para el locale indicado, sobre una carta draft.',
+  })
+  deleteMenuItemTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+    @Param('locale') locale: string,
+  ): Promise<void> {
+    return this.deleteMenuItemTranslationService.execute(
+      authUser,
+      menuItemId,
+      locale,
+    );
+  }
+
   @Post('items/:menuItemId/media')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -570,6 +615,20 @@ export class MenusController {
     @Body() dto: ReorderMenuItemsDto,
   ): Promise<{ reorderedCount: number }> {
     return this.reorderMenuItemsService.execute(authUser, menuCategoryId, dto);
+  }
+
+  @Get(':menuId/publish-check')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Revisa una carta draft antes de publicarla: errores que bloquean y avisos que no.',
+  })
+  checkMenuPublish(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuId', ParseUUIDPipe) menuId: string,
+  ): Promise<MenuPublishCheckResponseDto> {
+    return this.publishMenuService.check(authUser, menuId);
   }
 
   @Post(':menuId/publish')

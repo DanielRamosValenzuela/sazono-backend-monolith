@@ -109,6 +109,17 @@ describe('modifier option priceDelta validation', () => {
   });
 });
 
+describe('clearing optional item text', () => {
+  it.each([
+    ['empty string', ''],
+    ['null', null],
+  ])('accepts %s for description and sku on update', async (_label, value) => {
+    expect(
+      await errorsOf(UpdateMenuItemDto, { description: value, sku: value }),
+    ).toEqual([]);
+  });
+});
+
 describe('integer bounds', () => {
   it('rejects sortOrder above the maximum and accepts the maximum', async () => {
     expect(
@@ -190,6 +201,15 @@ describe('required names', () => {
     expect(await errorsOf(UpdatePreparationStationDto, { name })).toEqual([
       'name',
     ]);
+  });
+
+  it('accepts a boolean confirm on station updates', async () => {
+    expect(
+      await errorsOf(UpdatePreparationStationDto, {
+        status: 'INACTIVE',
+        confirm: true,
+      }),
+    ).toEqual([]);
   });
 
   it('keeps names optional on update DTOs', async () => {

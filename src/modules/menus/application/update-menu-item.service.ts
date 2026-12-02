@@ -82,10 +82,10 @@ export class UpdateMenuItemService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.description !== undefined
-          ? { description: dto.description.trim() || null }
+          ? { description: dto.description?.trim() || null }
           : {}),
         ...(dto.price !== undefined ? { price: dto.price } : {}),
-        ...(dto.sku !== undefined ? { sku: dto.sku.trim() || null } : {}),
+        ...(dto.sku !== undefined ? { sku: dto.sku?.trim() || null } : {}),
         ...(dto.itemType !== undefined ? { itemType: dto.itemType } : {}),
         ...(dto.preparationStationId !== undefined
           ? { preparationStationId: dto.preparationStationId }

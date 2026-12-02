@@ -542,6 +542,31 @@ export class MenuPublishWarningDto {
   groupName!: string;
 }
 
+export class MenuPublishIssueDto {
+  @ApiProperty({ example: 'NO_ORDERABLE_ITEMS' })
+  code!: string;
+
+  @ApiProperty()
+  message!: string;
+
+  @ApiPropertyOptional()
+  itemName?: string;
+
+  @ApiPropertyOptional()
+  groupName?: string;
+
+  @ApiPropertyOptional()
+  optionName?: string;
+}
+
+export class MenuPublishCheckResponseDto {
+  @ApiProperty({ type: [MenuPublishIssueDto] })
+  errors!: MenuPublishIssueDto[];
+
+  @ApiProperty({ type: [MenuPublishIssueDto] })
+  warnings!: MenuPublishIssueDto[];
+}
+
 export class PublishMenuResponseDto extends MenuDetailResponseDto {
   @ApiProperty({ type: [MenuPublishWarningDto] })
   warnings!: MenuPublishWarningDto[];
@@ -596,6 +621,14 @@ export class UpdatePreparationStationDto {
   @IsOptional()
   @IsEnum(PreparationStationStatus)
   status?: PreparationStationStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'true confirma desactivar una estacion que usan items de la carta publicada (si no, responde 409 STATION_IN_USE).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirm?: boolean;
 }
 
 export class CreateMenuDto {
@@ -757,22 +790,32 @@ export class UpdateMenuItemDto {
   @TrimmedName(120)
   name?: string;
 
-  @ApiPropertyOptional({ example: 'Pisco, limon, goma y clara.' })
+  @ApiPropertyOptional({
+    example: 'Pisco, limon, goma y clara.',
+    type: String,
+    nullable: true,
+    description: 'Cadena vacia o null borra la descripcion.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  description?: string;
+  description?: string | null;
 
   @ApiPropertyOptional({ example: '5900' })
   @IsOptional()
   @Matches(PRICE_PATTERN, { message: PRICE_MESSAGE })
   price?: string;
 
-  @ApiPropertyOptional({ example: 'TRG-001' })
+  @ApiPropertyOptional({
+    example: 'TRG-001',
+    type: String,
+    nullable: true,
+    description: 'Cadena vacia o null borra el SKU.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(60)
-  sku?: string;
+  sku?: string | null;
 
   @ApiPropertyOptional({ enum: MenuItemType, enumName: 'MenuItemType' })
   @IsOptional()

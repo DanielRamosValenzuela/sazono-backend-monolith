@@ -138,6 +138,23 @@ describe('GetPublishedMenuByQrService', () => {
     expect(translationFindManyMock).not.toHaveBeenCalled();
   });
 
+  it('only loads available items whose preparation station is active', async () => {
+    await service.execute('qr-token');
+
+    const args = menuFindUniqueOrThrowMock.mock.calls[0][0] as {
+      include: {
+        categories: {
+          include: { items: { where: Record<string, unknown> } };
+        };
+      };
+    };
+
+    expect(args.include.categories.include.items.where).toEqual({
+      isAvailable: true,
+      preparationStation: { status: 'ACTIVE' },
+    });
+  });
+
   it('skips the translations query when the requested locale matches the default language', async () => {
     const result = await service.execute('qr-token', 'es');
 

@@ -3,7 +3,7 @@ import {
   ConflictException,
   Injectable,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { MenuStatus, PreparationStationStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -12,6 +12,8 @@ import type {
   PreparationStationResponseDto,
   UpdatePreparationStationDto,
 } from '../presentation/http/dto/menus.dto';
+
+const STATION_IN_USE_SAMPLE = 5;
 
 @Injectable()
 export class UpdatePreparationStationService {
@@ -38,6 +40,14 @@ export class UpdatePreparationStationService {
     await this.branchAccessService.ensureAccess(authUser, station.branchId, [
       Role.ADMIN,
     ]);
+
+    if (
+      dto.status === PreparationStationStatus.INACTIVE &&
+      station.status !== PreparationStationStatus.INACTIVE &&
+      dto.confirm !== true
+    ) {
+      await this.ensureNotInUse(station.id);
+    }
 
     const normalizedName = dto.name?.trim();
 
@@ -74,5 +84,26 @@ export class UpdatePreparationStationService {
     });
 
     return mapPreparationStation(updatedStation);
+  }
+
+  private async ensureNotInUse(preparationStationId: string): Promise<void> {
+    const items = await this.prisma.menuItem.findMany({
+      where: {
+        preparationStationId,
+        isAvailable: true,
+        menuCategory: { menu: { status: MenuStatus.PUBLISHED } },
+      },
+      select: { name: true },
+      orderBy: { name: 'asc' },
+    });
+
+    if (items.length > 0) {
+      throw new ConflictException({
+        message: `Esta estación se usa en ${items.length} producto(s) de la carta publicada. Si la desactivas, dejarán de poder pedirse hasta que la reactives.`,
+        code: 'STATION_IN_USE',
+        count: items.length,
+        items: items.slice(0, STATION_IN_USE_SAMPLE).map((item) => item.name),
+      });
+    }
   }
 }

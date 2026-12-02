@@ -89,6 +89,50 @@ describe('UpdateMenuItemService', () => {
     expect(updateArgs.data).toEqual({ price: '6900', isAvailable: false });
   });
 
+  it.each([
+    ['an empty string', ''],
+    ['whitespace', '   '],
+    ['null', null],
+  ])('clears description and sku when given %s', async (_label, value) => {
+    itemFindUniqueMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategory: {
+        id: 'category-1',
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      },
+    });
+    ensureAccessMock.mockResolvedValue({});
+    itemUpdateMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategoryId: 'category-1',
+      name: 'Pisco Sour',
+      description: null,
+      price: { toString: () => '6900' },
+      sku: null,
+      itemType: 'DRINK',
+      isAvailable: true,
+      sortOrder: 0,
+      media: [],
+      preparationStation: {
+        id: 'station-1',
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.ACTIVE,
+      },
+      modifierGroups: [],
+    });
+
+    await service.execute(authUser, 'item-1', {
+      description: value,
+      sku: value,
+    });
+
+    const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(updateArgs.data).toEqual({ description: null, sku: null });
+  });
+
   it('validates a new preparation station belongs to the same branch and is active', async () => {
     itemFindUniqueMock.mockResolvedValue({
       id: 'item-1',

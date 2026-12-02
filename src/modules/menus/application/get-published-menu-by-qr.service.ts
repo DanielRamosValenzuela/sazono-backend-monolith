@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
+  PreparationStationStatus,
   TableStatus,
   TranslationEntityType,
 } from '@prisma/client';
@@ -58,6 +59,9 @@ export class GetPublishedMenuByQrService {
             items: {
               where: {
                 isAvailable: true,
+                preparationStation: {
+                  status: PreparationStationStatus.ACTIVE,
+                },
               },
               orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
               include: {
