@@ -7,7 +7,8 @@ import type { AuditService } from '../audit/audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { ApprovalPinService } from './approval-pin.service';
 
-type AuditRow = { actor: string; action: string };
+type AuditRow = { actor: string; action: string; createdAt: Date };
+type Outcome = { code: string; retryAfterSeconds?: number };
 
 function build() {
   const approver = {
@@ -23,14 +24,24 @@ function build() {
 
   const prisma = {
     auditLog: {
-      count: jest.fn(({ where }: { where: { actorStaffUserId: string } }) =>
-        Promise.resolve(
-          audit.filter(
-            (row) =>
-              row.actor === where.actorStaffUserId &&
-              row.action.endsWith('_APPROVAL_FAILED'),
-          ).length,
-        ),
+      findMany: jest.fn(
+        ({
+          where,
+          take,
+        }: {
+          where: { actorStaffUserId: string };
+          take: number;
+        }) =>
+          Promise.resolve(
+            audit
+              .filter(
+                (row) =>
+                  row.actor === where.actorStaffUserId &&
+                  row.action.endsWith('_APPROVAL_FAILED'),
+              )
+              .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+              .slice(0, take),
+          ),
       ),
     },
     staffUserBranchRole: {
@@ -68,10 +79,11 @@ function build() {
   } as unknown as PrismaService;
 
   const record = jest.fn(
-    (_tx: unknown, entry: { actorStaffUserId: string }) => {
+    (_tx: unknown, entry: { actorStaffUserId: string; action: string }) => {
       audit.push({
         actor: entry.actorStaffUserId,
-        action: 'DISCOUNT_APPROVAL_FAILED',
+        action: entry.action,
+        createdAt: new Date(),
       });
       return Promise.resolve();
     },
@@ -86,7 +98,11 @@ function build() {
   );
   const service = new ApprovalPinService(prisma, authService, auditService);
 
-  const attempt = (actor: string, pin: string) =>
+  const attemptFull = (
+    actor: string,
+    pin: string,
+    codePrefix: 'DISCOUNT' | 'REFUND' = 'DISCOUNT',
+  ) =>
     service
       .verify(
         { staffUserId: actor, restaurantId: 'rest-1' },
@@ -95,18 +111,23 @@ function build() {
         pin,
         { ip: null, userAgent: null },
         {
-          failureAction: 'DISCOUNT_APPROVAL_FAILED',
-          codePrefix: 'DISCOUNT',
+          failureAction: `${codePrefix}_APPROVAL_FAILED`,
+          codePrefix,
           entityContext: {},
           blockedMessage: 'blocked',
         },
       )
       .then(
-        () => 'OK',
-        (error: { response: { code: string } }) => error.response.code,
+        (): Outcome => ({ code: 'OK' }),
+        (error: { response: Outcome }): Outcome => error.response,
       );
+  const attempt = async (
+    actor: string,
+    pin: string,
+    codePrefix: 'DISCOUNT' | 'REFUND' = 'DISCOUNT',
+  ) => (await attemptFull(actor, pin, codePrefix)).code;
 
-  return { attempt, audit, state, record };
+  return { attempt, attemptFull, audit, state, record };
 }
 
 describe('ApprovalPinService global approver lock', () => {
@@ -148,5 +169,56 @@ describe('ApprovalPinService global approver lock', () => {
     expect(await ctx.attempt('cashier-a', '0000')).toBe('DISCOUNT_PIN_LOCKED');
     expect(ctx.audit).toHaveLength(0);
     expect(ctx.record).not.toHaveBeenCalled();
+  });
+
+  it('shares one failure counter between refund and discount approvals', async () => {
+    const ctx = build();
+
+    for (let i = 0; i < 3; i += 1) {
+      expect(await ctx.attempt('cashier-a', '0000', 'DISCOUNT')).toBe(
+        'DISCOUNT_PIN_INVALID',
+      );
+    }
+    for (let i = 0; i < 2; i += 1) {
+      expect(await ctx.attempt('cashier-a', '0000', 'REFUND')).toBe(
+        'REFUND_PIN_INVALID',
+      );
+    }
+
+    expect(await ctx.attempt('cashier-a', '1234', 'REFUND')).toBe(
+      'REFUND_APPROVAL_BLOCKED',
+    );
+    expect(await ctx.attempt('cashier-a', '1234', 'DISCOUNT')).toBe(
+      'DISCOUNT_APPROVAL_BLOCKED',
+    );
+  });
+
+  it('tells a blocked requester how many seconds are left in the window', async () => {
+    const ctx = build();
+    const now = Date.now();
+    for (let i = 0; i < 5; i += 1) {
+      ctx.audit.push({
+        actor: 'cashier-a',
+        action: 'REFUND_APPROVAL_FAILED',
+        createdAt: new Date(now - (i + 1) * 60_000),
+      });
+    }
+
+    const blocked = await ctx.attemptFull('cashier-a', '1234');
+
+    expect(blocked.code).toBe('DISCOUNT_APPROVAL_BLOCKED');
+    expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(599);
+    expect(blocked.retryAfterSeconds).toBeLessThanOrEqual(601);
+  });
+
+  it('tells how long a locked approver stays locked', async () => {
+    const ctx = build();
+    ctx.state.lockedUntil = new Date(Date.now() + 120_000);
+
+    const locked = await ctx.attemptFull('cashier-a', '1234');
+
+    expect(locked.code).toBe('DISCOUNT_PIN_LOCKED');
+    expect(locked.retryAfterSeconds).toBeGreaterThanOrEqual(119);
+    expect(locked.retryAfterSeconds).toBeLessThanOrEqual(121);
   });
 });

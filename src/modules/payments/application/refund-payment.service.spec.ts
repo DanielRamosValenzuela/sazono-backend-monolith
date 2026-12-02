@@ -15,6 +15,7 @@ import {
   RefundStatus,
   Role,
 } from '@prisma/client';
+import { ApprovalPinService } from '../../../common/approval/approval-pin.service';
 import { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -257,7 +258,7 @@ function build(overrides: Overrides = {}) {
         .mockResolvedValue({ _sum: { amount: overrides.dayTotal ?? null } }),
     },
     auditLog: {
-      count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
       create: tx.auditLog.create,
     },
     staffUserBranchRole: {
@@ -305,11 +306,16 @@ function build(overrides: Overrides = {}) {
     toResult,
   } as unknown as RefundGatewayService;
 
+  const auditService = new AuditService(prisma as unknown as PrismaService);
   const service = new RefundPaymentService(
     prisma as unknown as PrismaService,
     { ensureAccess } as unknown as BranchAccessService,
-    { verifyStaffPin } as unknown as AuthService,
-    new AuditService(prisma as unknown as PrismaService),
+    new ApprovalPinService(
+      prisma as unknown as PrismaService,
+      { verifyStaffPin } as unknown as AuthService,
+      auditService,
+    ),
+    auditService,
     refundGateway,
   );
 
@@ -1126,14 +1132,18 @@ describe('RefundPaymentService', () => {
       expect(JSON.stringify(ctx.auditCreates)).not.toContain('0000');
     });
 
-    it('rejects a locked approver PIN', async () => {
+    it('rejects a locked approver PIN and tells how long it stays locked', async () => {
       const ctx = build({ settings: limited(2000) });
       ctx.prisma.staffUserBranchRole.findFirst.mockResolvedValue({
-        staffUser: { id: 'admin-1', pinHash: 'hash' },
+        staffUser: {
+          id: 'admin-1',
+          pinHash: 'hash',
+          approvalPinLockedUntil: new Date(NOW.getTime() + 5 * 60 * 1000),
+        },
       });
       ctx.verifyStaffPin.mockResolvedValue('LOCKED');
 
-      const { code } = await codeOf(
+      const { error, code } = await codeOf(
         run(
           ctx,
           dto({
@@ -1145,12 +1155,53 @@ describe('RefundPaymentService', () => {
       );
 
       expect(code).toBe('REFUND_PIN_LOCKED');
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        retryAfterSeconds: 300,
+      });
       expect(ctx.auditCreates).toHaveLength(0);
     });
 
     it('blocks the requester after five failed approvals in 15 minutes before checking the PIN', async () => {
       const ctx = build({ settings: limited(2000) });
-      ctx.prisma.auditLog.count.mockResolvedValue(5);
+      ctx.prisma.auditLog.findMany.mockResolvedValue(
+        [1, 2, 3, 4, 5].map((minutes) => ({
+          createdAt: new Date(NOW.getTime() - minutes * 60 * 1000),
+        })),
+      );
+
+      const { error, code } = await codeOf(
+        run(
+          ctx,
+          dto({
+            amount: '3000',
+            approverStaffUserId: 'admin-1',
+            approverPin: '1234',
+          }),
+        ),
+      );
+
+      expect(code).toBe('REFUND_APPROVAL_BLOCKED');
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        retryAfterSeconds: 10 * 60,
+      });
+      expect(ctx.verifyStaffPin).not.toHaveBeenCalled();
+      expect(ctx.prisma.auditLog.findMany).toHaveBeenCalledWith({
+        where: {
+          actorStaffUserId: 'staff-1',
+          action: { endsWith: '_APPROVAL_FAILED' },
+          createdAt: { gte: new Date(NOW.getTime() - 15 * 60 * 1000) },
+        },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      });
+    });
+
+    it('counts discount approval failures against the refund lockout too', async () => {
+      const ctx = build({ settings: limited(2000) });
+      ctx.prisma.auditLog.findMany.mockResolvedValue(
+        Array.from({ length: 5 }, () => ({ createdAt: NOW })),
+      );
 
       const { code } = await codeOf(
         run(
@@ -1164,14 +1215,6 @@ describe('RefundPaymentService', () => {
       );
 
       expect(code).toBe('REFUND_APPROVAL_BLOCKED');
-      expect(ctx.verifyStaffPin).not.toHaveBeenCalled();
-      expect(ctx.prisma.auditLog.count).toHaveBeenCalledWith({
-        where: {
-          actorStaffUserId: 'staff-1',
-          action: 'REFUND_APPROVAL_FAILED',
-          createdAt: { gte: new Date(NOW.getTime() - 15 * 60 * 1000) },
-        },
-      });
     });
 
     it.each([

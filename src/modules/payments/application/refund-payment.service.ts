@@ -7,14 +7,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  BranchRoleStatus,
   CashMovementType,
   Prisma,
   RefundMethod,
   RefundStatus,
   Role,
-  StaffUserStatus,
 } from '@prisma/client';
+import { ApprovalPinService } from '../../../common/approval/approval-pin.service';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -23,7 +22,6 @@ import {
   zonedDateKey,
   zonedStartOfDay,
 } from '../../../common/time/restaurant-time';
-import { AuthService } from '../../auth/auth.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeRefundBreakdown,
@@ -73,9 +71,6 @@ export type PlannedRefundLine = {
   kitchenWaste: boolean;
 };
 
-const APPROVAL_FAILURE_WINDOW_MS = 15 * 60 * 1000;
-const APPROVAL_FAILURE_LIMIT = 5;
-
 type RefundTransactionOutcome =
   | {
       kind: 'DONE';
@@ -97,7 +92,7 @@ export class RefundPaymentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
-    private readonly authService: AuthService,
+    private readonly approvalPinService: ApprovalPinService,
     private readonly auditService: AuditService,
     private readonly refundGateway: RefundGatewayService,
   ) {}
@@ -257,7 +252,7 @@ export class RefundPaymentService {
       dayTotal: Prisma.Decimal,
       requiredTotal: Prisma.Decimal,
     ) => {
-      const approvers = await this.listApprovers(
+      const approvers = await this.approvalPinService.listApprovers(
         branchId,
         context.restaurantId,
       );
@@ -291,14 +286,19 @@ export class RefundPaymentService {
           throw await needsApproval(limit, dayTotal, requiredTotal);
         }
 
-        approvedByStaffUserId = await this.approve(
+        approvedByStaffUserId = await this.approvalPinService.verify(
           context,
           branchId,
-          payment.id,
           dto.approverStaffUserId,
           dto.approverPin,
           requestMeta,
-          now,
+          {
+            failureAction: 'REFUND_APPROVAL_FAILED',
+            codePrefix: 'REFUND',
+            entityContext: { paymentId: payment.id },
+            blockedMessage:
+              'Demasiados intentos de aprobacion fallidos. Pide a un administrador que registre el reembolso.',
+          },
         );
         approvalInfo = {
           limit: limit.toString(),
@@ -854,129 +854,5 @@ export class RefundPaymentService {
     });
 
     return result._sum.amount ?? new Prisma.Decimal(0);
-  }
-
-  private async listApprovers(branchId: string, restaurantId: string) {
-    const roles = await this.prisma.staffUserBranchRole.findMany({
-      where: {
-        branchId,
-        role: Role.ADMIN,
-        status: BranchRoleStatus.ACTIVE,
-        staffUser: {
-          status: StaffUserStatus.ACTIVE,
-          restaurantId,
-          pinHash: { not: null },
-        },
-      },
-      select: {
-        staffUser: { select: { id: true, firstName: true, lastName: true } },
-      },
-    });
-
-    return roles.map((role) => ({
-      staffUserId: role.staffUser.id,
-      name: `${role.staffUser.firstName} ${role.staffUser.lastName}`.trim(),
-    }));
-  }
-
-  private async approve(
-    context: { staffUserId: string; restaurantId: string },
-    branchId: string,
-    paymentId: string,
-    approverStaffUserId: string,
-    approverPin: string,
-    requestMeta: RefundRequestMeta,
-    now: Date,
-  ): Promise<string> {
-    const recentFailures = await this.prisma.auditLog.count({
-      where: {
-        actorStaffUserId: context.staffUserId,
-        action: 'REFUND_APPROVAL_FAILED',
-        createdAt: {
-          gte: new Date(now.getTime() - APPROVAL_FAILURE_WINDOW_MS),
-        },
-      },
-    });
-
-    if (recentFailures >= APPROVAL_FAILURE_LIMIT) {
-      throw new ForbiddenException({
-        message:
-          'Demasiados intentos de aprobacion fallidos. Pide a un administrador que registre el reembolso.',
-        code: 'REFUND_APPROVAL_BLOCKED',
-      });
-    }
-
-    const approverRole = await this.prisma.staffUserBranchRole.findFirst({
-      where: {
-        branchId,
-        role: Role.ADMIN,
-        status: BranchRoleStatus.ACTIVE,
-        staffUserId: approverStaffUserId,
-        staffUser: {
-          status: StaffUserStatus.ACTIVE,
-          restaurantId: context.restaurantId,
-        },
-      },
-      include: {
-        staffUser: {
-          select: {
-            id: true,
-            pinHash: true,
-            pinFailedAttempts: true,
-            pinLockedUntil: true,
-            approvalPinFailedAttempts: true,
-            approvalPinLockedUntil: true,
-          },
-        },
-      },
-    });
-
-    if (
-      !approverRole ||
-      !approverRole.staffUser.pinHash ||
-      approverRole.staffUser.id === context.staffUserId
-    ) {
-      throw new ForbiddenException({
-        message:
-          'El aprobador indicado no es un administrador activo de esta sucursal con PIN configurado.',
-        code: 'REFUND_APPROVER_INVALID',
-      });
-    }
-
-    const result = await this.authService.verifyStaffPin(
-      approverRole.staffUser,
-      approverPin,
-      'APPROVAL',
-    );
-
-    if (result === 'OK') {
-      return approverRole.staffUser.id;
-    }
-
-    if (result === 'LOCKED') {
-      throw new ForbiddenException({
-        message:
-          'PIN bloqueado temporalmente por demasiados intentos fallidos.',
-        code: 'REFUND_PIN_LOCKED',
-      });
-    }
-
-    await this.auditService.record(null, {
-      restaurantId: context.restaurantId,
-      branchId,
-      actorStaffUserId: context.staffUserId,
-      actorRole: Role.CASHIER,
-      action: 'REFUND_APPROVAL_FAILED',
-      entityType: 'StaffUser',
-      entityId: approverRole.staffUser.id,
-      after: { paymentId, reason: result },
-      ip: requestMeta.ip,
-      userAgent: requestMeta.userAgent,
-    });
-
-    throw new ForbiddenException({
-      message: 'PIN invalido.',
-      code: 'REFUND_PIN_INVALID',
-    });
   }
 }

@@ -58,20 +58,32 @@ export class ApprovalPinService {
     requestMeta: ApprovalRequestMeta,
     options: ApprovalVerifyOptions,
   ): Promise<string> {
-    const recentFailures = await this.prisma.auditLog.count({
+    const now = Date.now();
+    const recentFailures = await this.prisma.auditLog.findMany({
       where: {
         actorStaffUserId: context.staffUserId,
         action: { endsWith: '_APPROVAL_FAILED' },
-        createdAt: {
-          gte: new Date(Date.now() - APPROVAL_FAILURE_WINDOW_MS),
-        },
+        createdAt: { gte: new Date(now - APPROVAL_FAILURE_WINDOW_MS) },
       },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: APPROVAL_FAILURE_LIMIT,
     });
 
-    if (recentFailures >= APPROVAL_FAILURE_LIMIT) {
+    if (recentFailures.length >= APPROVAL_FAILURE_LIMIT) {
+      const oldestCounted = recentFailures[APPROVAL_FAILURE_LIMIT - 1];
       throw new ForbiddenException({
         message: options.blockedMessage,
         code: `${options.codePrefix}_APPROVAL_BLOCKED`,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil(
+            (oldestCounted.createdAt.getTime() +
+              APPROVAL_FAILURE_WINDOW_MS -
+              now) /
+              1000,
+          ),
+        ),
       });
     }
 
@@ -123,10 +135,18 @@ export class ApprovalPinService {
     }
 
     if (result === 'LOCKED') {
+      const lockedUntil = approverRole.staffUser.approvalPinLockedUntil;
       throw new ForbiddenException({
         message:
           'PIN bloqueado temporalmente por demasiados intentos fallidos.',
         code: `${options.codePrefix}_PIN_LOCKED`,
+        ...(lockedUntil && lockedUntil.getTime() > now
+          ? {
+              retryAfterSeconds: Math.ceil(
+                (lockedUntil.getTime() - now) / 1000,
+              ),
+            }
+          : {}),
       });
     }
 
