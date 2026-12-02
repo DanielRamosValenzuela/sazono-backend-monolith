@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { BillStatus, Prisma, Role, TableSessionStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -41,6 +42,8 @@ describe('counter session lifecycle', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const auditService = { record: jest.fn() } as unknown as AuditService;
+
   const tx = {
     tableSession: {
       update: jest.fn(),
@@ -70,7 +73,7 @@ describe('counter session lifecycle', () => {
   });
 
   describe('close', () => {
-    const service = new CloseTableSessionService(prisma, access);
+    const service = new CloseTableSessionService(prisma, access, auditService);
 
     it('rejects with 409 while an order is still not delivered', async () => {
       findUniqueMock.mockResolvedValue(baseSession);
@@ -104,7 +107,11 @@ describe('counter session lifecycle', () => {
   });
 
   describe('abandon', () => {
-    const service = new AbandonTableSessionService(prisma, access);
+    const service = new AbandonTableSessionService(
+      prisma,
+      access,
+      auditService,
+    );
 
     it('lets a waiter abandon a counter session without freeing a table', async () => {
       findUniqueMock.mockResolvedValue(baseSession);

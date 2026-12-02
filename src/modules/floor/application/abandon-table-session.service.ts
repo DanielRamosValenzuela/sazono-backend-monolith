@@ -9,6 +9,8 @@ import {
   TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
+import { highestRole } from '../../../common/audit/actor-role';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
@@ -25,6 +27,7 @@ export class AbandonTableSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
   async execute(
     authUser: JwtPayload,
@@ -118,6 +121,26 @@ export class AbandonTableSessionService {
           },
         });
       }
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: existingSession.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: highestRole(context.roles),
+        action: 'TABLE_SESSION_ABANDONED',
+        entityType: 'TableSession',
+        entityId: existingSession.id,
+        before: {
+          status: existingSession.status,
+          billId: existingSession.bill?.id ?? null,
+          billStatus: existingSession.bill?.status ?? null,
+          remainingAmount:
+            existingSession.bill?.remainingAmount.toString() ?? null,
+          isCounter: existingSession.isCounter,
+        },
+        after: { status: TableSessionStatus.ABANDONED },
+        reason: closeReason,
+      });
 
       return updatedSession;
     });

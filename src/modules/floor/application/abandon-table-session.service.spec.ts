@@ -1,4 +1,6 @@
 ﻿import { TableSessionStatus } from '@prisma/client';
+import { BillStatus, Prisma } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { AbandonTableSessionService } from './abandon-table-session.service';
@@ -26,11 +28,18 @@ describe('AbandonTableSessionService', () => {
     restaurantId: 'restaurant-1',
   };
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: AbandonTableSessionService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new AbandonTableSessionService(prisma, BranchAccessService);
+    service = new AbandonTableSessionService(
+      prisma,
+      BranchAccessService,
+      auditService,
+    );
   });
 
   it('marks the session and bill as abandoned and frees the table', async () => {
@@ -41,12 +50,16 @@ describe('AbandonTableSessionService', () => {
       status: TableSessionStatus.OPEN,
       openedBySource: 'WAITER',
       openedAt: new Date('2026-07-07T12:00:00.000Z'),
+      isCounter: false,
       bill: {
         id: 'bill-1',
+        status: BillStatus.PARTIALLY_PAID,
+        remainingAmount: new Prisma.Decimal('5900'),
       },
     });
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
       branchId: 'branch-1',
       roles: ['CASHIER'],
     });
@@ -80,5 +93,23 @@ describe('AbandonTableSessionService', () => {
     expect(result.status).toBe(TableSessionStatus.ABANDONED);
     expect(billUpdateMock).toHaveBeenCalled();
     expect(tableUpdateMock).toHaveBeenCalled();
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: 'CASHIER',
+      action: 'TABLE_SESSION_ABANDONED',
+      entityType: 'TableSession',
+      entityId: 'session-1',
+      before: {
+        status: TableSessionStatus.OPEN,
+        billId: 'bill-1',
+        billStatus: BillStatus.PARTIALLY_PAID,
+        remainingAmount: '5900',
+        isCounter: false,
+      },
+      after: { status: TableSessionStatus.ABANDONED },
+      reason: 'Clientes se fueron sin pagar.',
+    });
   });
 });

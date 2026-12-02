@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CloseTableSessionService } from './close-table-session.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 
@@ -78,11 +79,18 @@ describe('CloseTableSessionService', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: CloseTableSessionService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CloseTableSessionService(prisma, BranchAccessService);
+    service = new CloseTableSessionService(
+      prisma,
+      BranchAccessService,
+      auditService,
+    );
   });
 
   it('closes an active table session and frees the table', async () => {
@@ -187,6 +195,21 @@ describe('CloseTableSessionService', () => {
     expect(updateBillArgs.data.closeReason).toBe('Caja cerrada');
     expect(updateTableArgs.data.status).toBe(TableStatus.AVAILABLE);
     expect(result.status).toBe(TableSessionStatus.CLOSED);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: Role.WAITER,
+      action: 'TABLE_SESSION_CLOSED',
+      entityType: 'TableSession',
+      entityId: 'session-1',
+      before: {
+        status: TableSessionStatus.OPEN,
+        billId: 'bill-1',
+      },
+      after: { status: TableSessionStatus.CLOSED },
+      reason: 'Caja cerrada',
+    });
   });
 
   it('creates the missing bill for a legacy active session before closing it', async () => {

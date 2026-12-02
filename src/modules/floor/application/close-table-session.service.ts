@@ -10,6 +10,8 @@ import {
   TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
+import { highestRole } from '../../../common/audit/actor-role';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
@@ -25,6 +27,7 @@ export class CloseTableSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -127,6 +130,23 @@ export class CloseTableSessionService {
           closeReason: normalizedCloseReason,
           closedAt,
         },
+      });
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: existingSession.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: highestRole(context.roles),
+        action: 'TABLE_SESSION_CLOSED',
+        entityType: 'TableSession',
+        entityId: existingSession.id,
+        before: {
+          status: existingSession.status,
+          billId: bill.id,
+          isCounter: existingSession.isCounter,
+        },
+        after: { status: TableSessionStatus.CLOSED },
+        reason: normalizedCloseReason,
       });
 
       return updatedSession;
