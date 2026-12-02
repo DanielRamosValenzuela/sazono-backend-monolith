@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { zonedDateKey } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { computeVatBreakdown } from '../../billing/domain/tax-policy';
 import {
@@ -24,7 +23,11 @@ import { buildCashSessionRows, type CashSessionRow } from './cash-session-rows';
 import { UNALLOCATED_LABEL, normalizePath } from './hierarchy-tree';
 import { ZERO, money, percent, toBillFilter } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
-import { METHOD_LABELS, type MethodKey } from './report-types';
+import {
+  METHOD_LABELS,
+  type MethodKey,
+  type ReportScope,
+} from './report-types';
 
 export type DailyZMethodRow = {
   method: MethodKey;
@@ -463,17 +466,11 @@ export class GetDailyZService {
     branchId: string,
     date: string | undefined,
   ): Promise<DailyZResponse> {
-    const day =
-      date ??
-      zonedDateKey(
-        new Date(),
-        (await this.scopeService.resolveAccess(authUser, branchId)).timeZone,
-      );
     const scope = await this.scopeService.resolve(
       authUser,
       branchId,
-      { from: day, to: day },
-      { forCsv: false },
+      date === undefined ? {} : { from: date, to: date },
+      { forCsv: false, defaultToToday: true },
     );
     const base = {
       branchId,
@@ -482,32 +479,36 @@ export class GetDailyZService {
       cashierScoped: scope.cashierScoped,
     };
     const staffUserId = scope.cashierScoped ? scope.cashierId : null;
-    const [cashSales, movements, sessionRecords] = await Promise.all([
-      this.dailyZRepository.findCashSales(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-      this.dailyZRepository.findCashMovements(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-      this.dailyZRepository.findCashSessions(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-    ]);
+    const [[cashSales, movements, sessionRecords], collected] =
+      await Promise.all([
+        Promise.all([
+          this.dailyZRepository.findCashSales(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+          this.dailyZRepository.findCashMovements(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+          this.dailyZRepository.findCashSessions(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+        ]),
+        scope.cashierScoped ? null : this.loadCollected(scope),
+      ]);
     const cashClosing = {
       ...buildDailyZCash(cashSales, movements, staffUserId),
       sessions: buildCashSessionRows(sessionRecords),
     };
 
-    if (scope.cashierScoped) {
+    if (collected === null) {
       return {
         ...base,
         sales: null,
@@ -519,22 +520,7 @@ export class GetDailyZService {
       };
     }
 
-    const filter = { ...toBillFilter(scope), cashierId: null, methods: [] };
-    const [methods, range, refundRecord, lines, discountRecord] =
-      await Promise.all([
-        this.insightsRepository.findMethodBreakdown(filter),
-        this.dailyZRepository.findDocumentRange(filter),
-        this.dailyZRepository.findRefundTotals(
-          branchId,
-          scope.start,
-          scope.end,
-        ),
-        this.reportsRepository.findCollectedBillLines({
-          ...filter,
-          includeModifiers: true,
-        }),
-        this.dailyZRepository.findDiscountTotals(filter),
-      ]);
+    const { methods, range, refundRecord, lines, discountRecord } = collected;
     const sales = buildDailyZSales(methods, range, discountRecord);
     const refunds = buildDailyZRefunds(refundRecord);
 
@@ -549,5 +535,26 @@ export class GetDailyZService {
       ),
       cashClosing,
     };
+  }
+
+  private async loadCollected(scope: ReportScope) {
+    const filter = { ...toBillFilter(scope), cashierId: null, methods: [] };
+    const [methods, range, refundRecord, lines, discountRecord] =
+      await Promise.all([
+        this.insightsRepository.findMethodBreakdown(filter),
+        this.dailyZRepository.findDocumentRange(filter),
+        this.dailyZRepository.findRefundTotals(
+          scope.branchId,
+          scope.start,
+          scope.end,
+        ),
+        this.reportsRepository.findCollectedBillLines({
+          ...filter,
+          includeModifiers: true,
+        }),
+        this.dailyZRepository.findDiscountTotals(filter),
+      ]);
+
+    return { methods, range, refundRecord, lines, discountRecord };
   }
 }

@@ -71,7 +71,11 @@ export class ReportScopeService {
     authUser: JwtPayload,
     branchId: string,
     query: ReportScopeQuery,
-    options: { forCsv: boolean; fullAccessOnly?: boolean },
+    options: {
+      forCsv: boolean;
+      fullAccessOnly?: boolean;
+      defaultToToday?: boolean;
+    },
   ): Promise<ReportScope> {
     const context = await this.branchAccessService.ensureAccess(
       authUser,
@@ -101,7 +105,13 @@ export class ReportScopeService {
       });
     }
 
-    const { from, to } = this.validateRange(query, options.forCsv);
+    const today = zonedDateKey(new Date(), timeZone);
+    const { from, to } =
+      options.defaultToToday &&
+      query.from === undefined &&
+      query.to === undefined
+        ? { from: today, to: today }
+        : this.validateRange(query, options.forCsv);
 
     return this.buildScope(branchId, timeZone, from, to, {
       cashierId: query.cashierId ?? null,

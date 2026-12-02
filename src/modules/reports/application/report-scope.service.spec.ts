@@ -114,6 +114,31 @@ describe('ReportScopeService', () => {
     expect(scope.end.toISOString()).toBe('2026-07-16T04:00:00.000Z');
   });
 
+  it('defaults to today in the branch timezone only when asked and no range is given', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-16T03:30:00.000Z'));
+
+    const scope = await service.resolve(
+      authUser,
+      'branch-1',
+      {},
+      { forCsv: false, defaultToToday: true },
+    );
+
+    expect(scope).toMatchObject({ from: '2026-07-15', to: '2026-07-15' });
+    expect(scope.start.toISOString()).toBe('2026-07-15T04:00:00.000Z');
+    await expect(
+      service.resolve(authUser, 'branch-1', {}, html),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.resolve(
+        authUser,
+        'branch-1',
+        { from: '2026-07-15' },
+        { forCsv: false, defaultToToday: true },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('treats a user with CASHIER and ADMIN roles as full access', async () => {
     mockRoles(Role.CASHIER, Role.ADMIN);
 

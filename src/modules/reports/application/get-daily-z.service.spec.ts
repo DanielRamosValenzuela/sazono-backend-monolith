@@ -425,12 +425,54 @@ describe('GetDailyZService', () => {
     await service.execute(authUser, 'b1', undefined);
     jest.useRealTimers();
 
+    expect(scopeService.resolve).toHaveBeenCalledTimes(1);
     expect(scopeService.resolve).toHaveBeenCalledWith(
       authUser,
       'b1',
-      { from: '2026-11-17', to: '2026-11-17' },
-      { forCsv: false },
+      {},
+      {
+        forCsv: false,
+        defaultToToday: true,
+      },
     );
+    expect(scopeService.resolveAccess).not.toHaveBeenCalled();
+  });
+
+  it('passes an explicit date as a one-day range', async () => {
+    const { service, scopeService } = build(baseScope);
+
+    await service.execute(authUser, 'b1', '2026-11-10');
+
+    expect(scopeService.resolve).toHaveBeenCalledWith(
+      authUser,
+      'b1',
+      { from: '2026-11-10', to: '2026-11-10' },
+      { forCsv: false, defaultToToday: true },
+    );
+  });
+
+  it('starts the cash and the sales queries together instead of in two waves', async () => {
+    const { service, dailyZ, insights } = build(baseScope);
+    const release: Array<() => void> = [];
+    const gate = () =>
+      new Promise<never[]>((resolve) => {
+        release.push(() => resolve([]));
+      });
+
+    dailyZ.findCashSales.mockImplementation(gate);
+
+    const pending = service.execute(authUser, 'b1', '2026-11-17');
+
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(dailyZ.findCashSales).toHaveBeenCalledTimes(1);
+    expect(insights.findMethodBreakdown).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findDocumentRange).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findRefundTotals).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findDiscountTotals).toHaveBeenCalledTimes(1);
+
+    release.forEach((run) => run());
+    await expect(pending).resolves.toMatchObject({ date: '2026-11-17' });
   });
 
   it('limits a cashier to their own cash closing', async () => {
