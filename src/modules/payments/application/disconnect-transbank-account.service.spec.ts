@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { PaymentGatewayProvider } from '@prisma/client';
 import { DisconnectTransbankAccountService } from './disconnect-transbank-account.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -16,6 +17,9 @@ describe('DisconnectTransbankAccountService', () => {
     markManualDisconnected: markManualDisconnectedMock,
   } as unknown as RestaurantPaymentAccountRepository;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: DisconnectTransbankAccountService;
 
   const authUser = {} as JwtPayload;
@@ -25,6 +29,7 @@ describe('DisconnectTransbankAccountService', () => {
     service = new DisconnectTransbankAccountService(
       branchAccessService,
       restaurantPaymentAccountRepository,
+      auditService,
     );
   });
 
@@ -57,5 +62,15 @@ describe('DisconnectTransbankAccountService', () => {
       'restaurant-1',
       PaymentGatewayProvider.TRANSBANK,
     );
+    expect(auditRecordMock).toHaveBeenCalledWith(null, {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'PAYMENT_ACCOUNT_DISCONNECTED',
+      entityType: 'PaymentAccount',
+      entityId: 'TRANSBANK',
+      after: { provider: 'TRANSBANK' },
+    });
   });
 });

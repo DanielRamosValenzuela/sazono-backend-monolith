@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
 import { PausePaymentAccountService } from './pause-payment-account.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -18,6 +19,9 @@ describe('PausePaymentAccountService', () => {
     findByRestaurantAndProvider: findByRestaurantAndProviderMock,
   } as unknown as RestaurantPaymentAccountRepository;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: PausePaymentAccountService;
 
   const authUser = {} as JwtPayload;
@@ -27,6 +31,7 @@ describe('PausePaymentAccountService', () => {
     service = new PausePaymentAccountService(
       branchAccessService,
       restaurantPaymentAccountRepository,
+      auditService,
     );
   });
 
@@ -91,5 +96,15 @@ describe('PausePaymentAccountService', () => {
       PaymentGatewayProvider.MERCADO_PAGO,
     );
     expect(result.status).toBe(PaymentAccountStatus.PAUSED);
+    expect(auditRecordMock).toHaveBeenCalledWith(null, {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'PAYMENT_ACCOUNT_PAUSED',
+      entityType: 'PaymentAccount',
+      entityId: 'MERCADO_PAGO',
+      after: { provider: 'MERCADO_PAGO' },
+    });
   });
 });

@@ -3,7 +3,8 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import type { PaymentGatewayProvider } from '@prisma/client';
+import { Role, type PaymentGatewayProvider } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -15,6 +16,7 @@ export class PausePaymentAccountService {
   constructor(
     private readonly branchAccessService: BranchAccessService,
     private readonly restaurantPaymentAccountRepository: RestaurantPaymentAccountRepository,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -39,6 +41,17 @@ export class PausePaymentAccountService {
         'La cuenta indicada no esta conectada, no se puede pausar.',
       );
     }
+
+    await this.auditService.record(null, {
+      restaurantId: context.restaurantId,
+      branchId: null,
+      actorStaffUserId: context.staffUserId,
+      actorRole: Role.ADMIN,
+      action: 'PAYMENT_ACCOUNT_PAUSED',
+      entityType: 'PaymentAccount',
+      entityId: provider,
+      after: { provider: provider },
+    });
 
     const account =
       await this.restaurantPaymentAccountRepository.findByRestaurantAndProvider(
