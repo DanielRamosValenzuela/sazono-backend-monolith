@@ -35,7 +35,7 @@ type TransactionClient = {
   };
   staffUserBranchRole: {
     updateMany: jest.Mock<Promise<{ count: number }>, [unknown]>;
-    upsert: jest.Mock<Promise<{ id: string }>, [unknown]>;
+    createMany: jest.Mock<Promise<{ count: number }>, [unknown]>;
   };
 };
 
@@ -67,9 +67,9 @@ describe('UpdateStaffUserService', () => {
     invalidateStaff: invalidateStaffMock,
   } as unknown as BranchAccessService;
 
-  const getUserByIdMock = jest.fn();
+  const getUsersByIdsMock = jest.fn();
   const authProvider = {
-    getUserById: getUserByIdMock,
+    getUsersByIds: getUsersByIdsMock,
   } as unknown as AuthProvider;
 
   const authUser = {
@@ -93,9 +93,9 @@ describe('UpdateStaffUserService', () => {
   const branchRoleUpdateManyMock = jest
     .fn<Promise<{ count: number }>, [unknown]>()
     .mockResolvedValue({ count: 1 });
-  const branchRoleUpsertMock = jest
-    .fn<Promise<{ id: string }>, [unknown]>()
-    .mockResolvedValue({ id: 'branch-role-1' });
+  const branchRoleCreateManyMock = jest
+    .fn<Promise<{ count: number }>, [unknown]>()
+    .mockResolvedValue({ count: 1 });
   const findUniqueOrThrowMock = jest.fn<Promise<StaffUserRecord>, [unknown]>();
 
   const setupTransaction = () => {
@@ -107,7 +107,7 @@ describe('UpdateStaffUserService', () => {
         },
         staffUserBranchRole: {
           updateMany: branchRoleUpdateManyMock,
-          upsert: branchRoleUpsertMock,
+          createMany: branchRoleCreateManyMock,
         },
       }),
     );
@@ -153,10 +153,12 @@ describe('UpdateStaffUserService', () => {
         },
       ],
     });
-    getUserByIdMock.mockResolvedValue({
-      authUserId: 'auth-1',
-      email: 'ana@sazonodemo.cl',
-    });
+    getUsersByIdsMock.mockResolvedValue([
+      {
+        authUserId: 'auth-1',
+        email: 'ana@sazonodemo.cl',
+      },
+    ]);
     setupTransaction();
 
     const result = await service.execute(authUser, 'staff-1', {
@@ -164,15 +166,41 @@ describe('UpdateStaffUserService', () => {
       branchRoles: [{ branchId: 'branch-1', role: Role.CASHIER }],
     });
 
-    expect(branchRoleUpdateManyMock).toHaveBeenCalledWith({
+    const desiredRoles = [{ branchId: 'branch-1', role: Role.CASHIER }];
+
+    expect(getUsersByIdsMock).toHaveBeenCalledWith(['auth-1']);
+    expect(branchRoleUpdateManyMock).toHaveBeenCalledTimes(2);
+    expect(branchRoleUpdateManyMock).toHaveBeenNthCalledWith(1, {
       where: {
         staffUserId: 'staff-1',
+        status: BranchRoleStatus.ACTIVE,
+        NOT: { OR: desiredRoles },
       },
       data: {
         status: BranchRoleStatus.INACTIVE,
       },
     });
-    expect(branchRoleUpsertMock).toHaveBeenCalledTimes(1);
+    expect(branchRoleUpdateManyMock).toHaveBeenNthCalledWith(2, {
+      where: {
+        staffUserId: 'staff-1',
+        OR: desiredRoles,
+      },
+      data: {
+        status: BranchRoleStatus.ACTIVE,
+      },
+    });
+    expect(branchRoleCreateManyMock).toHaveBeenCalledTimes(1);
+    expect(branchRoleCreateManyMock).toHaveBeenCalledWith({
+      data: [
+        {
+          staffUserId: 'staff-1',
+          branchId: 'branch-1',
+          role: Role.CASHIER,
+          status: BranchRoleStatus.ACTIVE,
+        },
+      ],
+      skipDuplicates: true,
+    });
     expect(invalidateStaffMock).toHaveBeenCalledWith('staff-1');
     expect(result.email).toBe('ana@sazonodemo.cl');
     expect(result.firstName).toBe('Ana Maria');
@@ -305,7 +333,7 @@ describe('UpdateStaffUserService', () => {
         },
       ],
     });
-    getUserByIdMock.mockResolvedValue(null);
+    getUsersByIdsMock.mockResolvedValue([]);
     setupTransaction();
 
     const result = await service.execute(authUser, 'staff-2', {
@@ -315,5 +343,37 @@ describe('UpdateStaffUserService', () => {
     expect(result.status).toBe(StaffUserStatus.DISABLED);
     expect(result.email).toBeNull();
     expect(branchRoleUpdateManyMock).not.toHaveBeenCalled();
+    expect(branchRoleCreateManyMock).not.toHaveBeenCalled();
+  });
+
+  it('still returns the update when the email lookup fails', async () => {
+    staffFindFirstMock.mockResolvedValue({
+      id: 'staff-2',
+      authUserId: 'auth-2',
+      restaurantId: 'restaurant-1',
+      firstName: 'Bruno',
+      lastName: 'Perez',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+    });
+    staffCountMock.mockResolvedValue(1);
+    findUniqueOrThrowMock.mockResolvedValue({
+      id: 'staff-2',
+      authUserId: 'auth-2',
+      restaurantId: 'restaurant-1',
+      firstName: 'Bruno',
+      lastName: 'Gomez',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [],
+    });
+    getUsersByIdsMock.mockRejectedValue(new Error('auth down'));
+    setupTransaction();
+
+    const result = await service.execute(authUser, 'staff-2', {
+      lastName: 'Gomez',
+    });
+
+    expect(result.lastName).toBe('Gomez');
+    expect(result.email).toBeNull();
   });
 });

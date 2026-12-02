@@ -117,6 +117,10 @@ export class UpdateStaffUserService {
       uniqueAssignments,
     );
 
+    const identitiesPromise = this.authProvider
+      .getUsersByIds([targetStaffUser.authUserId])
+      .catch(() => []);
+
     const updatedStaffUser = await this.prisma.$transaction(async (tx) => {
       const data: Prisma.StaffUserUpdateInput = {};
 
@@ -142,35 +146,41 @@ export class UpdateStaffUserService {
       }
 
       if (uniqueAssignments) {
+        const desiredRoles = uniqueAssignments.map((assignment) => ({
+          branchId: assignment.branchId,
+          role: assignment.role,
+        }));
+
         await tx.staffUserBranchRole.updateMany({
           where: {
             staffUserId: targetStaffUser.id,
+            status: BranchRoleStatus.ACTIVE,
+            NOT: { OR: desiredRoles },
           },
           data: {
             status: BranchRoleStatus.INACTIVE,
           },
         });
 
-        for (const assignment of uniqueAssignments) {
-          await tx.staffUserBranchRole.upsert({
-            where: {
-              staffUserId_branchId_role: {
-                staffUserId: targetStaffUser.id,
-                branchId: assignment.branchId,
-                role: assignment.role,
-              },
-            },
-            update: {
-              status: BranchRoleStatus.ACTIVE,
-            },
-            create: {
-              staffUserId: targetStaffUser.id,
-              branchId: assignment.branchId,
-              role: assignment.role,
-              status: BranchRoleStatus.ACTIVE,
-            },
-          });
-        }
+        await tx.staffUserBranchRole.updateMany({
+          where: {
+            staffUserId: targetStaffUser.id,
+            OR: desiredRoles,
+          },
+          data: {
+            status: BranchRoleStatus.ACTIVE,
+          },
+        });
+
+        await tx.staffUserBranchRole.createMany({
+          data: desiredRoles.map((desiredRole) => ({
+            staffUserId: targetStaffUser.id,
+            branchId: desiredRole.branchId,
+            role: desiredRole.role,
+            status: BranchRoleStatus.ACTIVE,
+          })),
+          skipDuplicates: true,
+        });
       }
 
       return tx.staffUser.findUniqueOrThrow({
@@ -197,9 +207,7 @@ export class UpdateStaffUserService {
 
     await this.branchAccessService.invalidateStaff(targetStaffUser.id);
 
-    const identity = await this.authProvider.getUserById(
-      updatedStaffUser.authUserId,
-    );
+    const [identity] = await identitiesPromise;
 
     return {
       staffUserId: updatedStaffUser.id,

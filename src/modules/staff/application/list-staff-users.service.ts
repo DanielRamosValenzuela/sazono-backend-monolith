@@ -47,18 +47,12 @@ export class ListStaffUsersService {
       orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
     });
 
-    const identities = await Promise.all(
-      staffUsers.map((staffUser) =>
-        this.authProvider.getUserById(staffUser.authUserId),
-      ),
+    const identities = await this.authProvider.getUsersByIds(
+      staffUsers.map((staffUser) => staffUser.authUserId),
     );
-    const emailByAuthUserId = new Map<string, string | null>();
-
-    identities.forEach((identity) => {
-      if (identity) {
-        emailByAuthUserId.set(identity.authUserId, identity.email);
-      }
-    });
+    const emailByAuthUserId = new Map(
+      identities.map((identity) => [identity.authUserId, identity.email]),
+    );
 
     return staffUsers.map((staffUser) => ({
       staffUserId: staffUser.id,

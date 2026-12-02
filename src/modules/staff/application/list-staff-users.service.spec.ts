@@ -18,9 +18,9 @@ describe('ListStaffUsersService', () => {
     getStaffContext: getStaffContextMock,
   } as unknown as BranchAccessService;
 
-  const getUserByIdMock = jest.fn();
+  const getUsersByIdsMock = jest.fn();
   const authProvider = {
-    getUserById: getUserByIdMock,
+    getUsersByIds: getUsersByIdsMock,
   } as unknown as AuthProvider;
 
   let service: ListStaffUsersService;
@@ -60,10 +60,12 @@ describe('ListStaffUsersService', () => {
         ],
       },
     ]);
-    getUserByIdMock.mockResolvedValue({
-      authUserId: 'auth-1',
-      email: 'ana@sazonodemo.cl',
-    });
+    getUsersByIdsMock.mockResolvedValue([
+      {
+        authUserId: 'auth-1',
+        email: 'ana@sazonodemo.cl',
+      },
+    ]);
 
     const result = await service.execute({
       sub: 'auth-admin',
@@ -72,6 +74,8 @@ describe('ListStaffUsersService', () => {
       restaurantId: 'restaurant-1',
     });
 
+    expect(getUsersByIdsMock).toHaveBeenCalledTimes(1);
+    expect(getUsersByIdsMock).toHaveBeenCalledWith(['auth-1']);
     expect(result).toEqual([
       {
         staffUserId: 'staff-1',

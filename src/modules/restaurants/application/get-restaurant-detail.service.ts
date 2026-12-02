@@ -55,18 +55,12 @@ export class GetRestaurantDetailService {
       throw new NotFoundException('El restaurante no existe.');
     }
 
-    const identities = await Promise.all(
-      restaurant.staffUsers.map((staffUser) =>
-        this.authProvider.getUserById(staffUser.authUserId),
-      ),
+    const identities = await this.authProvider.getUsersByIds(
+      restaurant.staffUsers.map((staffUser) => staffUser.authUserId),
     );
-    const emailByAuthUserId = new Map<string, string | null>();
-
-    identities.forEach((identity) => {
-      if (identity) {
-        emailByAuthUserId.set(identity.authUserId, identity.email);
-      }
-    });
+    const emailByAuthUserId = new Map(
+      identities.map((identity) => [identity.authUserId, identity.email]),
+    );
 
     return {
       restaurantId: restaurant.id,

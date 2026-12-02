@@ -17,6 +17,7 @@ export interface AuthProvider {
   ): Promise<AuthenticatedIdentity | null>;
   findUserByEmail(email: string): Promise<AuthenticatedIdentity | null>;
   getUserById(authUserId: string): Promise<AuthenticatedIdentity | null>;
+  getUsersByIds(authUserIds: string[]): Promise<AuthenticatedIdentity[]>;
   createUser(input: CreateAuthUserInput): Promise<AuthenticatedIdentity>;
   deleteUser(authUserId: string): Promise<void>;
 }
