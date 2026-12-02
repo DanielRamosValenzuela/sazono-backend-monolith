@@ -30,7 +30,7 @@ type ModifierOptionRecord = {
   childGroups?: ModifierGroupRecord[];
 };
 
-type ModifierGroupRecord = {
+export type ModifierGroupRecord = {
   id: string;
   branchId: string;
   parentOptionId?: string | null;

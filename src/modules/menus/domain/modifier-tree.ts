@@ -39,7 +39,9 @@ type AncestryGroup = {
   parentOption?: { modifierGroup: AncestryGroup } | null;
 };
 
-export const effectiveMin = (group: ModifierTreeGroup): number =>
+export const effectiveMin = (
+  group: Pick<ModifierTreeGroup, 'isRequired' | 'minSelect'>,
+): number =>
   group.isRequired ? Math.max(group.minSelect, 1) : group.minSelect;
 
 export const findUnsatisfiedChildGroup = (

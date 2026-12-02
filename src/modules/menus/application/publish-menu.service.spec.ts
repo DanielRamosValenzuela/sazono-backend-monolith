@@ -1,4 +1,4 @@
-﻿import { BadRequestException } from '@nestjs/common';
+﻿import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
@@ -77,6 +77,7 @@ describe('PublishMenuService', () => {
                 stationType: PreparationStationType.KITCHEN,
                 status: PreparationStationStatus.ACTIVE,
               },
+              modifierGroups: [],
             },
           ],
         },
@@ -400,5 +401,116 @@ describe('PublishMenuService', () => {
         'menu-1',
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('pre-flight check', () => {
+    const authUser = {
+      sub: 'auth-1',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-1',
+      restaurantId: 'restaurant-1',
+    };
+    const draftWith = (item: Record<string, unknown>) => ({
+      id: 'menu-1',
+      branchId: 'branch-1',
+      status: MenuStatus.DRAFT,
+      categories: [
+        {
+          id: 'category-1',
+          name: 'Fondos',
+          status: MenuCategoryStatus.ACTIVE,
+          parentId: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo saltado',
+              price: { toString: () => '11900' },
+              isAvailable: true,
+              preparationStation: { status: PreparationStationStatus.ACTIVE },
+              modifierGroups: [],
+              ...item,
+            },
+          ],
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({});
+    });
+
+    it('refuses to publish when nothing can be ordered and opens no transaction', async () => {
+      findUniqueMock.mockResolvedValue(draftWith({ isAvailable: false }));
+
+      const error = await service
+        .execute(authUser, 'menu-1')
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'MENU_NOT_PUBLISHABLE',
+        details: [{ code: 'NO_ORDERABLE_ITEMS' }],
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses to publish an item with a negative or fractional price', async () => {
+      findUniqueMock.mockResolvedValue(
+        draftWith({ price: { toString: () => '-5' } }),
+      );
+
+      await expect(service.execute(authUser, 'menu-1')).rejects.toMatchObject({
+        response: {
+          details: expect.arrayContaining([
+            expect.objectContaining({
+              code: 'ITEM_PRICE_INVALID',
+              itemName: 'Lomo saltado',
+            }),
+          ]),
+        },
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('check returns errors and warnings without publishing', async () => {
+      findUniqueMock.mockResolvedValue(
+        draftWith({
+          price: { toString: () => '0' },
+          preparationStation: { status: PreparationStationStatus.INACTIVE },
+        }),
+      );
+
+      const result = await service.check(authUser, 'menu-1');
+
+      expect(result.errors.map((issue) => issue.code)).toEqual([
+        'NO_ORDERABLE_ITEMS',
+      ]);
+      expect(result.warnings.map((issue) => issue.code)).toEqual([
+        'ITEM_PRICE_ZERO',
+        'ITEM_STATION_INACTIVE',
+      ]);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('check refuses a menu that is not a draft', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...draftWith({}),
+        status: MenuStatus.PUBLISHED,
+      });
+
+      await expect(service.check(authUser, 'menu-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('check checks branch access for ADMIN', async () => {
+      findUniqueMock.mockResolvedValue(draftWith({}));
+
+      await service.check(authUser, 'menu-1');
+
+      expect(ensureAccessMock).toHaveBeenCalledWith(authUser, 'branch-1', [
+        'ADMIN',
+      ]);
+    });
   });
 });
