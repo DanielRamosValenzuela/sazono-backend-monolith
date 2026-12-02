@@ -19,6 +19,7 @@ import {
   periodRefundsSql,
   refundsByMethodSql,
   refundsFilteredSql,
+  WAITER_ID_SQL,
   type BillFilter,
   type BillPageFilter,
   type PaymentsReportFilter,
@@ -837,7 +838,7 @@ export class ReportsPrismaRepository {
         JOIN table_sessions ts ON ts.id = b.table_session_id
         JOIN tables t ON t.id = ts.table_id
         LEFT JOIN table_zones z ON z.id = t.zone_id
-        LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+        LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
         LEFT JOIN staff_users ou ON ou.id = ts.opened_by_staff_user_id
         WHERE b.id = ${billId}::uuid AND b.branch_id = ${branchId}::uuid
       `),

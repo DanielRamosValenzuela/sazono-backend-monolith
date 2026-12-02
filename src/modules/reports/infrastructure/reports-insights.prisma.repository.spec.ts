@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsInsightsPrismaRepository } from './reports-insights.prisma.repository';
+import { WAITER_ID_SQL } from './report-sql';
 
 describe('ReportsInsightsPrismaRepository', () => {
   const queryRawMock = jest.fn();
@@ -67,11 +68,11 @@ describe('ReportsInsightsPrismaRepository', () => {
     const query = await last(() => repository.findWaiterBreakdown(filter));
     const flat = query.sql.replace(/\s+/g, ' ');
 
-    expect(flat).toContain(
-      'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, oc.staff_id) AS waiter_id',
-    );
-    expect(flat).toContain(
-      'o.created_by_staff_user_id IS NOT NULL ORDER BY o.created_at ASC, o.id ASC LIMIT 1',
+    const waiter = WAITER_ID_SQL.sql.replace(/\s+/g, ' ');
+
+    expect(flat).toContain(`${waiter} AS waiter_id`);
+    expect(waiter).toContain(
+      'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, ( SELECT wo.created_by_staff_user_id FROM orders wo WHERE wo.bill_id = b.id AND wo.created_by_staff_user_id IS NOT NULL ORDER BY wo.created_at ASC, wo.id ASC LIMIT 1 ))',
     );
   });
 
@@ -164,7 +165,12 @@ describe('ReportsInsightsPrismaRepository', () => {
 
       expect(flat).toContain(condition);
       expect(flat).toContain(order);
-      expect(flat).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(flat).toContain(
+        `${WAITER_ID_SQL.sql.replace(/\s+/g, ' ')} = ?::uuid`,
+      );
+      expect(flat).toContain(
+        `LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL.sql.replace(/\s+/g, ' ')}`,
+      );
       expect(query.values).toEqual(expect.arrayContaining([branchId, 501]));
     },
   );

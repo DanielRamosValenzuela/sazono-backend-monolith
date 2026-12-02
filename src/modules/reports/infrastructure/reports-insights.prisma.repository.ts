@@ -6,6 +6,7 @@ import {
   eligibleBillsSql,
   paidPaymentConditionSql,
   periodRefundsSql,
+  WAITER_ID_SQL,
   type BillFilter,
 } from './report-sql';
 
@@ -130,17 +131,10 @@ function waiterBillsSql(filter: BillFilter): Prisma.Sql {
   return Prisma.sql`
     SELECT
       e.*,
-      COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, oc.staff_id) AS waiter_id
+      ${WAITER_ID_SQL} AS waiter_id
     FROM (${eligibleBillsSql(filter)}) e
     JOIN bills b ON b.id = e.id
     JOIN table_sessions ts ON ts.id = b.table_session_id
-    LEFT JOIN LATERAL (
-      SELECT o.created_by_staff_user_id AS staff_id
-      FROM orders o
-      WHERE o.bill_id = b.id AND o.created_by_staff_user_id IS NOT NULL
-      ORDER BY o.created_at ASC, o.id ASC
-      LIMIT 1
-    ) oc ON TRUE
   `;
 }
 
@@ -425,9 +419,7 @@ export class ReportsInsightsPrismaRepository {
     ];
 
     if (filter.waiterId) {
-      conditions.push(
-        Prisma.sql`ts.assigned_staff_user_id = ${filter.waiterId}::uuid`,
-      );
+      conditions.push(Prisma.sql`${WAITER_ID_SQL} = ${filter.waiterId}::uuid`);
     }
 
     if (filter.tableId) {
@@ -505,7 +497,7 @@ export class ReportsInsightsPrismaRepository {
       JOIN tables t ON t.id = ts.table_id
       LEFT JOIN table_zones z ON z.id = t.zone_id
       LEFT JOIN bills b ON b.table_session_id = ts.id
-      LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+      LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
       ${cancelledJoin}
       WHERE ${Prisma.join(conditions, ' AND ')}
       ORDER BY ${order}

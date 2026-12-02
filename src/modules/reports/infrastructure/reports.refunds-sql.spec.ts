@@ -5,6 +5,7 @@ import { ReportsPrismaRepository } from './reports.prisma.repository';
 import {
   periodRefundsSql,
   refundJoinSql,
+  WAITER_ID_SQL,
   type RefundsReportFilter,
 } from './report-sql';
 
@@ -191,7 +192,7 @@ describe('refund SQL shape', () => {
       expect(query.sql).toContain('p.method IS NULL');
       expect(query.sql).toContain('p.source IN');
       expect(query.sql).toContain('p.provider = ?');
-      expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
       expect(query.sql).toContain('t.id = ?::uuid');
       expect(query.sql).toContain('t.zone_id = ?::uuid');
       expect(query.sql).toContain('GROUP BY 1');

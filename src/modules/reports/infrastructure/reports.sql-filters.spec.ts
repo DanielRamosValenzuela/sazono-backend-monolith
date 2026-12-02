@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsPrismaRepository } from './reports.prisma.repository';
+import { WAITER_ID_SQL } from './report-sql';
 
 describe('ReportsPrismaRepository filters', () => {
   const queryRawMock = jest.fn();
@@ -71,6 +72,28 @@ describe('ReportsPrismaRepository filters', () => {
       expect(flat).toContain(
         'COALESCE(SUM(p.amount - p.tip_amount), 0) AS consumption',
       );
+    });
+  });
+
+  describe('waiter attribution', () => {
+    it('joins the waiter name through the assigned, opener and first order creator fallback in every listing', async () => {
+      const join = `LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL.sql}`;
+      const page = await last(() =>
+        repository.findBillPage(billFilter, null, 10),
+      );
+      const payments = await last(() =>
+        repository.findPaymentsPage(paymentsFilter, null, 10),
+      );
+      queryRawMock.mockClear();
+      await last(() => repository.findOrderDetail(branchId, uuid));
+      const detail = queryRawMock.mock.calls[0][0] as Prisma.Sql;
+
+      expect(WAITER_ID_SQL.sql).toContain(
+        'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, (',
+      );
+      expect(page.sql).toContain(join);
+      expect(payments.sql).toContain(join);
+      expect(detail.sql).toContain(join);
     });
   });
 
@@ -156,7 +179,7 @@ describe('ReportsPrismaRepository filters', () => {
         ),
       );
 
-      expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
       expect(query.sql).toContain('t.id = ?::uuid');
       expect(query.sql).toContain('t.zone_id = ?::uuid');
       expect(query.sql).toContain('agg.method_count > 1');
@@ -331,7 +354,7 @@ describe('ReportsPrismaRepository filters', () => {
       expect(totals.sql).toContain('WITH e AS (');
       expect(totals.sql).toContain('bill_count');
       expect(totals.sql).toContain('(SELECT bills FROM bill_count) AS bills');
-      expect(totals.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(totals.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
       expect(totals.sql).toContain("ILIKE ? ESCAPE '!'");
       expect(totals.values).toEqual(
         expect.arrayContaining([uuid, '%ana%', branchId]),
@@ -363,7 +386,7 @@ describe('ReportsPrismaRepository filters', () => {
       async (method) => {
         const query = await last(() => repository[method](hierarchyFilter));
 
-        expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+        expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
         expect(query.sql).toContain('t.zone_id = ?::uuid');
         expect(query.sql).toContain('EXTRACT(ISODOW FROM');
         expect(query.sql).toContain('p.source IN (?)');
@@ -471,7 +494,7 @@ describe('ReportsPrismaRepository filters', () => {
       );
 
       for (const query of [page, totals]) {
-        expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+        expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
         expect(query.sql).toContain('u.amount >= ?::numeric');
         expect(query.sql).toContain('u.amount <= ?::numeric');
         expect(query.sql).toContain('u.tip = 0');
