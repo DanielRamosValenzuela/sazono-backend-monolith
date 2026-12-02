@@ -4,6 +4,7 @@ import {
   AuthenticatedIdentity,
   AuthProvider,
   CreateAuthUserInput,
+  PasswordRejectedError,
 } from '../../application/ports/auth-provider.port';
 
 const GET_USER_BY_ID_RETRY_DELAY_MS = 300;
@@ -44,9 +45,19 @@ export class SupabaseAuthProvider implements AuthProvider {
       await this.supabaseService.adminClient.auth.admin.getUserById(authUserId);
 
     if (!error) {
-      return data.user
-        ? { authUserId: data.user.id, email: data.user.email ?? null }
-        : null;
+      if (!data.user) {
+        return null;
+      }
+
+      const sessionsValidAfter: unknown =
+        data.user.app_metadata?.sessions_valid_after;
+
+      return {
+        authUserId: data.user.id,
+        email: data.user.email ?? null,
+        sessionsValidAfter:
+          typeof sessionsValidAfter === 'number' ? sessionsValidAfter : null,
+      };
     }
 
     const isUserNotFoundError =
@@ -126,6 +137,27 @@ export class SupabaseAuthProvider implements AuthProvider {
       await this.supabaseService.adminClient.auth.admin.deleteUser(authUserId);
 
     if (error) {
+      throw error;
+    }
+  }
+
+  async updatePassword(authUserId: string, newPassword: string): Promise<void> {
+    const { error } =
+      await this.supabaseService.adminClient.auth.admin.updateUserById(
+        authUserId,
+        {
+          password: newPassword,
+          app_metadata: {
+            sessions_valid_after: Math.floor(Date.now() / 1000),
+          },
+        },
+      );
+
+    if (error) {
+      if (error.status === 422) {
+        throw new PasswordRejectedError(error.message);
+      }
+
       throw error;
     }
   }

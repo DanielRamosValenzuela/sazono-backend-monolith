@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { BranchStatus } from '@prisma/client';
 import { LoginProfileType } from './login.dto';
 
 export class StaffBranchRoleDto {
@@ -10,6 +11,9 @@ export class StaffBranchRoleDto {
 
   @ApiProperty()
   role!: string;
+
+  @ApiProperty({ enum: BranchStatus, enumName: 'BranchStatus' })
+  branchStatus!: BranchStatus;
 }
 
 export class AuthenticatedProfileDto {

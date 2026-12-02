@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import type { StringValue } from 'ms';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { LoginAttemptsService } from './application/login-attempts.service';
 import { AUTH_PROVIDER } from './application/ports/auth-provider.port';
 import { SupabaseAuthProvider } from './infrastructure/providers/supabase-auth.provider';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -34,6 +35,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   controllers: [AuthController],
   providers: [
     AuthService,
+    LoginAttemptsService,
     JwtStrategy,
     SupabaseAuthProvider,
     {
@@ -41,6 +43,6 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       useExisting: SupabaseAuthProvider,
     },
   ],
-  exports: [AuthService, AUTH_PROVIDER],
+  exports: [AuthService, LoginAttemptsService, AUTH_PROVIDER],
 })
 export class AuthModule {}

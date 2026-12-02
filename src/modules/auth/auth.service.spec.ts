@@ -1,12 +1,32 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { PlatformAdminStatus, StaffUserStatus } from '@prisma/client';
+import {
+  BranchStatus,
+  PlatformAdminStatus,
+  RestaurantStatus,
+  StaffUserStatus,
+} from '@prisma/client';
 import type { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthService } from './auth.service';
 import { LoginProfileType } from './dto/login.dto';
+import type { LoginAttemptsService } from './application/login-attempts.service';
+import { PasswordRejectedError } from './application/ports/auth-provider.port';
 import type { AuthProvider } from './application/ports/auth-provider.port';
+
+const reserveAttemptMock = jest.fn().mockResolvedValue(undefined);
+const clearAttemptsMock = jest.fn().mockResolvedValue(undefined);
+const loginAttempts = {
+  reserve: reserveAttemptMock,
+  clear: clearAttemptsMock,
+} as unknown as LoginAttemptsService;
 
 describe('AuthService.login', () => {
   const signInWithPasswordMock = jest.fn();
@@ -48,7 +68,13 @@ describe('AuthService.login', () => {
     staffUserFindManyMock.mockResolvedValue([]);
     signAsyncMock.mockResolvedValue('signed-jwt');
     decodeMock.mockReturnValue({ exp: 1_784_019_600 });
-    service = new AuthService(prisma, authProvider, jwtService, configService);
+    service = new AuthService(
+      prisma,
+      authProvider,
+      jwtService,
+      configService,
+      loginAttempts,
+    );
   });
 
   it('rejects with a generic error when the restaurant slug does not exist', async () => {
@@ -83,6 +109,7 @@ describe('AuthService.login', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         branchRoles: [],
       },
     ]);
@@ -111,6 +138,7 @@ describe('AuthService.login', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         branchRoles: [],
       },
     ]);
@@ -193,6 +221,7 @@ describe('AuthService PIN login', () => {
     firstName: 'Ana',
     lastName: 'Diaz',
     status: StaffUserStatus.ACTIVE,
+    restaurant: { status: RestaurantStatus.ACTIVE },
     pinHash: basePinHash,
     pinFailedAttempts: 0,
     pinLockedUntil: null as Date | null,
@@ -213,7 +242,13 @@ describe('AuthService PIN login', () => {
       authUserId: 'auth-1',
       email: 'ana@resto.cl',
     });
-    service = new AuthService(prisma, authProvider, jwtService, configService);
+    service = new AuthService(
+      prisma,
+      authProvider,
+      jwtService,
+      configService,
+      loginAttempts,
+    );
   });
 
   it('logs in with a correct PIN and resets the failed-attempts counter', async () => {
@@ -306,6 +341,7 @@ describe('AuthService.verifyStaffPin', () => {
     {} as unknown as AuthProvider,
     {} as unknown as JwtService,
     {} as unknown as ConfigService,
+    loginAttempts,
   );
   const subject = {
     id: 'staff-1',
@@ -447,7 +483,13 @@ describe('AuthService.setPin', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new AuthService(prisma, authProvider, jwtService, configService);
+    service = new AuthService(
+      prisma,
+      authProvider,
+      jwtService,
+      configService,
+      loginAttempts,
+    );
   });
 
   it('rejects when the authenticated profile is not staff', async () => {
@@ -517,6 +559,7 @@ describe('AuthService concurrent lookups', () => {
     firstName: 'Ana',
     lastName: 'Diaz',
     status: StaffUserStatus.ACTIVE,
+    restaurant: { status: RestaurantStatus.ACTIVE },
     branchRoles: [],
   };
 
@@ -526,7 +569,13 @@ describe('AuthService concurrent lookups', () => {
     jest.clearAllMocks();
     platformAdminFindManyMock.mockResolvedValue([]);
     staffUserFindManyMock.mockResolvedValue([staffUser]);
-    service = new AuthService(prisma, authProvider, jwtService, configService);
+    service = new AuthService(
+      prisma,
+      authProvider,
+      jwtService,
+      configService,
+      loginAttempts,
+    );
   });
 
   it('looks up the restaurant slug while the sign in is still pending', async () => {
@@ -605,5 +654,356 @@ describe('AuthService concurrent lookups', () => {
         restaurantId: 'restaurant-1',
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+});
+
+describe('AuthService restaurant status, lockout and sessions', () => {
+  const signInWithPasswordMock = jest.fn();
+  const getUserByIdMock = jest.fn();
+  const updatePasswordMock = jest.fn();
+  const authProvider = {
+    signInWithPassword: signInWithPasswordMock,
+    getUserById: getUserByIdMock,
+    updatePassword: updatePasswordMock,
+  } as unknown as AuthProvider;
+
+  const restaurantFindUniqueMock = jest.fn();
+  const platformAdminFindManyMock = jest.fn();
+  const staffUserFindManyMock = jest.fn();
+  const staffUserFindUniqueMock = jest.fn();
+  const staffUserUpdateMock = jest.fn();
+
+  const prisma = {
+    restaurant: { findUnique: restaurantFindUniqueMock },
+    platformAdmin: { findMany: platformAdminFindManyMock },
+    staffUser: {
+      findMany: staffUserFindManyMock,
+      findUnique: staffUserFindUniqueMock,
+      update: staffUserUpdateMock,
+    },
+    $executeRaw: jest.fn().mockResolvedValue(1),
+  } as unknown as PrismaService;
+
+  const jwtService = {
+    signAsync: jest.fn().mockResolvedValue('signed-jwt'),
+    decode: jest.fn().mockReturnValue({ exp: 1_784_019_600 }),
+  } as unknown as JwtService;
+  const configService = {
+    get: jest.fn().mockReturnValue('8h'),
+  } as unknown as ConfigService;
+
+  const buildStaffUser = (
+    id: string,
+    restaurantId: string,
+    restaurantStatus: RestaurantStatus,
+    branchStatus: BranchStatus = BranchStatus.ACTIVE,
+  ) => ({
+    id,
+    authUserId: 'auth-1',
+    restaurantId,
+    firstName: 'Ana',
+    lastName: 'Diaz',
+    status: StaffUserStatus.ACTIVE,
+    pinHash: bcrypt.hashSync('1234', 4),
+    pinFailedAttempts: 0,
+    pinLockedUntil: null,
+    approvalPinFailedAttempts: 0,
+    approvalPinLockedUntil: null,
+    restaurant: { status: restaurantStatus },
+    branchRoles: [
+      {
+        branchId: `branch-${id}`,
+        status: 'ACTIVE',
+        role: 'ADMIN',
+        branch: { name: 'Centro', status: branchStatus },
+      },
+    ],
+  });
+
+  const staffPayload = {
+    sub: 'auth-1',
+    profileType: LoginProfileType.STAFF,
+    profileId: 'staff-1',
+    restaurantId: 'restaurant-1',
+  };
+
+  let service: AuthService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    platformAdminFindManyMock.mockResolvedValue([]);
+    staffUserFindManyMock.mockResolvedValue([]);
+    signInWithPasswordMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'ana@resto.cl',
+    });
+    getUserByIdMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'ana@resto.cl',
+    });
+    updatePasswordMock.mockResolvedValue(undefined);
+    service = new AuthService(
+      prisma,
+      authProvider,
+      jwtService,
+      configService,
+      loginAttempts,
+    );
+  });
+
+  it('counts every password login attempt and clears the counter after valid credentials', async () => {
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.ACTIVE),
+    ]);
+
+    await service.login({
+      email: 'ana@resto.cl',
+      password: 'Password123!',
+      profileType: LoginProfileType.STAFF,
+    });
+
+    expect(reserveAttemptMock).toHaveBeenCalledWith('ana@resto.cl');
+    expect(clearAttemptsMock).toHaveBeenCalledWith('ana@resto.cl');
+  });
+
+  it('keeps the counter and answers the uniform 401 for wrong credentials', async () => {
+    signInWithPasswordMock.mockResolvedValue(null);
+
+    await expect(
+      service.login({
+        email: 'ana@resto.cl',
+        password: 'Password123!',
+        profileType: LoginProfileType.STAFF,
+      }),
+    ).rejects.toThrow('Credenciales invalidas.');
+    expect(reserveAttemptMock).toHaveBeenCalledTimes(1);
+    expect(clearAttemptsMock).not.toHaveBeenCalled();
+  });
+
+  it('does not even call the identity provider when the account is locked', async () => {
+    reserveAttemptMock.mockRejectedValueOnce(
+      new HttpException('locked', HttpStatus.TOO_MANY_REQUESTS),
+    );
+
+    await expect(
+      service.login({
+        email: 'ana@resto.cl',
+        password: 'Password123!',
+        profileType: LoginProfileType.STAFF,
+      }),
+    ).rejects.toBeInstanceOf(HttpException);
+    expect(signInWithPasswordMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects the login of a staff user whose restaurant is INACTIVE with a stable code', async () => {
+    restaurantFindUniqueMock.mockResolvedValue({ id: 'restaurant-1' });
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.INACTIVE),
+    ]);
+
+    const error = await service
+      .login({
+        email: 'ana@resto.cl',
+        password: 'Password123!',
+        profileType: LoginProfileType.STAFF,
+        restaurantSlug: 'resto',
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({
+      code: 'RESTAURANT_INACTIVE',
+    });
+  });
+
+  it('logs into the ACTIVE restaurant when the same identity also belongs to an INACTIVE one', async () => {
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.INACTIVE),
+      buildStaffUser('staff-2', 'restaurant-2', RestaurantStatus.ACTIVE),
+    ]);
+
+    const result = await service.login({
+      email: 'ana@resto.cl',
+      password: 'Password123!',
+      profileType: LoginProfileType.STAFF,
+    });
+
+    expect(result.user.profileId).toBe('staff-2');
+  });
+
+  it('still lets a platform admin in when the identity is also staff of an INACTIVE restaurant', async () => {
+    platformAdminFindManyMock.mockResolvedValue([
+      {
+        id: 'platform-1',
+        authUserId: 'auth-1',
+        status: PlatformAdminStatus.ACTIVE,
+        firstName: 'Root',
+        lastName: 'Admin',
+      },
+    ]);
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.INACTIVE),
+    ]);
+
+    const result = await service.login({
+      email: 'ana@resto.cl',
+      password: 'Password123!',
+      profileType: LoginProfileType.PLATFORM_ADMIN,
+    });
+
+    expect(result.user.profileType).toBe(LoginProfileType.PLATFORM_ADMIN);
+  });
+
+  it('rejects PIN login of a staff user whose restaurant is INACTIVE', async () => {
+    staffUserFindUniqueMock.mockResolvedValue(
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.INACTIVE),
+    );
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '1234' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({
+      code: 'RESTAURANT_INACTIVE',
+    });
+  });
+
+  it('answers 401 with the stable code on /auth/me and refresh for an INACTIVE restaurant', async () => {
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.INACTIVE),
+    ]);
+
+    const error = await service
+      .getCurrentUser(staffPayload)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'RESTAURANT_INACTIVE',
+    });
+  });
+
+  it('keeps INACTIVE branches in the profile with their status', async () => {
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser(
+        'staff-1',
+        'restaurant-1',
+        RestaurantStatus.ACTIVE,
+        BranchStatus.INACTIVE,
+      ),
+    ]);
+
+    const profile = await service.getCurrentUser(staffPayload);
+
+    expect(profile.branchRoles).toEqual([
+      {
+        branchId: 'branch-staff-1',
+        branchName: 'Centro',
+        role: 'ADMIN',
+        branchStatus: BranchStatus.INACTIVE,
+      },
+    ]);
+  });
+
+  it('rejects a token issued before the password was changed', async () => {
+    staffUserFindManyMock.mockResolvedValue([
+      buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.ACTIVE),
+    ]);
+    getUserByIdMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'ana@resto.cl',
+      sessionsValidAfter: 2_000,
+    });
+
+    await expect(
+      service.getCurrentUser({ ...staffPayload, iat: 1_999 }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      service.getCurrentUser({ ...staffPayload, iat: 2_000 }),
+    ).resolves.toMatchObject({ profileId: 'staff-1' });
+  });
+
+  describe('changePassword', () => {
+    beforeEach(() => {
+      staffUserFindManyMock.mockResolvedValue([
+        buildStaffUser('staff-1', 'restaurant-1', RestaurantStatus.ACTIVE),
+      ]);
+    });
+
+    it('counts a wrong current password toward the lockout and does not update anything', async () => {
+      signInWithPasswordMock.mockResolvedValue(null);
+
+      const error = await service
+        .changePassword(staffPayload, {
+          currentPassword: 'wrong-password',
+          newPassword: 'Nueva-clave-1',
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'CURRENT_PASSWORD_INVALID',
+      });
+      expect(reserveAttemptMock).toHaveBeenCalledWith('ana@resto.cl');
+      expect(clearAttemptsMock).not.toHaveBeenCalled();
+      expect(updatePasswordMock).not.toHaveBeenCalled();
+    });
+
+    it('updates the password and returns fresh tokens when the current password matches', async () => {
+      const result = await service.changePassword(staffPayload, {
+        currentPassword: 'Password123!',
+        newPassword: 'Nueva-clave-1',
+      });
+
+      expect(updatePasswordMock).toHaveBeenCalledWith(
+        'auth-1',
+        'Nueva-clave-1',
+      );
+      expect(clearAttemptsMock).toHaveBeenCalledWith('ana@resto.cl');
+      expect(result.accessToken).toBe('signed-jwt');
+      expect(result.user.profileId).toBe('staff-1');
+    });
+
+    it('maps a password rejected by the provider to a stable 400', async () => {
+      updatePasswordMock.mockRejectedValue(new PasswordRejectedError('same'));
+
+      const error = await service
+        .changePassword(staffPayload, {
+          currentPassword: 'Password123!',
+          newPassword: 'Password123!',
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'PASSWORD_REJECTED',
+      });
+    });
+
+    it('lets a platform admin change the password too', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        {
+          id: 'platform-1',
+          authUserId: 'auth-1',
+          status: PlatformAdminStatus.ACTIVE,
+          firstName: 'Root',
+          lastName: 'Admin',
+        },
+      ]);
+      staffUserFindManyMock.mockResolvedValue([]);
+
+      const result = await service.changePassword(
+        {
+          sub: 'auth-1',
+          profileType: LoginProfileType.PLATFORM_ADMIN,
+          profileId: 'platform-1',
+        },
+        { currentPassword: 'Password123!', newPassword: 'Nueva-clave-1' },
+      );
+
+      expect(updatePasswordMock).toHaveBeenCalledTimes(1);
+      expect(result.user.profileType).toBe(LoginProfileType.PLATFORM_ADMIN);
+    });
   });
 });

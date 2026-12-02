@@ -5,6 +5,7 @@ export interface JwtPayload {
   profileType: LoginProfileType;
   profileId: string;
   restaurantId?: string;
+  iat?: number;
 }
 
 export interface RefreshTokenPayload extends JwtPayload {

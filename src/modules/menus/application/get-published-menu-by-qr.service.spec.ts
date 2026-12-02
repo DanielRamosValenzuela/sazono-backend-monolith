@@ -1,9 +1,11 @@
 import { NotFoundException } from '@nestjs/common';
 import {
+  BranchStatus,
   MenuCategoryStatus,
   MenuStatus,
   PreparationStationStatus,
   PreparationStationType,
+  RestaurantStatus,
   TableStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -14,6 +16,8 @@ describe('GetPublishedMenuByQrService nested categories', () => {
     const tableFindUnique = jest.fn().mockResolvedValue({
       status: TableStatus.AVAILABLE,
       branch: {
+        status: BranchStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
           defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
         },
@@ -79,6 +83,8 @@ describe('GetPublishedMenuByQrService', () => {
   const table = {
     status: TableStatus.AVAILABLE,
     branch: {
+      status: BranchStatus.ACTIVE,
+      restaurant: { status: RestaurantStatus.ACTIVE },
       settings: {
         defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
       },
@@ -200,6 +206,8 @@ describe('GetPublishedMenuByQrService qr ordering flag', () => {
     const tableFindUnique = jest.fn().mockResolvedValue({
       status: TableStatus.AVAILABLE,
       branch: {
+        status: BranchStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
           ...(qrOrderingEnabled === undefined ? {} : { qrOrderingEnabled }),
           defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
@@ -235,4 +243,37 @@ describe('GetPublishedMenuByQrService qr ordering flag', () => {
 
     expect(result.qrOrderingEnabled).toBe(true);
   });
+});
+
+describe('GetPublishedMenuByQrService inactive tenants', () => {
+  it.each([
+    ['an inactive branch', BranchStatus.INACTIVE, RestaurantStatus.ACTIVE],
+    ['an inactive restaurant', BranchStatus.ACTIVE, RestaurantStatus.INACTIVE],
+  ])(
+    'hides the menu of %s as an unavailable QR',
+    async (_label, branchStatus, restaurantStatus) => {
+      const menuFindUniqueOrThrow = jest.fn();
+      const prisma = {
+        table: {
+          findUnique: jest.fn().mockResolvedValue({
+            status: TableStatus.AVAILABLE,
+            isVirtual: false,
+            branch: {
+              status: branchStatus,
+              restaurant: { status: restaurantStatus },
+              settings: {
+                defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
+              },
+            },
+          }),
+        },
+        menu: { findUniqueOrThrow: menuFindUniqueOrThrow },
+      } as unknown as PrismaService;
+
+      await expect(
+        new GetPublishedMenuByQrService(prisma).execute('qr-token'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(menuFindUniqueOrThrow).not.toHaveBeenCalled();
+    },
+  );
 });

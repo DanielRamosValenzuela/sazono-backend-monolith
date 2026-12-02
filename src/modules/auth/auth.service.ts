@@ -11,17 +11,30 @@ import * as bcrypt from 'bcryptjs';
 import {
   PlatformAdminStatus,
   Prisma,
+  RestaurantStatus,
   StaffUserStatus,
   type PlatformAdmin,
 } from '@prisma/client';
 import type { StringValue } from 'ms';
+import {
+  RESTAURANT_INACTIVE_CODE,
+  RESTAURANT_INACTIVE_MESSAGE,
+} from '../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { AUTH_PROVIDER } from './application/ports/auth-provider.port';
-import type { AuthProvider } from './application/ports/auth-provider.port';
+import { LoginAttemptsService } from './application/login-attempts.service';
+import {
+  AUTH_PROVIDER,
+  PasswordRejectedError,
+} from './application/ports/auth-provider.port';
+import type {
+  AuthenticatedIdentity,
+  AuthProvider,
+} from './application/ports/auth-provider.port';
 import {
   AuthResponseDto,
   AuthenticatedProfileDto,
 } from './dto/auth-response.dto';
+import type { ChangePasswordDto } from './dto/change-password.dto';
 import { LoginDto, LoginProfileType } from './dto/login.dto';
 import type { PinLoginDto, SetPinDto } from './dto/pin.dto';
 import {
@@ -32,6 +45,7 @@ import {
 type PlatformAdminRecord = PlatformAdmin;
 type StaffUserRecord = Prisma.StaffUserGetPayload<{
   include: {
+    restaurant: { select: { status: true } };
     branchRoles: {
       include: {
         branch: true;
@@ -49,6 +63,11 @@ interface SignedTokens {
 
 const DEFAULT_REFRESH_TOKEN_SECRET = 'change-me-refresh';
 const DEFAULT_REFRESH_TOKEN_EXPIRES_IN = '30d' as StringValue;
+
+const STAFF_PROFILE_INCLUDE = {
+  restaurant: { select: { status: true } },
+  branchRoles: { include: { branch: true } },
+} as const;
 
 const PIN_SALT_ROUNDS = 10;
 const PIN_MAX_FAILED_ATTEMPTS = 5;
@@ -74,9 +93,12 @@ export class AuthService {
     private readonly authProvider: AuthProvider,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly loginAttempts: LoginAttemptsService,
   ) {}
 
   async login(loginDto: LoginDto): Promise<AuthResponseDto> {
+    await this.loginAttempts.reserve(loginDto.email);
+
     const [authenticatedIdentity, resolvedRestaurantId] = await Promise.all([
       this.authProvider.signInWithPassword(loginDto.email, loginDto.password),
       this.resolveRestaurantIdFromSlug(loginDto.restaurantSlug),
@@ -85,6 +107,8 @@ export class AuthService {
     if (!authenticatedIdentity) {
       throw new UnauthorizedException('Credenciales invalidas.');
     }
+
+    await this.loginAttempts.clear(loginDto.email);
 
     const profile = await this.resolveProfileFromAuthUserId(
       authenticatedIdentity.authUserId,
@@ -154,6 +178,8 @@ export class AuthService {
       throw new UnauthorizedException('Sesion invalida.');
     }
 
+    this.assertSessionNotRevoked(authenticatedIdentity, payload.iat);
+
     return this.resolveProfileFromRecords(
       authenticatedIdentity.authUserId,
       authenticatedIdentity.email ?? '',
@@ -164,7 +190,71 @@ export class AuthService {
         profileType: payload.profileType,
       },
       payload.restaurantId,
+      true,
     );
+  }
+
+  async changePassword(
+    user: JwtPayload,
+    dto: ChangePasswordDto,
+  ): Promise<AuthResponseDto> {
+    const identity = await this.authProvider.getUserById(user.sub);
+
+    if (!identity?.email) {
+      throw new UnauthorizedException('Sesion invalida.');
+    }
+
+    await this.loginAttempts.reserve(identity.email);
+
+    const verified = await this.authProvider.signInWithPassword(
+      identity.email,
+      dto.currentPassword,
+    );
+
+    if (verified?.authUserId !== identity.authUserId) {
+      throw new BadRequestException({
+        message: 'La contraseña actual no es correcta.',
+        code: 'CURRENT_PASSWORD_INVALID',
+      });
+    }
+
+    await this.loginAttempts.clear(identity.email);
+
+    const profile = await this.getCurrentUser(user);
+
+    try {
+      await this.authProvider.updatePassword(
+        identity.authUserId,
+        dto.newPassword,
+      );
+    } catch (error) {
+      if (error instanceof PasswordRejectedError) {
+        throw new BadRequestException({
+          message: 'La nueva contraseña no es válida o es igual a la actual.',
+          code: 'PASSWORD_REJECTED',
+        });
+      }
+
+      throw error;
+    }
+
+    const payload: JwtPayload = {
+      sub: user.sub,
+      profileType: user.profileType,
+      profileId: user.profileId,
+      ...(user.restaurantId ? { restaurantId: user.restaurantId } : {}),
+    };
+    const { accessToken, refreshToken, expiresIn, expiresAt } =
+      await this.signTokens(payload);
+
+    return {
+      accessToken,
+      refreshToken,
+      tokenType: 'Bearer',
+      expiresIn,
+      expiresAt,
+      user: profile,
+    };
   }
 
   async setPin(user: JwtPayload, dto: SetPinDto): Promise<void> {
@@ -194,13 +284,7 @@ export class AuthService {
       where: {
         id: dto.staffUserId,
       },
-      include: {
-        branchRoles: {
-          include: {
-            branch: true,
-          },
-        },
-      },
+      include: STAFF_PROFILE_INCLUDE,
     });
 
     if (
@@ -221,6 +305,10 @@ export class AuthService {
 
     if (pinResult === 'INVALID') {
       throw new UnauthorizedException('PIN invalido.');
+    }
+
+    if (staffUser.restaurant.status !== RestaurantStatus.ACTIVE) {
+      throw this.restaurantInactiveError(false);
     }
 
     const authenticatedIdentity = await this.authProvider.getUserById(
@@ -452,13 +540,7 @@ export class AuthService {
         where: {
           authUserId,
         },
-        include: {
-          branchRoles: {
-            include: {
-              branch: true,
-            },
-          },
-        },
+        include: STAFF_PROFILE_INCLUDE,
       }),
     ]);
 
@@ -474,6 +556,7 @@ export class AuthService {
     },
     loginDto: LoginDto,
     restaurantId?: string,
+    asSession = false,
   ): AuthenticatedProfileDto {
     const activePlatformAdmins = records.platformAdmins.filter(
       (platformAdmin) => platformAdmin.status === PlatformAdminStatus.ACTIVE,
@@ -483,14 +566,56 @@ export class AuthService {
       (staffUser) => staffUser.status === StaffUserStatus.ACTIVE,
     );
 
+    const usableStaffUsers = activeStaffUsers.filter(
+      (staffUser) => staffUser.restaurant.status === RestaurantStatus.ACTIVE,
+    );
+
+    if (
+      restaurantId &&
+      loginDto.profileType !== LoginProfileType.PLATFORM_ADMIN &&
+      !usableStaffUsers.some(
+        (staffUser) => staffUser.restaurantId === restaurantId,
+      ) &&
+      activeStaffUsers.some(
+        (staffUser) => staffUser.restaurantId === restaurantId,
+      )
+    ) {
+      throw this.restaurantInactiveError(asSession);
+    }
+
     return this.resolveProfile(
       authUserId,
       email,
       activePlatformAdmins,
-      activeStaffUsers,
+      usableStaffUsers,
       loginDto,
       restaurantId,
     );
+  }
+
+  private restaurantInactiveError(
+    asSession: boolean,
+  ): ForbiddenException | UnauthorizedException {
+    const body = {
+      message: RESTAURANT_INACTIVE_MESSAGE,
+      code: RESTAURANT_INACTIVE_CODE,
+    };
+
+    return asSession
+      ? new UnauthorizedException(body)
+      : new ForbiddenException(body);
+  }
+
+  private assertSessionNotRevoked(
+    identity: AuthenticatedIdentity,
+    issuedAt: number | undefined,
+  ): void {
+    if (
+      identity.sessionsValidAfter &&
+      (issuedAt ?? 0) < identity.sessionsValidAfter
+    ) {
+      throw new UnauthorizedException('Sesion invalida.');
+    }
   }
 
   private resolveProfile(
@@ -583,6 +708,7 @@ export class AuthService {
           branchId: branchRole.branchId,
           branchName: branchRole.branch.name,
           role: branchRole.role,
+          branchStatus: branchRole.branch.status,
         })),
     };
   }

@@ -1,5 +1,11 @@
-import { ForbiddenException } from '@nestjs/common';
-import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  BranchRoleStatus,
+  BranchStatus,
+  RestaurantStatus,
+  Role,
+  StaffUserStatus,
+} from '@prisma/client';
 import { LoginProfileType } from '../../modules/auth/dto/login.dto';
 import { InMemoryCacheStore } from '../cache/in-memory-cache.store';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -21,11 +27,27 @@ describe('BranchAccessService', () => {
     restaurantId: 'restaurant-1',
   };
 
-  const staffRow = (branchRoles: Array<{ branchId: string; role: Role }>) => ({
+  const staffRow = (
+    branchRoles: Array<{ branchId: string; role: Role }>,
+    options: {
+      restaurantStatus?: RestaurantStatus;
+      inactiveBranchIds?: string[];
+    } = {},
+  ) => ({
     id: 'staff-1',
     restaurantId: 'restaurant-1',
     status: StaffUserStatus.ACTIVE,
-    branchRoles,
+    restaurant: {
+      status: options.restaurantStatus ?? RestaurantStatus.ACTIVE,
+    },
+    branchRoles: branchRoles.map((branchRole) => ({
+      ...branchRole,
+      branch: {
+        status: options.inactiveBranchIds?.includes(branchRole.branchId)
+          ? BranchStatus.INACTIVE
+          : BranchStatus.ACTIVE,
+      },
+    })),
   });
 
   let service: BranchAccessService;
@@ -70,9 +92,14 @@ describe('BranchAccessService', () => {
         status: StaffUserStatus.ACTIVE,
       },
       include: {
+        restaurant: { select: { status: true } },
         branchRoles: {
           where: { status: BranchRoleStatus.ACTIVE },
-          select: { branchId: true, role: true },
+          select: {
+            branchId: true,
+            role: true,
+            branch: { select: { status: true } },
+          },
         },
       },
     });
@@ -216,5 +243,100 @@ describe('BranchAccessService', () => {
     await service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
     await service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
     expect(findFirstMock).toHaveBeenCalledTimes(1);
+  });
+  describe('restaurant and branch status', () => {
+    it('answers 401 with a stable code when the restaurant is inactive', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }], {
+          restaurantStatus: RestaurantStatus.INACTIVE,
+        }),
+      );
+
+      const attempt = service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
+
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({
+        response: { code: 'RESTAURANT_INACTIVE' },
+      });
+      await expect(service.getStaffContext(authUser)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
+    it('rechecks the database before denying a cached inactive restaurant and recovers on reactivation', async () => {
+      findFirstMock.mockResolvedValueOnce(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }], {
+          restaurantStatus: RestaurantStatus.INACTIVE,
+        }),
+      );
+      await expect(
+        service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+
+      await expect(
+        service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+      ).resolves.toMatchObject({ branchId: 'branch-1' });
+      await expect(service.getStaffContext(authUser)).resolves.toMatchObject({
+        staffUserId: 'staff-1',
+      });
+    });
+
+    it('answers 403 with a stable code for an inactive branch and keeps the others working', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow(
+          [
+            { branchId: 'branch-1', role: Role.ADMIN },
+            { branchId: 'branch-2', role: Role.ADMIN },
+          ],
+          { inactiveBranchIds: ['branch-1'] },
+        ),
+      );
+
+      const attempt = service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
+
+      await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(attempt).rejects.toMatchObject({
+        response: { code: 'BRANCH_INACTIVE' },
+      });
+      await expect(
+        service.ensureAccess(authUser, 'branch-2', [Role.ADMIN]),
+      ).resolves.toMatchObject({ branchId: 'branch-2' });
+    });
+
+    it('keeps inactive branches in the staff context so an admin can reactivate them', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }], {
+          inactiveBranchIds: ['branch-1'],
+        }),
+      );
+
+      const context = await service.getStaffContext(authUser);
+
+      expect([...context.memberBranchIds]).toEqual(['branch-1']);
+      expect([...context.adminBranchIds]).toEqual(['branch-1']);
+    });
+
+    it('treats a cached entry without status fields as active', async () => {
+      const cache = new InMemoryCacheStore();
+      await cache.set(
+        'staff-access:staff-1',
+        {
+          staffUserId: 'staff-1',
+          restaurantId: 'restaurant-1',
+          branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+        },
+        STAFF_ACCESS_CACHE_TTL_MS,
+      );
+      const legacyService = new BranchAccessService(prisma, cache);
+
+      await expect(
+        legacyService.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+      ).resolves.toMatchObject({ branchId: 'branch-1' });
+      expect(findFirstMock).not.toHaveBeenCalled();
+    });
   });
 });
