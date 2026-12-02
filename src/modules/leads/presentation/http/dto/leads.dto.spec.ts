@@ -27,6 +27,38 @@ describe('CreateLeadDto', () => {
     expect((await check({ ...valid, name: '   ' })).fields).toEqual(['name']);
   });
 
+  it('trims the email, the business name and the message', async () => {
+    const { instance, fields } = await check({
+      ...valid,
+      email: '  ana@mirestaurante.cl ',
+      businessName: '  Mi Restaurante ',
+      message: '  Hola  ',
+    });
+
+    expect(fields).toEqual([]);
+    expect(instance.email).toBe('ana@mirestaurante.cl');
+    expect(instance.businessName).toBe('Mi Restaurante');
+    expect(instance.message).toBe('Hola');
+  });
+
+  it('accepts blank optional text and enforces the maximum lengths', async () => {
+    expect(
+      (await check({ ...valid, businessName: '   ', message: '' })).fields,
+    ).toEqual([]);
+    expect((await check({ ...valid, name: 'a'.repeat(121) })).fields).toEqual([
+      'name',
+    ]);
+    expect(
+      (await check({ ...valid, businessName: 'a'.repeat(161) })).fields,
+    ).toEqual(['businessName']);
+    expect(
+      (await check({ ...valid, message: 'a'.repeat(2001) })).fields,
+    ).toEqual(['message']);
+    expect(
+      (await check({ ...valid, email: `${'a'.repeat(250)}@x.cl` })).fields,
+    ).toEqual(['email']);
+  });
+
   it('accepts real phone numbers and blank phones', async () => {
     for (const phone of [
       '+56912345678',

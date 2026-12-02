@@ -53,6 +53,85 @@ describe('CreateLeadService', () => {
     expect(result.status).toBe(LeadStatus.NEW);
   });
 
+  describe('duplicate submissions', () => {
+    const input = {
+      name: 'Ana Diaz',
+      email: 'ana@resto.cl',
+      intent: LeadIntent.DEMO_REQUEST,
+      message: 'Quiero una demo',
+    };
+
+    const leadRow = (id: string) => ({
+      id,
+      name: 'Ana Diaz',
+      email: 'ana@resto.cl',
+      phone: null,
+      businessName: null,
+      intent: LeadIntent.DEMO_REQUEST,
+      message: 'Quiero una demo',
+      status: LeadStatus.NEW,
+      createdAt: new Date('2026-07-13T12:00:00.000Z'),
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2026-07-13T12:00:00.000Z') });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('creates one lead for identical submissions fired together', async () => {
+      leadCreateMock.mockResolvedValue(leadRow('lead-1'));
+
+      const [first, second] = await Promise.all([
+        service.execute(input),
+        service.execute({ ...input, email: '  ANA@resto.cl ' }),
+      ]);
+
+      expect(leadCreateMock).toHaveBeenCalledTimes(1);
+      expect(first.leadId).toBe('lead-1');
+      expect(second.leadId).toBe('lead-1');
+    });
+
+    it('creates a second lead when the message differs', async () => {
+      leadCreateMock
+        .mockResolvedValueOnce(leadRow('lead-1'))
+        .mockResolvedValueOnce(leadRow('lead-2'));
+
+      await service.execute(input);
+      const second = await service.execute({ ...input, message: 'Otra cosa' });
+
+      expect(leadCreateMock).toHaveBeenCalledTimes(2);
+      expect(second.leadId).toBe('lead-2');
+    });
+
+    it('accepts the same submission again after the duplicate window', async () => {
+      leadCreateMock
+        .mockResolvedValueOnce(leadRow('lead-1'))
+        .mockResolvedValueOnce(leadRow('lead-2'));
+
+      await service.execute(input);
+      jest.setSystemTime(new Date('2026-07-13T12:01:01.000Z'));
+      const again = await service.execute(input);
+
+      expect(leadCreateMock).toHaveBeenCalledTimes(2);
+      expect(again.leadId).toBe('lead-2');
+    });
+
+    it('lets the user retry after a failed save', async () => {
+      leadCreateMock
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockResolvedValueOnce(leadRow('lead-1'));
+
+      await expect(service.execute(input)).rejects.toThrow('db down');
+      const retry = await service.execute(input);
+
+      expect(leadCreateMock).toHaveBeenCalledTimes(2);
+      expect(retry.leadId).toBe('lead-1');
+    });
+  });
+
   it('stores optional fields as null when omitted', async () => {
     leadCreateMock.mockResolvedValue({
       id: 'lead-2',
