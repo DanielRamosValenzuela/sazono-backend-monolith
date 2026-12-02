@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   MenuStatus,
   PreparationStationStatus,
@@ -13,10 +13,16 @@ describe('UpdateMenuItemService', () => {
   const itemFindUniqueMock = jest.fn();
   const stationFindUniqueMock = jest.fn();
   const itemUpdateMock = jest.fn();
+  const itemAggregateMock = jest.fn();
+  const categoryFindUniqueMock = jest.fn();
   const prisma = {
     menuItem: {
       findUnique: itemFindUniqueMock,
       update: itemUpdateMock,
+      aggregate: itemAggregateMock,
+    },
+    menuCategory: {
+      findUnique: categoryFindUniqueMock,
     },
     preparationStation: {
       findUnique: stationFindUniqueMock,
@@ -158,6 +164,125 @@ describe('UpdateMenuItemService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(itemUpdateMock).not.toHaveBeenCalled();
+  });
+
+  describe('moving to another category', () => {
+    const updatedItem = {
+      id: 'item-1',
+      menuCategoryId: 'category-2',
+      name: 'Pisco Sour',
+      description: null,
+      price: { toString: () => '6900' },
+      sku: null,
+      itemType: 'DRINK',
+      isAvailable: true,
+      sortOrder: 5,
+      media: [],
+      preparationStation: {
+        id: 'station-1',
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.ACTIVE,
+      },
+      modifierGroups: [],
+    };
+
+    beforeEach(() => {
+      itemFindUniqueMock.mockResolvedValue({
+        id: 'item-1',
+        menuCategoryId: 'category-1',
+        menuCategory: {
+          id: 'category-1',
+          menuId: 'menu-1',
+          menu: {
+            id: 'menu-1',
+            branchId: 'branch-1',
+            status: MenuStatus.DRAFT,
+          },
+        },
+      });
+      ensureAccessMock.mockResolvedValue({});
+      categoryFindUniqueMock.mockResolvedValue({ menuId: 'menu-1' });
+      itemAggregateMock.mockResolvedValue({ _max: { sortOrder: 4 } });
+      itemUpdateMock.mockResolvedValue(updatedItem);
+    });
+
+    it('moves the item to the end of a category of the same menu', async () => {
+      const result = await service.execute(authUser, 'item-1', {
+        menuCategoryId: 'category-2',
+      });
+
+      expect(result.menuCategoryId).toBe('category-2');
+      expect(categoryFindUniqueMock).toHaveBeenCalledWith({
+        where: { id: 'category-2' },
+        select: { menuId: true },
+      });
+      expect(itemAggregateMock).toHaveBeenCalledWith({
+        where: { menuCategoryId: 'category-2' },
+        _max: { sortOrder: true },
+      });
+      const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data).toEqual({
+        menuCategoryId: 'category-2',
+        sortOrder: 5,
+      });
+    });
+
+    it('starts at 0 when the destination category is empty', async () => {
+      itemAggregateMock.mockResolvedValue({ _max: { sortOrder: null } });
+
+      await service.execute(authUser, 'item-1', {
+        menuCategoryId: 'category-2',
+      });
+
+      const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data.sortOrder).toBe(0);
+    });
+
+    it('respects an explicit sortOrder without computing the end position', async () => {
+      await service.execute(authUser, 'item-1', {
+        menuCategoryId: 'category-2',
+        sortOrder: 1,
+      });
+
+      expect(itemAggregateMock).not.toHaveBeenCalled();
+      const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data).toEqual({
+        menuCategoryId: 'category-2',
+        sortOrder: 1,
+      });
+    });
+
+    it('does nothing special when the category is the current one', async () => {
+      await service.execute(authUser, 'item-1', {
+        menuCategoryId: 'category-1',
+        name: 'Nuevo',
+      });
+
+      expect(categoryFindUniqueMock).not.toHaveBeenCalled();
+      const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data).toEqual({ name: 'Nuevo' });
+    });
+
+    it.each([
+      ['belongs to another menu', { menuId: 'menu-9' }],
+      ['does not exist', null],
+    ])('rejects a destination category that %s', async (_label, target) => {
+      categoryFindUniqueMock.mockResolvedValue(target);
+
+      await expect(
+        service.execute(authUser, 'item-1', { menuCategoryId: 'category-2' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(itemUpdateMock).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects edits on a published menu', async () => {

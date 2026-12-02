@@ -921,6 +921,15 @@ export class UpdateMenuCategoryDto {
 }
 
 export class UpdateMenuItemDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Mueve el item a otra categoria de la misma carta draft. Sin sortOrder queda al final de la categoria destino.',
+  })
+  @IsOptional()
+  @IsUUID()
+  menuCategoryId?: string;
+
   @ApiPropertyOptional({ example: 'Pisco Sour' })
   @IsOptional()
   @TrimmedName(120)

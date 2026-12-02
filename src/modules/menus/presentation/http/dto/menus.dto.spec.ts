@@ -7,6 +7,8 @@ import {
   CreateModifierGroupDto,
   CreateModifierOptionDto,
   CreatePreparationStationDto,
+  DeleteMenuCategoryQueryDto,
+  DeleteModifierGroupQueryDto,
   UpdateMenuItemDto,
   UpdateModifierGroupDto,
   UpdateModifierOptionDto,
@@ -249,5 +251,34 @@ describe('required names', () => {
     expect(
       await errorsOf(CreateMenuDto, { ...base, defaultLanguage: 'zz' }),
     ).toEqual(['defaultLanguage']);
+  });
+});
+
+describe('UpdateMenuItemDto menuCategoryId', () => {
+  it('accepts a uuid and rejects anything else', async () => {
+    expect(await errorsOf(UpdateMenuItemDto, { menuCategoryId: UUID })).toEqual(
+      [],
+    );
+    expect(
+      await errorsOf(UpdateMenuItemDto, { menuCategoryId: 'fondos' }),
+    ).toEqual(['menuCategoryId']);
+  });
+});
+
+describe('delete query flags', () => {
+  it('only accepts true or false', async () => {
+    expect(await errorsOf(DeleteMenuCategoryQueryDto, {})).toEqual([]);
+    expect(
+      await errorsOf(DeleteMenuCategoryQueryDto, { cascade: 'true' }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(DeleteMenuCategoryQueryDto, { cascade: 'yes' }),
+    ).toEqual(['cascade']);
+    expect(
+      await errorsOf(DeleteModifierGroupQueryDto, { detach: 'false' }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(DeleteModifierGroupQueryDto, { detach: '1' }),
+    ).toEqual(['detach']);
   });
 });

@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -75,11 +75,41 @@ export class UpdateMenuItemService {
       }
     }
 
+    const movesCategory =
+      dto.menuCategoryId !== undefined &&
+      dto.menuCategoryId !== item.menuCategoryId;
+    let appendedSortOrder: number | undefined;
+
+    if (movesCategory) {
+      const target = await this.prisma.menuCategory.findUnique({
+        where: { id: dto.menuCategoryId },
+        select: { menuId: true },
+      });
+
+      if (!target || target.menuId !== item.menuCategory.menuId) {
+        throw new BadRequestException(
+          'La categoria destino no pertenece a la misma carta.',
+        );
+      }
+
+      if (dto.sortOrder === undefined) {
+        const { _max } = await this.prisma.menuItem.aggregate({
+          where: { menuCategoryId: dto.menuCategoryId },
+          _max: { sortOrder: true },
+        });
+        appendedSortOrder = (_max.sortOrder ?? -1) + 1;
+      }
+    }
+
     const updated = await this.prisma.menuItem.update({
       where: {
         id: menuItemId,
       },
       data: {
+        ...(movesCategory ? { menuCategoryId: dto.menuCategoryId } : {}),
+        ...(appendedSortOrder !== undefined
+          ? { sortOrder: appendedSortOrder }
+          : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.description !== undefined
           ? { description: dto.description?.trim() || null }
