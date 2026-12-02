@@ -11,6 +11,7 @@ import {
   Role,
   TaxDocumentStatus,
   TaxDocumentType,
+  type TaxDocument,
 } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -342,6 +343,12 @@ export class TaxDocumentsService {
   ): Promise<{ data: Buffer; fileName: string }> {
     const doc = await this.loadForStaff(authUser, id, TAX_DOCUMENT_READ_ROLES);
 
+    return this.downloadIssuedPdf(doc);
+  }
+
+  async downloadIssuedPdf(
+    doc: TaxDocument,
+  ): Promise<{ data: Buffer; fileName: string }> {
     if (doc.status !== TaxDocumentStatus.ISSUED || !doc.providerDocId) {
       throw new ConflictException({
         message: 'El documento aun no tiene PDF disponible.',
