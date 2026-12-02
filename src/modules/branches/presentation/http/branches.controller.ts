@@ -3,8 +3,10 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -16,6 +18,7 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
 import { CreateBranchService } from '../../application/create-branch.service';
+import { ListAuditLogsService } from '../../application/list-audit-logs.service';
 import { ListBranchesService } from '../../application/list-branches.service';
 import { UpdateBranchService } from '../../application/update-branch.service';
 import {
@@ -23,6 +26,10 @@ import {
   CreateBranchResponseDto,
 } from './dto/create-branch.dto';
 import { BranchResponseDto, UpdateBranchDto } from './dto/branch.dto';
+import {
+  ListAuditLogsQueryDto,
+  ListAuditLogsResponseDto,
+} from './dto/audit-logs.dto';
 
 @ApiTags('branches')
 @ApiBearerAuth()
@@ -32,6 +39,7 @@ export class BranchesController {
     private readonly createBranchService: CreateBranchService,
     private readonly listBranchesService: ListBranchesService,
     private readonly updateBranchService: UpdateBranchService,
+    private readonly listAuditLogsService: ListAuditLogsService,
   ) {}
 
   @Get()
@@ -74,5 +82,20 @@ export class BranchesController {
     @Body() dto: UpdateBranchDto,
   ): Promise<BranchResponseDto> {
     return this.updateBranchService.execute(authUser, branchId, dto);
+  }
+
+  @Get(':branchId/audit-logs')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Lista el registro de actividad de la sucursal (mas reciente primero, paginado por cursor). Solo ADMIN.',
+  })
+  listAuditLogs(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Query() query: ListAuditLogsQueryDto,
+  ): Promise<ListAuditLogsResponseDto> {
+    return this.listAuditLogsService.execute(authUser, branchId, query);
   }
 }
