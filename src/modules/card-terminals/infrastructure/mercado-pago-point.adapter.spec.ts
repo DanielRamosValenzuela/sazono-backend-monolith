@@ -132,4 +132,55 @@ describe('MercadoPagoPointAdapter', () => {
 
     await expect(adapter.cancel(request)).resolves.toEqual({ cancelled: true });
   });
+
+  describe('terminalExists', () => {
+    const list = (ids: string[]) => ({
+      data: { terminals: ids.map((id) => ({ id })) },
+      paging: { total: ids.length, offset: 0, limit: 50 },
+    });
+
+    it('confirma un terminal presente en la cuenta conectada', async () => {
+      const fetchMock = mockFetch(
+        200,
+        list(['PAX_A910__SMARTPOS1', 'NEWLAND_N950__X1']),
+      );
+      const { adapter, accounts } = setup();
+
+      await expect(
+        adapter.terminalExists('r1', 'NEWLAND_N950__X1'),
+      ).resolves.toBe(true);
+      expect(accounts.getValidAccessToken).toHaveBeenCalledWith('r1');
+      const [url, init] = fetchMock.mock.calls[0] as [
+        string,
+        { headers: Record<string, string> },
+      ];
+      expect(url).toBe(
+        'https://api.mercadopago.com/terminals/v1/list?limit=50&offset=0',
+      );
+      expect(init.headers.Authorization).toBe('Bearer OAUTH');
+    });
+
+    it('responde false cuando el ID no esta en la lista completa', async () => {
+      mockFetch(200, list(['PAX_A910__SMARTPOS1']));
+      const { adapter } = setup();
+
+      await expect(adapter.terminalExists('r1', 'TYPO')).resolves.toBe(false);
+    });
+
+    it('responde null cuando no se puede verificar', async () => {
+      const { adapter, accounts } = setup();
+
+      mockFetch(403, { message: 'forbidden' });
+      await expect(adapter.terminalExists('r1', 'X')).resolves.toBeNull();
+
+      mockFetch(200, { unexpected: true });
+      await expect(adapter.terminalExists('r1', 'X')).resolves.toBeNull();
+
+      global.fetch = jest.fn().mockRejectedValue(new Error('timeout')) as never;
+      await expect(adapter.terminalExists('r1', 'X')).resolves.toBeNull();
+
+      accounts.getValidAccessToken.mockResolvedValue(null);
+      await expect(adapter.terminalExists('r1', 'X')).resolves.toBeNull();
+    });
+  });
 });
