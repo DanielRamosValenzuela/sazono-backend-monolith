@@ -62,6 +62,13 @@ describe('menu translation delete services', () => {
       });
     });
 
+    it('rejects an unsupported locale', async () => {
+      await expect(
+        service.execute(authUser, 'item-1', 'zz'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(itemFindUniqueMock).not.toHaveBeenCalled();
+    });
+
     it('rejects an unknown item', async () => {
       itemFindUniqueMock.mockResolvedValue(null);
 
@@ -118,6 +125,13 @@ describe('menu translation delete services', () => {
           locale: 'en',
         },
       });
+    });
+
+    it('rejects an unsupported locale', async () => {
+      await expect(
+        service.execute(authUser, 'category-1', 'zz'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(categoryFindUniqueMock).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown category', async () => {

@@ -7,6 +7,7 @@ import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { parseTranslationLocale } from './translation-locale';
 
 @Injectable()
 export class DeleteMenuCategoryTranslationService {
@@ -18,8 +19,10 @@ export class DeleteMenuCategoryTranslationService {
   async execute(
     authUser: JwtPayload,
     menuCategoryId: string,
-    locale: string,
+    rawLocale: string,
   ): Promise<void> {
+    const locale = parseTranslationLocale(rawLocale);
+
     const category = await this.prisma.menuCategory.findUnique({
       where: { id: menuCategoryId },
       include: { menu: true },
