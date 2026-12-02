@@ -167,6 +167,7 @@ describe('UpdateStaffUserService', () => {
     expect(branchRoleUpdateManyMock).toHaveBeenCalledWith({
       where: {
         staffUserId: 'staff-1',
+        branchId: { in: ['branch-1'] },
       },
       data: {
         status: BranchRoleStatus.INACTIVE,
@@ -315,5 +316,171 @@ describe('UpdateStaffUserService', () => {
     expect(result.status).toBe(StaffUserStatus.DISABLED);
     expect(result.email).toBeNull();
     expect(branchRoleUpdateManyMock).not.toHaveBeenCalled();
+  });
+
+  describe('multi-branch scope', () => {
+    const waiterOn = (
+      id: string,
+      branchRoles: Array<{ branchId: string; role: Role }>,
+      status: StaffUserStatus = StaffUserStatus.ACTIVE,
+    ) => ({
+      id,
+      authUserId: `auth-${id}`,
+      restaurantId: 'restaurant-1',
+      firstName: 'Ana',
+      lastName: 'Diaz',
+      status,
+      branchRoles,
+    });
+
+    const renamedResult = (
+      branchRoles: Array<{ branchId: string; role: Role }>,
+    ) => ({
+      ...waiterOn('staff-1', branchRoles),
+      branchRoles: branchRoles.map((branchRole) => ({
+        ...branchRole,
+        branch: { id: branchRole.branchId, name: branchRole.branchId },
+      })),
+    });
+
+    it('returns 404 for a user that only works in a branch the actor does not administer', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-1', [{ branchId: 'branch-2', role: Role.WAITER }]),
+      );
+
+      await expect(
+        service.execute(authUser, 'staff-1', { firstName: 'Otro' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses to disable a user who is also active in a branch the actor does not administer', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-1', [
+          { branchId: 'branch-1', role: Role.WAITER },
+          { branchId: 'branch-2', role: Role.WAITER },
+        ]),
+      );
+
+      const error = await service
+        .execute(authUser, 'staff-1', { status: StaffUserStatus.DISABLED })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'STAFF_OUT_OF_SCOPE',
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses to touch a user holding ADMIN in a branch the actor does not administer', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-owner', [
+          { branchId: 'branch-1', role: Role.ADMIN },
+          { branchId: 'branch-2', role: Role.ADMIN },
+        ]),
+      );
+
+      await expect(
+        service.execute(authUser, 'staff-owner', { firstName: 'Dueno' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('lets the actor edit a shared waiter and leaves the other branch role untouched', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-1', [
+          { branchId: 'branch-1', role: Role.WAITER },
+          { branchId: 'branch-2', role: Role.WAITER },
+        ]),
+      );
+      staffCountMock.mockResolvedValue(1);
+      branchFindManyMock.mockResolvedValue([{ id: 'branch-1' }]);
+      findUniqueOrThrowMock.mockResolvedValue(
+        renamedResult([
+          { branchId: 'branch-1', role: Role.CASHIER },
+          { branchId: 'branch-2', role: Role.WAITER },
+        ]),
+      );
+      getUserByIdMock.mockResolvedValue(null);
+      setupTransaction();
+
+      const result = await service.execute(authUser, 'staff-1', {
+        firstName: 'Ana Maria',
+        branchRoles: [{ branchId: 'branch-1', role: Role.CASHIER }],
+      });
+
+      expect(branchRoleUpdateManyMock).toHaveBeenCalledWith({
+        where: {
+          staffUserId: 'staff-1',
+          branchId: { in: ['branch-1'] },
+        },
+        data: { status: BranchRoleStatus.INACTIVE },
+      });
+      expect(result.branchRoles.map((role) => role.branchId)).toEqual([
+        'branch-1',
+      ]);
+    });
+
+    it('does not count the other branch ADMIN roles toward the last-admin protection of the actor', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-admin-1', [{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+      branchFindManyMock.mockResolvedValue([{ id: 'branch-1' }]);
+
+      await expect(
+        service.execute(authUser, 'staff-admin-1', {
+          branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('allows an owner with ADMIN on every branch to disable a multi-branch user', async () => {
+      getStaffContextMock.mockResolvedValue({
+        ...adminContext,
+        adminBranchIds: new Set(['branch-1', 'branch-2']),
+      });
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-1', [
+          { branchId: 'branch-1', role: Role.WAITER },
+          { branchId: 'branch-2', role: Role.ADMIN },
+        ]),
+      );
+      staffCountMock.mockResolvedValue(1);
+      findUniqueOrThrowMock.mockResolvedValue({
+        ...renamedResult([{ branchId: 'branch-1', role: Role.WAITER }]),
+        status: StaffUserStatus.DISABLED,
+      });
+      getUserByIdMock.mockResolvedValue(null);
+      setupTransaction();
+
+      const result = await service.execute(authUser, 'staff-1', {
+        status: StaffUserStatus.DISABLED,
+      });
+
+      expect(result.status).toBe(StaffUserStatus.DISABLED);
+    });
+
+    it('keeps a rename of a shared user possible when the status is unchanged', async () => {
+      staffFindFirstMock.mockResolvedValue(
+        waiterOn('staff-1', [
+          { branchId: 'branch-1', role: Role.WAITER },
+          { branchId: 'branch-2', role: Role.WAITER },
+        ]),
+      );
+      staffCountMock.mockResolvedValue(1);
+      findUniqueOrThrowMock.mockResolvedValue(
+        renamedResult([{ branchId: 'branch-1', role: Role.WAITER }]),
+      );
+      getUserByIdMock.mockResolvedValue(null);
+      setupTransaction();
+
+      await expect(
+        service.execute(authUser, 'staff-1', {
+          firstName: 'Ana Maria',
+          status: StaffUserStatus.ACTIVE,
+        }),
+      ).resolves.toMatchObject({ staffUserId: 'staff-1' });
+    });
   });
 });

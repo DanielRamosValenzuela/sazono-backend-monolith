@@ -21,6 +21,12 @@ import type {
   StaffUserResponseDto,
   UpdateStaffUserDto,
 } from '../presentation/http/dto/staff.dto';
+import {
+  assertNoAdminRoleOutOfScope,
+  assertStaffEntirelyInScope,
+  assertStaffVisibleToAdmin,
+  keepRolesInScope,
+} from './staff-management-scope';
 
 type BranchRoleAssignment = {
   branchId: string;
@@ -85,7 +91,26 @@ export class UpdateStaffUserService {
       );
     }
 
+    assertStaffVisibleToAdmin(
+      context.adminBranchIds,
+      targetStaffUser.branchRoles,
+    );
+
     const isSelf = targetStaffUser.id === context.staffUserId;
+
+    if (!isSelf) {
+      assertNoAdminRoleOutOfScope(
+        context.adminBranchIds,
+        targetStaffUser.branchRoles,
+      );
+    }
+
+    if (dto.status !== undefined && dto.status !== targetStaffUser.status) {
+      assertStaffEntirelyInScope(
+        context.adminBranchIds,
+        targetStaffUser.branchRoles,
+      );
+    }
 
     if (isSelf && dto.status === StaffUserStatus.DISABLED) {
       throw new BadRequestException(
@@ -97,12 +122,19 @@ export class UpdateStaffUserService {
       ? this.getUniqueAssignments(dto.branchRoles)
       : undefined;
 
-    if (uniqueAssignments) {
+    const keptOutOfScopeRoles = targetStaffUser.branchRoles.filter(
+      (branchRole) => !context.adminBranchIds.has(branchRole.branchId),
+    );
+    const nextRoles = uniqueAssignments
+      ? [...keptOutOfScopeRoles, ...uniqueAssignments]
+      : undefined;
+
+    if (uniqueAssignments && nextRoles) {
       await this.assertAssignableBranches(context, uniqueAssignments);
 
       if (
         isSelf &&
-        !uniqueAssignments.some((assignment) => assignment.role === Role.ADMIN)
+        !nextRoles.some((assignment) => assignment.role === Role.ADMIN)
       ) {
         throw new BadRequestException(
           'No puedes quitarte tu ultimo rol ADMIN.',
@@ -114,7 +146,7 @@ export class UpdateStaffUserService {
       context.restaurantId,
       targetStaffUser,
       dto,
-      uniqueAssignments,
+      nextRoles,
     );
 
     const updatedStaffUser = await this.prisma.$transaction(async (tx) => {
@@ -145,6 +177,9 @@ export class UpdateStaffUserService {
         await tx.staffUserBranchRole.updateMany({
           where: {
             staffUserId: targetStaffUser.id,
+            branchId: {
+              in: [...context.adminBranchIds],
+            },
           },
           data: {
             status: BranchRoleStatus.INACTIVE,
@@ -209,7 +244,10 @@ export class UpdateStaffUserService {
       firstName: updatedStaffUser.firstName,
       lastName: updatedStaffUser.lastName,
       status: updatedStaffUser.status,
-      branchRoles: updatedStaffUser.branchRoles.map((branchRole) => ({
+      branchRoles: keepRolesInScope(
+        context.adminBranchIds,
+        updatedStaffUser.branchRoles,
+      ).map((branchRole) => ({
         branchId: branchRole.branchId,
         branchName: branchRole.branch.name,
         role: branchRole.role,
@@ -260,7 +298,7 @@ export class UpdateStaffUserService {
       branchRoles: BranchRoleAssignment[];
     },
     dto: UpdateStaffUserDto,
-    uniqueAssignments: BranchRoleAssignment[] | undefined,
+    replacementRoles: BranchRoleAssignment[] | undefined,
   ): Promise<void> {
     const otherActiveAdmins = await this.prisma.staffUser.count({
       where: {
@@ -283,10 +321,10 @@ export class UpdateStaffUserService {
     }
 
     const nextStatus = dto.status ?? targetStaffUser.status;
-    const nextRoles = uniqueAssignments ?? targetStaffUser.branchRoles;
+    const finalRoles = replacementRoles ?? targetStaffUser.branchRoles;
     const remainsActiveAdmin =
       nextStatus === StaffUserStatus.ACTIVE &&
-      nextRoles.some((branchRole) => branchRole.role === Role.ADMIN);
+      finalRoles.some((branchRole) => branchRole.role === Role.ADMIN);
 
     if (!remainsActiveAdmin) {
       throw new ConflictException(

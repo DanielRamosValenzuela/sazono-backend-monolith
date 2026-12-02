@@ -6,6 +6,10 @@ import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { StaffUserResponseDto } from '../presentation/http/dto/staff.dto';
+import {
+  isStaffVisibleToAdmin,
+  keepRolesInScope,
+} from './staff-management-scope';
 
 @Injectable()
 export class ListStaffUsersService {
@@ -47,8 +51,12 @@ export class ListStaffUsersService {
       orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
     });
 
+    const visibleStaffUsers = staffUsers.filter((staffUser) =>
+      isStaffVisibleToAdmin(context.adminBranchIds, staffUser.branchRoles),
+    );
+
     const identities = await Promise.all(
-      staffUsers.map((staffUser) =>
+      visibleStaffUsers.map((staffUser) =>
         this.authProvider.getUserById(staffUser.authUserId),
       ),
     );
@@ -60,7 +68,7 @@ export class ListStaffUsersService {
       }
     });
 
-    return staffUsers.map((staffUser) => ({
+    return visibleStaffUsers.map((staffUser) => ({
       staffUserId: staffUser.id,
       authUserId: staffUser.authUserId,
       restaurantId: staffUser.restaurantId,
@@ -68,7 +76,10 @@ export class ListStaffUsersService {
       firstName: staffUser.firstName,
       lastName: staffUser.lastName,
       status: staffUser.status,
-      branchRoles: staffUser.branchRoles.map((branchRole) => ({
+      branchRoles: keepRolesInScope(
+        context.adminBranchIds,
+        staffUser.branchRoles,
+      ).map((branchRole) => ({
         branchId: branchRole.branchId,
         branchName: branchRole.branch.name,
         role: branchRole.role,
