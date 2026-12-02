@@ -38,3 +38,49 @@ export async function removeMenuMediaObjects(
     }
   }
 }
+
+const COPY_CONCURRENCY = 5;
+
+export const menuItemImageUrl = (
+  supabaseService: SupabaseService,
+  menuItemId: string,
+): string =>
+  supabaseService.adminClient.storage
+    .from(MENU_MEDIA_BUCKET)
+    .getPublicUrl(menuItemImagePath(menuItemId)).data.publicUrl;
+
+export async function copyMenuItemImages(
+  supabaseService: SupabaseService,
+  pairs: { fromItemId: string; toItemId: string }[],
+  logger: Logger,
+): Promise<string[]> {
+  const failedItemIds: string[] = [];
+
+  for (let start = 0; start < pairs.length; start += COPY_CONCURRENCY) {
+    await Promise.all(
+      pairs.slice(start, start + COPY_CONCURRENCY).map(async (pair) => {
+        try {
+          const { error } = await supabaseService.adminClient.storage
+            .from(MENU_MEDIA_BUCKET)
+            .copy(
+              menuItemImagePath(pair.fromItemId),
+              menuItemImagePath(pair.toItemId),
+            );
+
+          if (error) {
+            throw error;
+          }
+        } catch (error) {
+          logger.warn(
+            `No se pudo copiar la imagen del item ${pair.fromItemId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          failedItemIds.push(pair.toItemId);
+        }
+      }),
+    );
+  }
+
+  return failedItemIds;
+}

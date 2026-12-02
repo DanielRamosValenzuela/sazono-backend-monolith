@@ -2,17 +2,26 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
 } from '@nestjs/common';
 import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import {
+  menuItemImagePath,
+  removeMenuMediaObjects,
+} from './menu-media-storage';
 
 @Injectable()
 export class DeleteMenuService {
+  private readonly logger = new Logger(DeleteMenuService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly supabaseService: SupabaseService,
   ) {}
 
   async execute(authUser: JwtPayload, menuId: string): Promise<void> {
@@ -23,7 +32,9 @@ export class DeleteMenuService {
           select: {
             id: true,
             parentId: true,
-            items: { select: { id: true } },
+            items: {
+              select: { id: true, media: { select: { id: true }, take: 1 } },
+            },
           },
         },
       },
@@ -88,5 +99,15 @@ export class DeleteMenuService {
 
       await tx.menu.delete({ where: { id: menu.id } });
     });
+
+    await removeMenuMediaObjects(
+      this.supabaseService,
+      menu.categories.flatMap((category) =>
+        category.items
+          .filter((item) => item.media.length > 0)
+          .map((item) => menuItemImagePath(item.id)),
+      ),
+      this.logger,
+    );
   }
 }

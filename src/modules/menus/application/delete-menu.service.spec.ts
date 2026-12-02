@@ -2,10 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { SupabaseService } from '../../../common/supabase/supabase.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { DeleteMenuService } from './delete-menu.service';
 
@@ -24,6 +26,11 @@ describe('DeleteMenuService', () => {
     $transaction: transactionMock,
   } as unknown as PrismaService;
 
+  const removeMock = jest.fn();
+  const supabaseService = {
+    adminClient: { storage: { from: jest.fn(() => ({ remove: removeMock })) } },
+  } as unknown as SupabaseService;
+
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
     ensureAccess: ensureAccessMock,
@@ -39,8 +46,16 @@ describe('DeleteMenuService', () => {
     branchId: 'branch-1',
     status,
     categories: [
-      { id: 'grandchild', parentId: 'child', items: [{ id: 'item-2' }] },
-      { id: 'root', parentId: null, items: [{ id: 'item-1' }] },
+      {
+        id: 'grandchild',
+        parentId: 'child',
+        items: [{ id: 'item-2', media: [{ id: 'media-2' }] }],
+      },
+      {
+        id: 'root',
+        parentId: null,
+        items: [{ id: 'item-1', media: [] }],
+      },
       { id: 'child', parentId: 'root', items: [] },
       { id: 'root-2', parentId: null, items: [] },
     ],
@@ -51,7 +66,12 @@ describe('DeleteMenuService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     calls.length = 0;
-    service = new DeleteMenuService(prisma, branchAccessService);
+    service = new DeleteMenuService(
+      prisma,
+      branchAccessService,
+      supabaseService,
+    );
+    removeMock.mockResolvedValue({ error: null });
     ensureAccessMock.mockResolvedValue(undefined);
     translationDeleteManyMock.mockImplementation(() => {
       calls.push('translations');
@@ -102,6 +122,30 @@ describe('DeleteMenuService', () => {
         ],
       },
     });
+  });
+
+  it('removes the stored image of every item that has one after the transaction commits', async () => {
+    findUniqueMock.mockResolvedValue(menuWith(MenuStatus.DRAFT));
+
+    await service.execute(authUser, 'menu-1');
+
+    expect(removeMock).toHaveBeenCalledTimes(1);
+    expect(removeMock).toHaveBeenCalledWith(['menu-items/item-2/primary']);
+    expect(removeMock.mock.invocationCallOrder[0]).toBeGreaterThan(
+      transactionMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still succeeds when the storage cleanup fails', async () => {
+    findUniqueMock.mockResolvedValue(menuWith(MenuStatus.DRAFT));
+    removeMock.mockResolvedValue({ error: new Error('storage down') });
+    const warnSpy = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    await expect(service.execute(authUser, 'menu-1')).resolves.toBeUndefined();
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it.each([MenuStatus.PUBLISHED, MenuStatus.ARCHIVED])(

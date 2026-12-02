@@ -1,10 +1,12 @@
-﻿import { MenuStatus } from '@prisma/client';
+import { ConflictException } from '@nestjs/common';
+import { MenuStatus, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CreateMenuService } from './create-menu.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 
 type TransactionClient = {
+  $executeRaw: jest.Mock;
   menu: {
     findFirst: jest.Mock<Promise<null | { version: number }>, [unknown]>;
     create: jest.Mock<
@@ -53,6 +55,7 @@ describe('CreateMenuService', () => {
       .mockResolvedValue({
         version: 2,
       });
+    const executeRawMock = jest.fn().mockResolvedValue(1);
     const createMock = jest
       .fn<
         Promise<{
@@ -81,6 +84,7 @@ describe('CreateMenuService', () => {
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
+          $executeRaw: executeRawMock,
           menu: {
             findFirst: findFirstMock,
             create: createMock,
@@ -104,5 +108,33 @@ describe('CreateMenuService', () => {
 
     expect(result.version).toBe(3);
     expect(result.status).toBe(MenuStatus.DRAFT);
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    expect(executeRawMock.mock.invocationCallOrder[0]).toBeLessThan(
+      findFirstMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('answers 409 instead of 500 when the (branch, version) unique index still trips', async () => {
+    ensureAccessMock.mockResolvedValue({});
+    transactionMock.mockImplementation(() =>
+      Promise.reject(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      ),
+    );
+
+    await expect(
+      service.execute(
+        {
+          sub: 'auth-1',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-1',
+          restaurantId: 'restaurant-1',
+        },
+        { branchId: 'branch-1', name: 'Carta', defaultLanguage: 'es' },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });
