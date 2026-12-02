@@ -11,7 +11,8 @@ Responsable de intentos de pago, confirmacion de pagos, split bill y conciliacio
 - `POST /api/v1/payments/bills/:billId`: pago registrado por caja, supervisor o admin
 - `GET /api/v1/payments/bills/:billId`: lista pagos de una cuenta
 - `POST /api/v1/payments/bills/:billId/splits` y `POST /api/v1/qr/tables/:qrToken/bill/splits`: split `BY_AMOUNT` del saldo pendiente
-- `GET .../splits/current`: consulta del split activo
+- `GET .../splits/current`: consulta del split activo (ignora splits de cuentas ya pagadas o abandonadas)
+- `POST /api/v1/payments/bills/:billId/splits/current/cancel`: cancela las partes sin pagar del split activo (ADMIN, SUPERVISOR, CASHIER); los pagos hechos se conservan y el saldo se puede dividir de nuevo. `409 NO_ACTIVE_SPLIT` si no hay split y `409 SPLIT_PAYMENT_PENDING` mientras un comensal completa un pago en linea. El split tambien se cancela solo cuando un pago de caja, un cobro de terminal, una orden de mesero o la anulacion de una orden dejan el saldo distinto de la suma de las partes pendientes (`reconcileBillSplit`)
 - `GET /api/v1/qr/split-participants/:participantToken`: detalle de un participante (cuanto debe, cuanto pago), sin autenticacion
 - `POST /api/v1/qr/split-participants/:participantToken/pay`: pago de la parte de un participante (checkout embebido)
 - `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: inicia el mismo pago de participante con una pasarela de redireccion. Sin autenticacion
@@ -37,6 +38,13 @@ Responsable de intentos de pago, confirmacion de pagos, split bill y conciliacio
 - `POST /api/v1/payment-accounts/transbank/return`: endpoint publico, sin
   guards, al que Transbank redirige (via POST del navegador del cliente)
   tras el pago; confirma o falla el `PaymentAttempt` asociado
+
+## Concurrencia y codigos de error de pago
+
+- Todo pago se serializa por cuenta: `FinalizePaymentService` toma primero `lockBill`, y `reservePaymentAttempt` (lock, saldo, duplicados) crea el intento antes de cobrar en la pasarela, asi un doble toque no cobra dos veces.
+- Si el registro falla despues de un cobro offline el intento queda `FAILED`; si una pasarela ya aprobo el cobro queda `PENDING` y se registra un error para revision manual. Los intentos de redireccion nunca se marcan fallidos desde aqui.
+- Codigos `409` estables: `PAYMENT_EXCEEDS_REMAINING` (con `remainingAmount`), `PAYMENT_IN_PROGRESS`, `PAYMENT_BUSY` (timeout del lock, reintentable), `PAYMENT_REJECTED`, `SPLIT_OUT_OF_SYNC` (la parte del participante supera el saldo de la cuenta) y `BILL_HAS_ACTIVE_CHARGE` (hay un cobro con terminal PENDING/SENT/UNKNOWN; bloquea pagos manuales, QR, redirecciones, descuentos, anular ordenes y abandonar la mesa).
+- `GET /qr/split-participants/:token` devuelve ademas `payableAmount` y `outOfSync`.
 
 ## Transbank Webpay Plus Mall (Fase 2)
 
