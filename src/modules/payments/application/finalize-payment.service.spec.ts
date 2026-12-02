@@ -1,5 +1,10 @@
 import { PaymentMethod, Prisma } from '@prisma/client';
+import { lockBill } from '../../billing/application/lock-bill';
 import { FinalizePaymentService } from './finalize-payment.service';
+
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
 
 function buildTx(options: { sessionId?: string; require?: boolean }) {
   return {
@@ -31,6 +36,21 @@ const input = {
 
 describe('FinalizePaymentService cash session link', () => {
   const service = new FinalizePaymentService();
+
+  it('locks the bill before touching the attempt or inserting the payment', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, input);
+
+    expect(lockBill).toHaveBeenCalledWith(tx, 'bill1');
+    const lockOrder = jest.mocked(lockBill).mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(
+      tx.paymentAttempt.updateMany.mock.invocationCallOrder[0],
+    );
+    expect(lockOrder).toBeLessThan(
+      tx.payment.create.mock.invocationCallOrder[0],
+    );
+  });
 
   it('links the payment to the open session of the collector', async () => {
     const tx = buildTx({ sessionId: 'cs1' });

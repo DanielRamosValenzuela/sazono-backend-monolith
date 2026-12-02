@@ -8,12 +8,14 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  type Order,
   OrderStatus,
-  PaymentAttemptStatus,
+  type Payment,
   Prisma,
   TableStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
 import {
   applyOrderChargeToBill,
   computeOrderChargeDelta,
@@ -23,9 +25,16 @@ import {
   type OrderCreatedEvent,
 } from '../../orders/domain/order-events';
 import { routeOrderToStations } from '../../orders/application/route-order-to-stations';
-import { applyPaymentToBill } from './apply-payment-to-bill';
+import {
+  applyPaymentToBill,
+  type BillAfterPayment,
+} from './apply-payment-to-bill';
+import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
-import { ChargePaymentService } from './charge-payment.service';
+import {
+  ChargePaymentService,
+  type ChargePaymentResult,
+} from './charge-payment.service';
 import { PaymentChannel } from '../domain/payment-channel';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -41,7 +50,12 @@ import {
   assertNoPaymentInReview,
   holdPendingCharge,
 } from './hold-pending-charge';
+import {
+  mapPaymentTransactionError,
+  releaseFailedAttempt,
+} from './release-failed-attempt';
 import { requireSettledCharge } from './require-settled-charge';
+import { reservePaymentAttempt } from './reserve-payment-attempt';
 import type {
   PayQrOrderDto,
   PaymentResultResponseDto,
@@ -129,123 +143,147 @@ export class PayQrOrderService {
     const paidAmount = orderAmount.add(tipDelta);
     const currency = order.branch.restaurant.currency;
 
-    const attempt = await this.prisma.paymentAttempt.create({
-      data: {
-        orderId: order.id,
-        billId: order.billId,
-        amount: paidAmount,
-        tipAmount: tipDelta,
-        provider: this.offlinePaymentRecorder.providerName,
-        status: PaymentAttemptStatus.PENDING,
-      },
-    });
-
-    const charge = await this.chargePaymentService.execute({
-      channel: PaymentChannel.QR_ONLINE,
-      restaurantId: order.branch.restaurantId,
-      attemptId: attempt.id,
+    const attempt = await reservePaymentAttempt(this.prisma, {
+      billId: order.billId,
+      orderId: order.id,
       amount: paidAmount,
       tipAmount: tipDelta,
-      currency,
-      description: `Orden QR ${order.id}`,
-      checkout,
+      provider: this.offlinePaymentRecorder.providerName,
     });
 
-    if (charge.kind === 'PENDING') {
-      await holdPendingCharge(this.prisma, attempt.id, charge);
-    }
+    let charge: ChargePaymentResult | undefined;
+    let result:
+      | {
+          payment: Payment;
+          billAfterPayment: BillAfterPayment;
+          updatedOrder: Order;
+        }
+      | undefined;
 
-    const chargeResult = requireSettledCharge(charge);
+    try {
+      charge = await this.chargePaymentService.execute({
+        channel: PaymentChannel.QR_ONLINE,
+        restaurantId: order.branch.restaurantId,
+        attemptId: attempt.id,
+        amount: paidAmount,
+        tipAmount: tipDelta,
+        currency,
+        description: `Orden QR ${order.id}`,
+        checkout,
+      });
 
-    if (!chargeResult.approved) {
-      await this.prisma.$transaction(async (tx) => {
-        await this.failPaymentService.execute(tx, {
-          attemptId: attempt.id,
-          providerReference: chargeResult.providerReference,
-          failureReason:
-            chargeResult.failureReason ?? 'Pago rechazado por el proveedor.',
+      if (charge.kind === 'PENDING') {
+        await holdPendingCharge(this.prisma, attempt.id, charge);
+      }
+
+      const chargeResult = requireSettledCharge(charge);
+
+      if (!chargeResult.approved) {
+        await this.prisma.$transaction(async (tx) => {
+          await this.failPaymentService.execute(tx, {
+            attemptId: attempt.id,
+            providerReference: chargeResult.providerReference,
+            failureReason:
+              chargeResult.failureReason ?? 'Pago rechazado por el proveedor.',
+          });
+
+          await tx.order.update({
+            where: {
+              id: order.id,
+            },
+            data: {
+              status: OrderStatus.PAYMENT_FAILED,
+            },
+          });
         });
 
-        await tx.order.update({
+        throw new ConflictException({
+          message:
+            'El pago fue rechazado por el proveedor. Puedes reintentarlo.',
+          code: 'PAYMENT_REJECTED',
+        });
+      }
+
+      result = await this.prisma.$transaction(async (tx) => {
+        await lockBill(tx, order.billId);
+        await assertNoActiveTerminalCharge(tx, order.billId);
+
+        const claim = await tx.order.updateMany({
+          where: {
+            id: order.id,
+            status: { in: PAYABLE_ORDER_STATUSES },
+          },
+          data: {
+            status: OrderStatus.ROUTED,
+          },
+        });
+
+        if (claim.count === 0) {
+          throw new ConflictException('La orden ya fue pagada o cancelada.');
+        }
+
+        const payment = await this.finalizePaymentService.execute(tx, {
+          attemptId: attempt.id,
+          billId: order.billId,
+          amount: paidAmount,
+          currency,
+          provider: chargeResult.providerName,
+          providerReference: chargeResult.providerReference,
+          tipAmount: tipDelta,
+          method: chargeResult.paymentMethod,
+          source: PaymentSource.WEB_QR,
+          gatewayMeta: chargeResult.gatewayMeta,
+        });
+
+        const bill = await tx.bill.findUniqueOrThrow({
+          where: {
+            id: order.billId,
+          },
+        });
+
+        const chargeItems = order.orderItems.map((item) => ({
+          orderItemId: item.id,
+          name: item.nameSnapshot,
+          price: item.priceSnapshot,
+          quantity: item.quantity,
+          preparationStationId: item.preparationStationId,
+        }));
+
+        await applyOrderChargeToBill(tx, bill, chargeItems);
+
+        const billAfterPayment = await applyPaymentToBill(
+          tx,
+          order.billId,
+          paidAmount,
+          tipDelta,
+        );
+
+        await routeOrderToStations(
+          tx,
+          { id: order.id, branchId: order.branchId },
+          chargeItems,
+        );
+
+        const updatedOrder = await tx.order.findUniqueOrThrow({
           where: {
             id: order.id,
           },
-          data: {
-            status: OrderStatus.PAYMENT_FAILED,
-          },
         });
+
+        return { payment, billAfterPayment, updatedOrder };
       });
-
-      throw new ConflictException(
-        'El pago fue rechazado por el proveedor. Puedes reintentarlo.',
-      );
-    }
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const claim = await tx.order.updateMany({
-        where: {
-          id: order.id,
-          status: { in: PAYABLE_ORDER_STATUSES },
-        },
-        data: {
-          status: OrderStatus.ROUTED,
-        },
-      });
-
-      if (claim.count === 0) {
-        throw new ConflictException('La orden ya fue pagada o cancelada.');
-      }
-
-      const payment = await this.finalizePaymentService.execute(tx, {
+    } catch (error) {
+      await releaseFailedAttempt(this.prisma, {
         attemptId: attempt.id,
-        billId: order.billId,
-        amount: paidAmount,
-        currency,
-        provider: chargeResult.providerName,
-        providerReference: chargeResult.providerReference,
-        tipAmount: tipDelta,
-        method: chargeResult.paymentMethod,
-        source: PaymentSource.WEB_QR,
-        gatewayMeta: chargeResult.gatewayMeta,
+        offlineProvider: this.offlinePaymentRecorder.providerName,
+        checkout,
+        charge,
+        error,
+        logger: this.logger,
       });
 
-      const bill = await tx.bill.findUniqueOrThrow({
-        where: {
-          id: order.billId,
-        },
-      });
-
-      const chargeItems = order.orderItems.map((item) => ({
-        orderItemId: item.id,
-        name: item.nameSnapshot,
-        price: item.priceSnapshot,
-        quantity: item.quantity,
-        preparationStationId: item.preparationStationId,
-      }));
-
-      await applyOrderChargeToBill(tx, bill, chargeItems);
-
-      const billAfterPayment = await applyPaymentToBill(
-        tx,
-        order.billId,
-        paidAmount,
-        tipDelta,
-      );
-
-      await routeOrderToStations(
-        tx,
-        { id: order.id, branchId: order.branchId },
-        chargeItems,
-      );
-
-      const updatedOrder = await tx.order.findUniqueOrThrow({
-        where: {
-          id: order.id,
-        },
-      });
-
-      return { payment, billAfterPayment, updatedOrder };
-    });
+      throw mapPaymentTransactionError(error);
+    }
 
     const event: OrderCreatedEvent = {
       orderId: order.id,

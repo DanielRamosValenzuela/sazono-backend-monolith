@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import {
   BillStatus,
   PaymentAttemptStatus,
@@ -8,6 +8,7 @@ import {
   TableSessionStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { ChargePaymentService } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -22,6 +23,17 @@ import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolve
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('./reserve-payment-attempt', () => ({
+  reservePaymentAttempt: jest.fn(
+    (
+      client: { paymentAttempt: { create: (args: unknown) => unknown } },
+      input: unknown,
+    ) => client.paymentAttempt.create({ data: input }),
+  ),
+}));
+jest.mock('./assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest
@@ -304,7 +316,13 @@ describe('SettleBillPaymentService', () => {
         new Prisma.Decimal(30000),
         new Prisma.Decimal(0),
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+        remainingAmount: '23600',
+      },
+    });
 
     expect(attemptCreateMock).not.toHaveBeenCalled();
   });
@@ -455,5 +473,153 @@ describe('SettleBillPaymentService', () => {
     expect(chargeExecuteMock).toHaveBeenCalledWith(
       expect.objectContaining({ channel: PaymentChannel.QR_ONLINE, checkout }),
     );
+  });
+
+  describe('when the booking transaction fails after the charge', () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error');
+
+    beforeEach(() => {
+      errorSpy.mockImplementation();
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+      attemptUpdateManyMock.mockResolvedValue({ count: 1 });
+    });
+
+    afterAll(() => {
+      errorSpy.mockRestore();
+    });
+
+    const buildService = (chargeResult: unknown) =>
+      new SettleBillPaymentService(
+        prisma,
+        offlinePaymentRecorder,
+        {
+          execute: jest.fn().mockResolvedValue(chargeResult),
+        } as unknown as ChargePaymentService,
+        finalizePaymentService,
+        failPaymentService,
+      );
+
+    it('fails the offline attempt and rethrows the original error', async () => {
+      const failure = new ConflictException({
+        message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+      });
+      transactionMock.mockRejectedValue(failure);
+
+      await expect(
+        buildService({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MANUAL',
+          providerReference: 'manual-ref-1',
+        }).execute(
+          PaymentChannel.STAFF_OFFLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+        ),
+      ).rejects.toBe(failure);
+
+      expect(attemptUpdateManyMock).toHaveBeenCalledWith({
+        where: {
+          id: 'attempt-1',
+          status: PaymentAttemptStatus.PENDING,
+          provider: 'MANUAL',
+        },
+        data: {
+          status: PaymentAttemptStatus.FAILED,
+          failureReason:
+            'El monto pagado supera el saldo pendiente de la cuenta.',
+        },
+      });
+    });
+
+    it('leaves the attempt PENDING and logs it when a gateway already approved the charge', async () => {
+      const failure = new Error('connection reset');
+      transactionMock.mockRejectedValue(failure);
+
+      await expect(
+        buildService({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MERCADO_PAGO',
+          providerReference: 'ORD01',
+        }).execute(
+          PaymentChannel.QR_ONLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+          { cardToken: 't', paymentMethodId: 'visa', installments: 1 },
+        ),
+      ).rejects.toBe(failure);
+
+      expect(attemptUpdateManyMock).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('attempt-1'),
+        expect.anything(),
+      );
+    });
+
+    it('does not book anything while a terminal charge is active on the bill', async () => {
+      const blocked = new ConflictException({
+        message: 'La cuenta tiene un cobro con terminal en curso.',
+        code: 'BILL_HAS_ACTIVE_CHARGE',
+      });
+      jest.mocked(assertNoActiveTerminalCharge).mockRejectedValueOnce(blocked);
+      const paymentCreateMock = jest.fn();
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({ payment: { create: paymentCreateMock } }),
+      );
+
+      await expect(
+        buildService({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MANUAL',
+          providerReference: 'manual-ref-1',
+        }).execute(
+          PaymentChannel.STAFF_OFFLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+        ),
+      ).rejects.toMatchObject({ response: { code: 'BILL_HAS_ACTIVE_CHARGE' } });
+
+      expect(paymentCreateMock).not.toHaveBeenCalled();
+      expect(attemptUpdateManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: PaymentAttemptStatus.FAILED,
+          }),
+        }),
+      );
+    });
+
+    it('maps a transaction timeout to a retryable 409', async () => {
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('timeout', {
+          code: 'P2028',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(
+        buildService({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MANUAL',
+          providerReference: 'manual-ref-1',
+        }).execute(
+          PaymentChannel.STAFF_OFFLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_BUSY' },
+      });
+    });
   });
 });

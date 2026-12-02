@@ -137,6 +137,12 @@ describe('applyPaymentToBill with a bill discount', () => {
         new Prisma.Decimal(900),
         new Prisma.Decimal(0),
       ),
-    ).rejects.toThrow('supera el saldo');
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        message: expect.stringContaining('supera el saldo'),
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+      },
+    });
   });
 });

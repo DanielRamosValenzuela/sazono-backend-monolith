@@ -9,12 +9,17 @@ import {
   TableStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { FailPaymentService } from './fail-payment.service';
 import { StartRedirectPaymentService } from './start-redirect-payment.service';
 import type {
   PaymentGatewayResolverPort,
   ResolvedPaymentGateway,
 } from './ports/payment-gateway-resolver.port';
+
+jest.mock('./assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
 
 describe('StartRedirectPaymentService', () => {
   const tableFindUniqueMock = jest.fn();
@@ -257,8 +262,31 @@ describe('StartRedirectPaymentService', () => {
           provider: PaymentGatewayProvider.TRANSBANK,
           amount: '99999',
         }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_EXCEEDS_REMAINING' },
+      });
       expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('does not start a redirect while a terminal charge is active on the bill', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(activeSession);
+      jest.mocked(assertNoActiveTerminalCharge).mockRejectedValueOnce(
+        new ConflictException({
+          message: 'La cuenta tiene un cobro con terminal en curso.',
+          code: 'BILL_HAS_ACTIVE_CHARGE',
+        }),
+      );
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'BILL_HAS_ACTIVE_CHARGE' } });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(chargeMock).not.toHaveBeenCalled();
     });
 
     it('rejects a negative tip', async () => {
@@ -287,6 +315,7 @@ describe('StartRedirectPaymentService', () => {
         bill: {
           id: 'bill-1',
           status: BillStatus.OPEN,
+          remainingAmount: new Prisma.Decimal(11800),
           branch: {
             restaurantId: 'restaurant-1',
             restaurant: { currency: 'CLP' },
@@ -294,6 +323,29 @@ describe('StartRedirectPaymentService', () => {
         },
       },
     };
+
+    it('refuses a stale split link whose share exceeds what the bill still owes', async () => {
+      billSplitParticipantFindFirstMock.mockResolvedValue({
+        ...participant,
+        billSplit: {
+          bill: {
+            ...participant.billSplit.bill,
+            remainingAmount: new Prisma.Decimal(5000),
+          },
+        },
+      });
+
+      await expect(
+        service.startForSplitParticipant('participant-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'SPLIT_OUT_OF_SYNC', remainingAmount: '5000' },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(chargeMock).not.toHaveBeenCalled();
+    });
 
     it('starts a redirect payment for the pending part of the participant', async () => {
       billSplitParticipantFindFirstMock.mockResolvedValue(participant);

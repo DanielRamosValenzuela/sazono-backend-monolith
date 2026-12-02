@@ -61,6 +61,7 @@ function build(options: {
   roles?: Role[];
   bill?: Record<string, unknown>;
   pendingAttempts?: number;
+  activeTerminalCharge?: { status: string } | null;
   existing?: Record<string, unknown> | null;
   settings?: Record<string, unknown> | null;
 }) {
@@ -118,6 +119,11 @@ function build(options: {
     },
     paymentAttempt: {
       count: jest.fn().mockResolvedValue(options.pendingAttempts ?? 0),
+    },
+    terminalCharge: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(options.activeTerminalCharge ?? null),
     },
     billSplit: { findFirst: jest.fn().mockResolvedValue(null) },
     orderItem: { updateMany: jest.fn() },
@@ -268,6 +274,16 @@ describe('ApplyBillDiscountService', () => {
       service.execute(AUTH, BRANCH, BILL, 'key-123456789', dto(), META),
     ).rejects.toMatchObject({
       response: { code: 'DISCOUNT_BILL_HAS_REFUNDS' },
+    });
+  });
+
+  it('rejects while a terminal charge is active on the bill', async () => {
+    const { service } = build({ activeTerminalCharge: { status: 'SENT' } });
+
+    await expect(
+      service.execute(AUTH, BRANCH, BILL, 'key-123456789', dto(), META),
+    ).rejects.toMatchObject({
+      response: { code: 'BILL_HAS_ACTIVE_CHARGE' },
     });
   });
 

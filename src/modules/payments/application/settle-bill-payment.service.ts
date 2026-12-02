@@ -3,18 +3,17 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
 } from '@nestjs/common';
-import {
-  BillStatus,
-  PaymentAttemptStatus,
-  type PaymentMethod,
-  Prisma,
-} from '@prisma/client';
+import { BillStatus, type PaymentMethod, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
+import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import {
   ChargePaymentService,
   type ChargePaymentCheckout,
+  type ChargePaymentResult,
 } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -30,7 +29,12 @@ import {
   assertNoPaymentInReview,
   holdPendingCharge,
 } from './hold-pending-charge';
+import {
+  mapPaymentTransactionError,
+  releaseFailedAttempt,
+} from './release-failed-attempt';
 import { requireSettledCharge } from './require-settled-charge';
+import { reservePaymentAttempt } from './reserve-payment-attempt';
 import type { PaymentChannel } from '../domain/payment-channel';
 import type { PaymentResultResponseDto } from '../presentation/http/dto/payments.dto';
 
@@ -54,6 +58,8 @@ export type PaymentCollector = {
 
 @Injectable()
 export class SettleBillPaymentService {
+  private readonly logger = new Logger(SettleBillPaymentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(OFFLINE_PAYMENT_RECORDER)
@@ -86,80 +92,100 @@ export class SettleBillPaymentService {
     }
 
     if (amount.gt(bill.remainingAmount)) {
-      throw new BadRequestException(
-        'El monto pagado supera el saldo pendiente de la cuenta.',
-      );
+      throw new ConflictException({
+        message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+        remainingAmount: bill.remainingAmount.toString(),
+      });
     }
 
     await assertNoPaymentInReview(this.prisma, bill.id);
 
     const paidAmount = amount.add(tipDelta);
 
-    const attempt = await this.prisma.paymentAttempt.create({
-      data: {
-        billId: bill.id,
-        amount: paidAmount,
-        tipAmount: tipDelta,
-        provider: this.offlinePaymentRecorder.providerName,
-        status: PaymentAttemptStatus.PENDING,
-      },
-    });
-
-    const charge = await this.chargePaymentService.execute({
-      channel,
-      restaurantId: bill.restaurantId,
-      attemptId: attempt.id,
+    const attempt = await reservePaymentAttempt(this.prisma, {
+      billId: bill.id,
       amount: paidAmount,
       tipAmount: tipDelta,
-      currency: bill.currency,
-      description: `Pago de cuenta ${bill.id}`,
-      checkout,
+      provider: this.offlinePaymentRecorder.providerName,
+      principalAmount: amount,
     });
 
-    if (charge.kind === 'PENDING') {
-      await holdPendingCharge(this.prisma, attempt.id, charge);
-    }
+    let charge: ChargePaymentResult | undefined;
 
-    const chargeResult = requireSettledCharge(charge);
-
-    if (!chargeResult.approved) {
-      await this.failPaymentService.execute(this.prisma, {
+    try {
+      charge = await this.chargePaymentService.execute({
+        channel,
+        restaurantId: bill.restaurantId,
         attemptId: attempt.id,
-        providerReference: chargeResult.providerReference,
-        failureReason:
-          chargeResult.failureReason ?? 'Pago rechazado por el proveedor.',
-      });
-
-      throw new ConflictException(
-        'El pago fue rechazado por el proveedor. Puedes reintentarlo.',
-      );
-    }
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const payment = await this.finalizePaymentService.execute(tx, {
-        attemptId: attempt.id,
-        billId: bill.id,
         amount: paidAmount,
-        currency: bill.currency,
-        provider: chargeResult.providerName,
-        providerReference: chargeResult.providerReference,
         tipAmount: tipDelta,
-        method: collector?.method ?? chargeResult.paymentMethod,
-        staffUserId: collector?.staffUserId,
-        source: collector?.source ?? PaymentSource.WEB_QR,
-        gatewayMeta: chargeResult.gatewayMeta,
+        currency: bill.currency,
+        description: `Pago de cuenta ${bill.id}`,
+        checkout,
       });
 
-      const billAfterPayment = await applyPaymentToBill(
-        tx,
-        bill.id,
-        paidAmount,
-        tipDelta,
-      );
+      if (charge.kind === 'PENDING') {
+        await holdPendingCharge(this.prisma, attempt.id, charge);
+      }
 
-      return { payment, billAfterPayment };
-    });
+      const chargeResult = requireSettledCharge(charge);
 
-    return mapPaymentResult(result.payment, result.billAfterPayment, null);
+      if (!chargeResult.approved) {
+        await this.failPaymentService.execute(this.prisma, {
+          attemptId: attempt.id,
+          providerReference: chargeResult.providerReference,
+          failureReason:
+            chargeResult.failureReason ?? 'Pago rechazado por el proveedor.',
+        });
+
+        throw new ConflictException({
+          message:
+            'El pago fue rechazado por el proveedor. Puedes reintentarlo.',
+          code: 'PAYMENT_REJECTED',
+        });
+      }
+
+      const result = await this.prisma.$transaction(async (tx) => {
+        await lockBill(tx, bill.id);
+        await assertNoActiveTerminalCharge(tx, bill.id);
+
+        const payment = await this.finalizePaymentService.execute(tx, {
+          attemptId: attempt.id,
+          billId: bill.id,
+          amount: paidAmount,
+          currency: bill.currency,
+          provider: chargeResult.providerName,
+          providerReference: chargeResult.providerReference,
+          tipAmount: tipDelta,
+          method: collector?.method ?? chargeResult.paymentMethod,
+          staffUserId: collector?.staffUserId,
+          source: collector?.source ?? PaymentSource.WEB_QR,
+          gatewayMeta: chargeResult.gatewayMeta,
+        });
+
+        const billAfterPayment = await applyPaymentToBill(
+          tx,
+          bill.id,
+          paidAmount,
+          tipDelta,
+        );
+
+        return { payment, billAfterPayment };
+      });
+
+      return mapPaymentResult(result.payment, result.billAfterPayment, null);
+    } catch (error) {
+      await releaseFailedAttempt(this.prisma, {
+        attemptId: attempt.id,
+        offlineProvider: this.offlinePaymentRecorder.providerName,
+        checkout,
+        charge,
+        error,
+        logger: this.logger,
+      });
+
+      throw mapPaymentTransactionError(error);
+    }
   }
 }

@@ -9,6 +9,20 @@ import type { FinalizePaymentService } from './finalize-payment.service';
 import { PayQrOrderService } from './pay-qr-order.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('./reserve-payment-attempt', () => ({
+  reservePaymentAttempt: jest.fn(
+    (
+      client: { paymentAttempt: { create: (args: unknown) => unknown } },
+      input: unknown,
+    ) => client.paymentAttempt.create({ data: input }),
+  ),
+}));
+jest.mock('./assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../../orders/application/apply-order-charge-to-bill', () => ({
   applyOrderChargeToBill: jest.fn().mockResolvedValue(undefined),
   computeOrderChargeDelta: jest
@@ -64,6 +78,7 @@ describe('PayQrOrderService order created event', () => {
     order: { findUnique: orderFindUniqueMock },
     paymentAttempt: {
       create: jest.fn().mockResolvedValue({ id: 'attempt-1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;

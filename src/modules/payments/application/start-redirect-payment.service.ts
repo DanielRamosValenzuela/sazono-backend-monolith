@@ -18,6 +18,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { computeOrderChargeDelta } from '../../orders/application/apply-order-charge-to-bill';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { assertNever } from '../domain/assert-never';
+import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { FailPaymentService } from './fail-payment.service';
 import {
   PAYMENT_GATEWAY_RESOLVER,
@@ -124,6 +125,8 @@ export class StartRedirectPaymentService {
       order.branch.restaurantId,
       dto.provider,
     );
+
+    await assertNoActiveTerminalCharge(this.prisma, order.billId);
 
     const attempt = await this.prisma.paymentAttempt.create({
       data: {
@@ -236,12 +239,23 @@ export class StartRedirectPaymentService {
       );
     }
 
+    if (allocationRemaining.gt(bill.remainingAmount)) {
+      throw new ConflictException({
+        message:
+          'La cuenta cambió desde que se creó la división. Pide un nuevo enlace de pago al personal.',
+        code: 'SPLIT_OUT_OF_SYNC',
+        remainingAmount: bill.remainingAmount.toString(),
+      });
+    }
+
     const paidAmount = allocationRemaining.add(tipDelta);
     const currency = bill.branch.restaurant.currency;
     const resolvedGateway = await this.resolveRedirectGateway(
       bill.branch.restaurantId,
       dto.provider,
     );
+
+    await assertNoActiveTerminalCharge(this.prisma, bill.id);
 
     const attempt = await this.prisma.paymentAttempt.create({
       data: {
@@ -283,9 +297,11 @@ export class StartRedirectPaymentService {
     const tipDelta = this.parseTipAmount(dto.tipAmount);
 
     if (amount.gt(bill.remainingAmount)) {
-      throw new BadRequestException(
-        'El monto pagado supera el saldo pendiente de la cuenta.',
-      );
+      throw new ConflictException({
+        message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+        remainingAmount: bill.remainingAmount.toString(),
+      });
     }
 
     const paidAmount = amount.add(tipDelta);
@@ -293,6 +309,8 @@ export class StartRedirectPaymentService {
       bill.restaurantId,
       dto.provider,
     );
+
+    await assertNoActiveTerminalCharge(this.prisma, bill.id);
 
     const attempt = await this.prisma.paymentAttempt.create({
       data: {

@@ -13,10 +13,22 @@ import { ChargePaymentService } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import { FinalizePaymentService } from './finalize-payment.service';
 import { PayQrOrderService } from './pay-qr-order.service';
+import { reservePaymentAttempt } from './reserve-payment-attempt';
 import type { MercadoPagoConfigService } from '../infrastructure/mercado-pago/mercado-pago-config.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolver.port';
 
+jest.mock('./reserve-payment-attempt', () => ({
+  reservePaymentAttempt: jest.fn(
+    (
+      client: { paymentAttempt: { create: (args: unknown) => unknown } },
+      input: unknown,
+    ) => client.paymentAttempt.create({ data: input }),
+  ),
+}));
+jest.mock('./assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
 }));
@@ -392,6 +404,55 @@ describe('PayQrOrderService', () => {
     await expect(
       service.execute('qr-token-1', 'order-1', {}),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('does not charge when another payment is already in flight for the order', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+    jest.mocked(reservePaymentAttempt).mockRejectedValueOnce(
+      new ConflictException({
+        message: 'Ya hay un pago en curso para esta cuenta.',
+        code: 'PAYMENT_IN_PROGRESS',
+      }),
+    );
+    const chargeSpy = jest.spyOn(chargePaymentService, 'execute');
+
+    await expect(
+      service.execute('qr-token-1', 'order-1', {}),
+    ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_PROGRESS' } });
+
+    expect(chargeSpy).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('fails the offline attempt when the order claim loses the race', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+    attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+    attemptUpdateMock.mockResolvedValue({ count: 1 });
+    recordMock.mockResolvedValue({ providerReference: 'manual-ref-1' });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        }),
+    );
+
+    await expect(
+      service.execute('qr-token-1', 'order-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(attemptUpdateMock).toHaveBeenCalledWith({
+      where: {
+        id: 'attempt-1',
+        status: PaymentAttemptStatus.PENDING,
+        provider: 'MANUAL',
+      },
+      data: {
+        status: PaymentAttemptStatus.FAILED,
+        failureReason: 'La orden ya fue pagada o cancelada.',
+      },
+    });
   });
 
   it('rejects paying an order that is not awaiting payment', async () => {
