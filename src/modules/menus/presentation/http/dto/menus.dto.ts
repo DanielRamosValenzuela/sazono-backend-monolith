@@ -33,6 +33,7 @@ const PRICE_MESSAGE =
   'El precio debe ser un número entero en pesos (CLP), sin decimales ni signo, de hasta 9 dígitos.';
 const PRICE_DELTA_MESSAGE =
   'El costo adicional debe ser un número entero en pesos (CLP), sin decimales, de hasta 9 dígitos.';
+const NAME_EMPTY_MESSAGE = 'El nombre no puede estar vacío.';
 const MAX_SORT_ORDER = 100_000;
 const MAX_SELECT = 50;
 
@@ -44,7 +45,7 @@ function TrimmedName(maxLength: number): PropertyDecorator {
   return applyDecorators(
     Transform(trimString),
     IsString(),
-    IsNotEmpty(),
+    IsNotEmpty({ message: NAME_EMPTY_MESSAGE }),
     MaxLength(maxLength),
   );
 }
