@@ -1,5 +1,10 @@
-﻿import { ForbiddenException } from '@nestjs/common';
-import { Role, StaffUserStatus } from '@prisma/client';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
+import { Prisma, Role, StaffUserStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { CreateStaffUserService } from './create-staff-user.service';
@@ -302,5 +307,123 @@ describe('CreateStaffUserService', () => {
         },
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('provider and race failures', () => {
+    const authUser = {
+      sub: 'auth-admin',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+    };
+    const dto = {
+      email: 'nueva@sazonodemo.cl',
+      password: 'Temporal123!',
+      firstName: 'Nueva',
+      lastName: 'Persona',
+      branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+    };
+
+    beforeEach(() => {
+      getStaffContextMock.mockResolvedValue({
+        staffUserId: 'staff-admin-1',
+        restaurantId: 'restaurant-1',
+        adminBranchIds: new Set(['branch-1']),
+      });
+      branchFindManyMock.mockResolvedValue([
+        { id: 'branch-1', name: 'Providencia' },
+      ]);
+      findUserByEmailMock.mockResolvedValue(null);
+      staffFindFirstMock.mockResolvedValue(null);
+      deleteUserMock.mockResolvedValue(undefined);
+    });
+
+    it('answers 409 and never deletes anything when the provider reports the email as taken by a concurrent request', async () => {
+      createUserMock.mockRejectedValue({ status: 422, code: 'email_exists' });
+
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(deleteUserMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 with a readable message for a password the provider rejects', async () => {
+      createUserMock.mockRejectedValue({ status: 422, code: 'weak_password' });
+
+      const error = await service
+        .execute(authUser, dto)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toContain('contraseña');
+    });
+
+    it('answers 400 for any other provider 4xx and rethrows provider outages', async () => {
+      createUserMock.mockRejectedValueOnce({
+        status: 400,
+        code: 'email_address_invalid',
+      });
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      const outage = { status: 503, message: 'upstream' };
+      createUserMock.mockRejectedValueOnce(outage);
+      await expect(service.execute(authUser, dto)).rejects.toBe(outage);
+    });
+
+    it('answers 409 and removes the identity it created when the profile insert loses a unique race', async () => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-new',
+        email: 'nueva@sazonodemo.cl',
+      });
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('duplicate', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(deleteUserMock).toHaveBeenCalledWith('auth-new');
+    });
+
+    it('keeps the original error when rolling back the created identity fails too', async () => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-new',
+        email: 'nueva@sazonodemo.cl',
+      });
+      const original = new Error('db down');
+      transactionMock.mockRejectedValue(original);
+      deleteUserMock.mockRejectedValue(new Error('supabase down'));
+      const logSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(service.execute(authUser, dto)).rejects.toBe(original);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      logSpy.mockRestore();
+    });
+
+    it('answers 409 for a linked identity that loses the unique race and deletes nothing', async () => {
+      findUserByEmailMock.mockResolvedValue({
+        authUserId: 'auth-winner',
+        email: 'nueva@sazonodemo.cl',
+      });
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('duplicate', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(deleteUserMock).not.toHaveBeenCalled();
+    });
   });
 });
