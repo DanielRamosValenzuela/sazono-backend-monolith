@@ -34,6 +34,22 @@ const methods = [
 const range = { first_number: 10, last_number: 12, bills: 3 };
 
 describe('daily Z builders', () => {
+  it('reports the money collected on bills that are not closed apart from the document count', () => {
+    const sales = buildDailyZSales(methods, {
+      ...range,
+      partial_bills: 2,
+      partial_amount: 7000,
+    });
+
+    expect(sales.documents.count).toBe(3);
+    expect(sales.total).toBe('35700');
+    expect(sales.partialCollections).toEqual({ bills: 2, amount: '7000' });
+    expect(buildDailyZSales(methods, range).partialCollections).toEqual({
+      bills: 0,
+      amount: '0',
+    });
+  });
+
   it('splits consumption into net and vat and keeps tips apart', () => {
     const sales = buildDailyZSales(methods, range);
 

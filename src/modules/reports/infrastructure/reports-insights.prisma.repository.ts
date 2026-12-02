@@ -165,7 +165,7 @@ export class ReportsInsightsPrismaRepository {
         SELECT
           COALESCE(p.method::text, ${UNCLASSIFIED_METHOD}::text) AS method,
           COUNT(*)::int AS payments,
-          COUNT(DISTINCT e.id)::int AS bills,
+          COUNT(DISTINCT e.id) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
           COALESCE(SUM(p.amount - p.tip_amount), 0) AS amount,
           COALESCE(SUM(p.tip_amount), 0) AS tip,
           0::numeric AS refunded
@@ -203,8 +203,8 @@ export class ReportsInsightsPrismaRepository {
       FROM (
         SELECT
           w.waiter_id::text AS staff_id,
-          COUNT(*)::int AS bills,
-          COALESCE(SUM(w.guest_count), 0)::int AS guests,
+          COUNT(*) FILTER (WHERE w.bill_status = 'PAID')::int AS bills,
+          COALESCE(SUM(w.guest_count) FILTER (WHERE w.bill_status = 'PAID'), 0)::int AS guests,
           COALESCE(SUM(w.total), 0) AS amount,
           COALESCE(SUM(w.tip), 0) AS tip,
           0::numeric AS refunded
@@ -243,14 +243,15 @@ export class ReportsInsightsPrismaRepository {
         SELECT
           per.staff_id::text AS staff_id,
           per.online,
-          COUNT(*)::int AS bills,
-          COALESCE(SUM(per.guest_count), 0)::int AS guests,
+          COUNT(*) FILTER (WHERE per.bill_status = 'PAID')::int AS bills,
+          COALESCE(SUM(per.guest_count) FILTER (WHERE per.bill_status = 'PAID'), 0)::int AS guests,
           COALESCE(SUM(per.amount), 0) AS amount,
           COALESCE(SUM(per.tip), 0) AS tip,
           0::numeric AS refunded
         FROM (
           SELECT
             e.id,
+            e.bill_status,
             e.guest_count,
             p.staff_user_id AS staff_id,
             (p.staff_user_id IS NULL AND p.source = 'WEB_QR') AS online,
@@ -258,7 +259,7 @@ export class ReportsInsightsPrismaRepository {
             SUM(p.tip_amount) AS tip
           FROM (${eligibleBillsSql(filter)}) e
           JOIN payments p ON p.bill_id = e.id AND ${paidPaymentConditionSql(filter)}
-          GROUP BY e.id, e.guest_count, p.staff_user_id, (p.staff_user_id IS NULL AND p.source = 'WEB_QR')
+          GROUP BY e.id, e.bill_status, e.guest_count, p.staff_user_id, (p.staff_user_id IS NULL AND p.source = 'WEB_QR')
         ) per
         GROUP BY per.staff_id, per.online
         UNION ALL
@@ -294,8 +295,8 @@ export class ReportsInsightsPrismaRepository {
         SELECT
           EXTRACT(ISODOW FROM x.local_at)::int AS weekday,
           EXTRACT(HOUR FROM x.local_at)::int AS hour,
-          COUNT(*)::int AS bills,
-          COALESCE(SUM(e.guest_count), 0)::int AS guests,
+          COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
+          COALESCE(SUM(e.guest_count) FILTER (WHERE e.bill_status = 'PAID'), 0)::int AS guests,
           COALESCE(SUM(e.total), 0) AS amount,
           COALESCE(SUM(e.tip), 0) AS tip,
           0::numeric AS refunded
@@ -341,8 +342,8 @@ export class ReportsInsightsPrismaRepository {
       FROM (
         SELECT
           to_char(e.closed_at AT TIME ZONE ${filter.timeZone}::text, ${format}::text) AS bucket,
-          COUNT(*)::int AS bills,
-          COALESCE(SUM(e.guest_count), 0)::int AS guests,
+          COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
+          COALESCE(SUM(e.guest_count) FILTER (WHERE e.bill_status = 'PAID'), 0)::int AS guests,
           COALESCE(SUM(e.total), 0) AS amount,
           COALESCE(SUM(e.tip), 0) AS tip,
           0::numeric AS refunded
@@ -378,7 +379,7 @@ export class ReportsInsightsPrismaRepository {
         SELECT
           w.waiter_id::text AS staff_id,
           ${localDaySql(Prisma.sql`w.closed_at`, filter.timeZone)} AS day,
-          COUNT(*)::int AS bills,
+          COUNT(*) FILTER (WHERE w.bill_status = 'PAID')::int AS bills,
           COALESCE(SUM(w.total), 0) AS sales,
           COALESCE(SUM(w.tip), 0) AS tip,
           0::numeric AS returned
@@ -515,9 +516,9 @@ export class ReportsInsightsPrismaRepository {
   async findKpiTotals(filter: BillFilter): Promise<KpiTotalsRecord> {
     const rows = await this.prisma.$queryRaw<KpiTotalsRecord[]>(Prisma.sql`
       SELECT
-        COUNT(*)::int AS bills,
-        (COUNT(*) FILTER (WHERE NOT t.is_virtual))::int AS table_bills,
-        COALESCE(SUM(e.guest_count), 0)::int AS guests,
+        (COUNT(*) FILTER (WHERE e.bill_status = 'PAID'))::int AS bills,
+        (COUNT(*) FILTER (WHERE e.bill_status = 'PAID' AND NOT t.is_virtual))::int AS table_bills,
+        COALESCE(SUM(e.guest_count) FILTER (WHERE e.bill_status = 'PAID'), 0)::int AS guests,
         COALESCE(SUM(e.total), 0) AS gross,
         COALESCE(SUM(e.tip), 0) AS tip,
         (SELECT COALESCE(SUM(x.consumption), 0) FROM (${periodRefundsSql(filter)}) x) AS refunded

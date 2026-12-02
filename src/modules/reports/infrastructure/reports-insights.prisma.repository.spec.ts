@@ -79,9 +79,32 @@ describe('ReportsInsightsPrismaRepository', () => {
     const query = await last(() => repository.findCashierBreakdown(filter));
     const flat = query.sql.replace(/\s+/g, ' ');
 
-    expect(flat).toContain('GROUP BY e.id, e.guest_count, p.staff_user_id');
+    expect(flat).toContain(
+      'GROUP BY e.id, e.bill_status, e.guest_count, p.staff_user_id',
+    );
     expect(flat).toContain("p.source = 'WEB_QR'");
   });
+
+  it.each([
+    ['method', () => repository.findMethodBreakdown(filter)],
+    ['waiter', () => repository.findWaiterBreakdown(filter)],
+    ['cashier', () => repository.findCashierBreakdown(filter)],
+    ['hour', () => repository.findHourWeekday(filter)],
+    ['day', () => repository.findPeriodBuckets(filter, 'day')],
+    ['tips', () => repository.findTipsByWaiterDay(filter)],
+    ['kpi', () => repository.findKpiTotals(filter)],
+  ])(
+    'counts only closed bills in the %s report while the collected money keeps every bill',
+    async (_name, run) => {
+      const query = await last(run);
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toMatch(
+        /COUNT\((DISTINCT )?(e\.id|\*)\) FILTER \(WHERE [a-z]+\.bill_status = 'PAID'/,
+      );
+      expect(flat).not.toMatch(/SUM\([a-z]+\.(total|amount|tip)\) FILTER/);
+    },
+  );
 
   it('buckets in the restaurant timezone with ISO weekdays and never inlines the zone', async () => {
     const heat = await last(() => repository.findHourWeekday(filter));

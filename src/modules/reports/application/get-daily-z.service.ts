@@ -59,6 +59,7 @@ export type DailyZSales = {
     firstNumber: number | null;
     lastNumber: number | null;
   };
+  partialCollections: { bills: number; amount: string };
   netAmount: string;
   exemptAmount: string;
   vatAmount: string;
@@ -134,6 +135,10 @@ export function buildDailyZSales(
       count: range.bills,
       firstNumber: range.first_number,
       lastNumber: range.last_number,
+    },
+    partialCollections: {
+      bills: range.partial_bills ?? 0,
+      amount: money(range.partial_amount ?? 0),
     },
     netAmount: money(vat.netAmount),
     exemptAmount: money(vat.exemptAmount),

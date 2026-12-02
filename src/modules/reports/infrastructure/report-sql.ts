@@ -335,6 +335,7 @@ export function eligibleBillsSql(filter: BillFilter): Prisma.Sql {
   return Prisma.sql`
     SELECT
       b.id,
+      b.status::text AS bill_status,
       eff.closed_at,
       agg.total,
       agg.tip,

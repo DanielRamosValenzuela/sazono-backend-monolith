@@ -46,6 +46,34 @@ describe('ReportsPrismaRepository filters', () => {
     queryRawMock.mockReset();
   });
 
+  describe('closed versus partially collected bills', () => {
+    it('exposes the bill status in the eligible bills and in the page rows', async () => {
+      const query = await last(() =>
+        repository.findBillPage(billFilter, null, 51),
+      );
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('b.status::text AS bill_status');
+      expect(flat).toContain('pg.bill_status');
+    });
+
+    it('counts only PAID bills as bills and sums the rest as partial collections without changing the money', async () => {
+      const query = await last(() => repository.findMethodTotals(billFilter));
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain(
+        "COUNT(*) FILTER (WHERE bill_status = 'PAID')::int AS bills",
+      );
+      expect(flat).toContain(
+        "COUNT(*) FILTER (WHERE bill_status <> 'PAID')::int AS partial_bills",
+      );
+      expect(flat).toContain("SUM(total) FILTER (WHERE bill_status <> 'PAID')");
+      expect(flat).toContain(
+        'COALESCE(SUM(p.amount - p.tip_amount), 0) AS consumption',
+      );
+    });
+  });
+
   describe('findBillPage', () => {
     it('orders by closing time descending with a bill id tie-break and no cursor by default', async () => {
       const query = await last(() =>

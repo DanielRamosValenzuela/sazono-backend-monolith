@@ -133,6 +133,7 @@ export type PaymentsPageFilter = PaymentsReportFilter & {
 
 export type BillRowRecord = {
   id: string;
+  bill_status?: string;
   closed_at: Date;
   ticket_number: number | null;
   bill_number?: number | null;
@@ -172,6 +173,8 @@ export type MethodTotalRecord = {
   refunded?: Prisma.Decimal.Value;
   refunded_tip?: Prisma.Decimal.Value;
   bills?: number;
+  partial_bills?: number;
+  partial_amount?: Prisma.Decimal.Value;
   discounts?: Prisma.Decimal.Value;
 };
 
@@ -420,6 +423,7 @@ export class ReportsPrismaRepository {
     return this.prisma.$queryRaw<BillPageRecord[]>(Prisma.sql`
       SELECT
         pg.id::text AS id,
+        pg.bill_status,
         pg.closed_at,
         pg.ticket_number,
         pg.bill_number,
@@ -472,7 +476,9 @@ export class ReportsPrismaRepository {
     return this.prisma.$queryRaw<MethodTotalRecord[]>(Prisma.sql`
       WITH e AS (${eligibleBillsSql(filter)}),
       bill_count AS (
-        SELECT COUNT(*)::int AS bills,
+        SELECT COUNT(*) FILTER (WHERE bill_status = 'PAID')::int AS bills,
+               COUNT(*) FILTER (WHERE bill_status <> 'PAID')::int AS partial_bills,
+               COALESCE(SUM(total) FILTER (WHERE bill_status <> 'PAID'), 0) AS partial_amount,
                COALESCE(SUM(discount_amount), 0) AS discounts
         FROM e
       )
@@ -484,6 +490,8 @@ export class ReportsPrismaRepository {
         COALESCE(SUM(rf.consumption), 0) AS refunded,
         COALESCE(SUM(rf.tip), 0) AS refunded_tip,
         (SELECT bills FROM bill_count) AS bills,
+        (SELECT partial_bills FROM bill_count) AS partial_bills,
+        (SELECT partial_amount FROM bill_count) AS partial_amount,
         (SELECT discounts FROM bill_count) AS discounts
       FROM e
       JOIN payments p ON p.bill_id = e.id AND ${paidPaymentConditionSql(filter)}

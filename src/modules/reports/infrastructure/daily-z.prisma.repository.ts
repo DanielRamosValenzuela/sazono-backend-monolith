@@ -11,6 +11,8 @@ export type DailyZDocumentRangeRecord = {
   first_number: number | null;
   last_number: number | null;
   bills: number;
+  partial_bills?: number;
+  partial_amount?: Prisma.Decimal.Value;
 };
 
 export type DailyZRefundRecord = {
@@ -79,14 +81,24 @@ export class DailyZPrismaRepository {
     const rows = await this.prisma.$queryRaw<DailyZDocumentRangeRecord[]>(
       Prisma.sql`
         SELECT
-          MIN(e.bill_number)::int AS first_number,
-          MAX(e.bill_number)::int AS last_number,
-          COUNT(*)::int AS bills
+          MIN(e.bill_number) FILTER (WHERE e.bill_status = 'PAID')::int AS first_number,
+          MAX(e.bill_number) FILTER (WHERE e.bill_status = 'PAID')::int AS last_number,
+          COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
+          COUNT(*) FILTER (WHERE e.bill_status <> 'PAID')::int AS partial_bills,
+          COALESCE(SUM(e.total) FILTER (WHERE e.bill_status <> 'PAID'), 0) AS partial_amount
         FROM (${eligibleBillsSql(filter)}) e
       `,
     );
 
-    return rows[0] ?? { first_number: null, last_number: null, bills: 0 };
+    return (
+      rows[0] ?? {
+        first_number: null,
+        last_number: null,
+        bills: 0,
+        partial_bills: 0,
+        partial_amount: 0,
+      }
+    );
   }
 
   async findDiscountTotals(filter: BillFilter): Promise<DailyZDiscountRecord> {
