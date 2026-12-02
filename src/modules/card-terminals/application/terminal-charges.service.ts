@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import {
   BillStatus,
+  PaymentAttemptStatus,
   PaymentMethod,
   Prisma,
   Role,
@@ -15,6 +16,8 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
+import { PAYMENT_DUPLICATE_WINDOW_MS } from '../../payments/application/reserve-payment-attempt';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   ACTIVE_CHARGE_STATUSES,
@@ -61,6 +64,49 @@ export class TerminalChargesService {
     private readonly advance: AdvanceTerminalChargeService,
     private readonly config: CardTerminalsConfigService,
   ) {}
+
+  private async assertBillStillChargeable(
+    tx: Prisma.TransactionClient,
+    billId: string,
+    amount: Prisma.Decimal,
+  ): Promise<void> {
+    const bill = await tx.bill.findUnique({
+      where: { id: billId },
+      select: { status: true, remainingAmount: true },
+    });
+
+    if (!bill || !PAYABLE.includes(bill.status)) {
+      throw new ConflictException(
+        'La cuenta indicada no admite pagos en su estado actual.',
+      );
+    }
+
+    if (amount.gt(bill.remainingAmount)) {
+      throw new ConflictException({
+        message: 'El monto a cobrar supera el saldo pendiente de la cuenta.',
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+        remainingAmount: bill.remainingAmount.toString(),
+      });
+    }
+
+    const inFlight = await tx.paymentAttempt.findFirst({
+      where: {
+        billId,
+        status: PaymentAttemptStatus.PENDING,
+        providerReference: null,
+        createdAt: { gte: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS) },
+      },
+      select: { id: true },
+    });
+
+    if (inFlight) {
+      throw new ConflictException({
+        message:
+          'Se está registrando otro pago en esta cuenta. Espera unos segundos y reintenta el cobro.',
+        code: 'PAYMENT_IN_PROGRESS',
+      });
+    }
+  }
 
   async create(
     authUser: JwtPayload,
@@ -137,18 +183,23 @@ export class TerminalChargesService {
     let created: { id: string };
 
     try {
-      created = await this.prisma.terminalCharge.create({
-        data: {
-          branchId,
-          billId: bill.id,
-          terminalId: terminal.id,
-          idempotencyKey,
-          amount,
-          tipAmount: tip,
-          currency: bill.branch.restaurant.currency,
-          requestedByStaffId: context.staffUserId,
-        },
-        select: { id: true },
+      created = await this.prisma.$transaction(async (tx) => {
+        await lockBill(tx, bill.id);
+        await this.assertBillStillChargeable(tx, bill.id, amount);
+
+        return tx.terminalCharge.create({
+          data: {
+            branchId,
+            billId: bill.id,
+            terminalId: terminal.id,
+            idempotencyKey,
+            amount,
+            tipAmount: tip,
+            currency: bill.branch.restaurant.currency,
+            requestedByStaffId: context.staffUserId,
+          },
+          select: { id: true },
+        });
       });
     } catch (error) {
       if (!isUniqueViolation(error)) {

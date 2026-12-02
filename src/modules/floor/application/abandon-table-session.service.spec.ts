@@ -4,6 +4,13 @@ import { LoginProfileType } from '../../auth/dto/login.dto';
 import { AbandonTableSessionService } from './abandon-table-session.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../../payments/application/assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
+
 describe('AbandonTableSessionService', () => {
   const tableSessionFindUniqueMock = jest.fn();
   const transactionMock = jest.fn();

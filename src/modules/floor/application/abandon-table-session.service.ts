@@ -10,6 +10,8 @@ import {
   TableStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
+import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -81,6 +83,11 @@ export class AbandonTableSessionService {
 
     const abandonedSession = await this.prisma.$transaction(async (tx) => {
       const closedAt = new Date();
+
+      if (existingSession.bill) {
+        await lockBill(tx, existingSession.bill.id);
+        await assertNoActiveTerminalCharge(tx, existingSession.bill.id);
+      }
 
       const updatedSession = await tx.tableSession.update({
         where: {

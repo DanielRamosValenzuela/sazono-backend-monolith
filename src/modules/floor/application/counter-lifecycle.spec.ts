@@ -7,6 +7,13 @@ import { AbandonStaleCounterSessionsService } from './abandon-stale-counter-sess
 import { AbandonTableSessionService } from './abandon-table-session.service';
 import { CloseTableSessionService } from './close-table-session.service';
 
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../../payments/application/assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
+
 const authUser = {
   sub: 'auth-1',
   profileType: LoginProfileType.STAFF,
