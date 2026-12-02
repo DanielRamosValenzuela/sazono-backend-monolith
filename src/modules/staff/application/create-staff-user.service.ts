@@ -195,11 +195,13 @@ export class CreateStaffUserService {
       return this.toResponse(createdStaffUser, normalizedEmail);
     } catch (error) {
       if (createdAuthUserId) {
-        await this.authProvider.deleteUser(createdAuthUserId).catch((cause) => {
+        try {
+          await this.authProvider.deleteUser(createdAuthUserId);
+        } catch (cause) {
           this.logger.error(
             `No se pudo revertir la identidad ${createdAuthUserId}: ${String(cause)}`,
           );
-        });
+        }
       }
 
       if (
