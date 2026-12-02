@@ -5,9 +5,8 @@ import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapModifierOption } from './menu-mapper';
+import { removeStoredMedia } from './menu-media-storage';
 import type { ModifierOptionResponseDto } from '../presentation/http/dto/menus.dto';
-
-const BUCKET_NAME = 'menu-media';
 
 @Injectable()
 export class RemoveModifierOptionImageService {
@@ -43,9 +42,7 @@ export class RemoveModifierOptionImageService {
       data: { imageUrl: null },
     });
 
-    await this.supabaseService.adminClient.storage
-      .from(BUCKET_NAME)
-      .remove([`modifier-options/${modifierOptionId}/primary`]);
+    await removeStoredMedia(this.supabaseService, [option.imageUrl]);
 
     return mapModifierOption(updated);
   }

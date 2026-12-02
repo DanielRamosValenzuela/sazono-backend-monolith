@@ -9,9 +9,8 @@ import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapMenuItemModifierGroups } from './menu-mapper';
+import { removeUnsharedMenuItemMedia } from './menu-media-storage';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
-
-const BUCKET_NAME = 'menu-media';
 
 @Injectable()
 export class RemoveMenuItemImageService {
@@ -33,6 +32,11 @@ export class RemoveMenuItemImageService {
         menuCategory: {
           include: {
             menu: true,
+          },
+        },
+        media: {
+          select: {
+            url: true,
           },
         },
       },
@@ -60,9 +64,12 @@ export class RemoveMenuItemImageService {
       },
     });
 
-    await this.supabaseService.adminClient.storage
-      .from(BUCKET_NAME)
-      .remove([`menu-items/${menuItemId}/primary`]);
+    await removeUnsharedMenuItemMedia(
+      this.prisma,
+      this.supabaseService,
+      menuItemId,
+      item.media.map((row) => row.url),
+    );
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({
       where: {
