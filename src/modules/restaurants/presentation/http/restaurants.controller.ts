@@ -26,7 +26,11 @@ import {
   BootstrapRestaurantDto,
   BootstrapRestaurantResponseDto,
 } from './dto/bootstrap-restaurant.dto';
-import { RestaurantSummaryResponseDto } from './dto/list-restaurants.dto';
+import {
+  ListRestaurantsQueryDto,
+  PaginatedRestaurantsResponseDto,
+  RestaurantSummaryResponseDto,
+} from './dto/list-restaurants.dto';
 import { PlatformMetricsResponseDto } from './dto/platform-metrics.dto';
 import { RestaurantBySlugResponseDto } from './dto/restaurant-by-slug.dto';
 import { RestaurantDetailResponseDto } from './dto/restaurant-detail.dto';
@@ -87,10 +91,12 @@ export class RestaurantsController {
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiOperation({
     summary:
-      'Lista los restaurantes clientes con sus totales de sucursales y staff.',
+      'Lista los restaurantes clientes con sus totales de sucursales y staff. Sin parametros devuelve un arreglo (maximo 200, mas recientes primero); con q, status, limit u offset devuelve { items, total, limit, offset }.',
   })
-  listRestaurants(): Promise<RestaurantSummaryResponseDto[]> {
-    return this.listRestaurantsService.execute();
+  listRestaurants(
+    @Query() query: ListRestaurantsQueryDto,
+  ): Promise<RestaurantSummaryResponseDto[] | PaginatedRestaurantsResponseDto> {
+    return this.listRestaurantsService.execute(query);
   }
 
   @Get(':restaurantId')

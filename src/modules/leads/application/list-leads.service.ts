@@ -1,17 +1,44 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import type { LeadResponseDto } from '../presentation/http/dto/leads.dto';
+import type {
+  LeadResponseDto,
+  ListLeadsQueryDto,
+  PaginatedLeadsResponseDto,
+} from '../presentation/http/dto/leads.dto';
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
 
 @Injectable()
 export class ListLeadsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute(): Promise<LeadResponseDto[]> {
-    const leads = await this.prisma.lead.findMany({
-      orderBy: [{ createdAt: 'desc' }],
-    });
+  async execute(
+    query: ListLeadsQueryDto = {},
+  ): Promise<LeadResponseDto[] | PaginatedLeadsResponseDto> {
+    const isPaginated =
+      query.q !== undefined ||
+      query.status !== undefined ||
+      query.limit !== undefined ||
+      query.offset !== undefined;
+    const limit = isPaginated
+      ? (query.limit ?? DEFAULT_PAGE_SIZE)
+      : MAX_PAGE_SIZE;
+    const offset = query.offset ?? 0;
+    const where = this.buildWhere(query);
 
-    return leads.map((lead) => ({
+    const [leads, total] = await Promise.all([
+      this.prisma.lead.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        take: limit,
+        skip: offset,
+      }),
+      isPaginated ? this.prisma.lead.count({ where }) : 0,
+    ]);
+
+    const items = leads.map((lead) => ({
       leadId: lead.id,
       name: lead.name,
       email: lead.email,
@@ -22,5 +49,25 @@ export class ListLeadsService {
       status: lead.status,
       createdAt: lead.createdAt.toISOString(),
     }));
+
+    return isPaginated ? { items, total, limit, offset } : items;
+  }
+
+  private buildWhere(query: ListLeadsQueryDto): Prisma.LeadWhereInput {
+    const where: Prisma.LeadWhereInput = {};
+
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    if (query.q) {
+      where.OR = [
+        { name: { contains: query.q, mode: 'insensitive' } },
+        { email: { contains: query.q, mode: 'insensitive' } },
+        { businessName: { contains: query.q, mode: 'insensitive' } },
+      ];
+    }
+
+    return where;
   }
 }
