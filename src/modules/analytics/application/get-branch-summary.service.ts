@@ -2,7 +2,13 @@
 import { Prisma, Role } from '@prisma/client';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAnalyticsPrismaRepository } from '../infrastructure/prisma/branch-analytics.prisma.repository';
+import {
+  buildHierarchyView,
+  type HierarchyNode,
+} from '../../reports/application/hierarchy-tree';
+import { toHierarchyLines } from '../../reports/application/get-sales-by-hierarchy.service';
 import { EMPTY_FILTERS } from '../../reports/application/report-types';
+import { ReportsPrismaRepository } from '../../reports/infrastructure/reports.prisma.repository';
 import {
   ReportsInsightsPrismaRepository,
   type PeriodBucketRecord,
@@ -26,6 +32,7 @@ import {
 const DEFAULT_SERIES_DAYS = 7;
 const DEFAULT_TOP_ITEMS_WINDOW_DAYS = 30;
 const MAX_RANGE_DAYS = 92;
+const TOP_ITEMS_LIMIT = 5;
 
 type ResolvedRange = { start: Date; end: Date };
 
@@ -37,6 +44,7 @@ export class GetBranchSummaryService {
     private readonly branchAccessService: BranchAccessService,
     private readonly branchAnalyticsRepository: BranchAnalyticsPrismaRepository,
     private readonly insightsRepository: ReportsInsightsPrismaRepository,
+    private readonly reportsRepository: ReportsPrismaRepository,
   ) {}
 
   async execute(
@@ -104,11 +112,7 @@ export class GetBranchSummaryService {
         ordersByStatusRange.start,
         ordersByStatusRange.end,
       ),
-      this.branchAnalyticsRepository.findTopItemsInRange(
-        branchId,
-        topItemsRange.start,
-        topItemsRange.end,
-      ),
+      this.findTopItems(branchId, topItemsRange, timeZone),
     ]);
 
     const todayBucket = (todayBuckets ?? seriesBuckets).find(
@@ -137,9 +141,24 @@ export class GetBranchSummaryService {
       topItems: topItems.map((item) => ({
         name: item.name,
         quantity: item.quantity,
-        amount: (item.amount ?? new Prisma.Decimal(0)).toFixed(2),
+        amount: new Prisma.Decimal(item.amount).toFixed(2),
       })),
     };
+  }
+
+  private async findTopItems(
+    branchId: string,
+    range: ResolvedRange,
+    timeZone: string,
+  ): Promise<HierarchyNode[]> {
+    const records = await this.reportsRepository.findHierarchyLines({
+      ...this.billFilter(branchId, range, timeZone),
+      includeModifiers: true,
+    });
+
+    return buildHierarchyView(toHierarchyLines(records), 'item', null)
+      .nodes.filter((node) => node.quantity > 0)
+      .slice(0, TOP_ITEMS_LIMIT);
   }
 
   private billFilter(
