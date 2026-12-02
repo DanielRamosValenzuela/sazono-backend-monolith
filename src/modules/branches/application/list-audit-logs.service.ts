@@ -25,7 +25,7 @@ function decodeCursor(cursor: string): CursorPosition {
   const createdAt = new Date(createdAtRaw ?? '');
 
   if (Number.isNaN(createdAt.getTime()) || !id) {
-    throw new BadRequestException('El cursor indicado no es valido.');
+    throw new BadRequestException('El cursor indicado no es válido.');
   }
 
   return { createdAt, id };

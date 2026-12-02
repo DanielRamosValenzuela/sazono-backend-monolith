@@ -7,6 +7,7 @@ import { OrderCreatedListener } from './application/order-created.listener';
 import { PushNotificationService } from './application/push-notification.service';
 import { RegisterDeviceTokenService } from './application/register-device-token.service';
 import { StationTicketReadyListener } from './application/station-ticket-ready.listener';
+import { TableAssistanceListener } from './application/table-assistance.listener';
 import { UnregisterDeviceTokenService } from './application/unregister-device-token.service';
 import { DeviceTokensController } from './presentation/http/device-tokens.controller';
 
@@ -20,6 +21,7 @@ import { DeviceTokensController } from './presentation/http/device-tokens.contro
     UnregisterDeviceTokenService,
     OrderCreatedListener,
     StationTicketReadyListener,
+    TableAssistanceListener,
     JwtAuthGuard,
     ProfileTypeGuard,
   ],

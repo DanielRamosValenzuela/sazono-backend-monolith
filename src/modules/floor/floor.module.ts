@@ -21,16 +21,19 @@ import { OpenTableSessionService } from './application/open-table-session.servic
 import { RenameTableZoneService } from './application/rename-table-zone.service';
 import { SetTableZoneService } from './application/set-table-zone.service';
 import { SetZoneStaffService } from './application/set-zone-staff.service';
+import { TableAssistanceService } from './application/table-assistance.service';
 import { AbandonStaleCounterSessionsService } from './application/abandon-stale-counter-sessions.service';
 import { AbandonStaleCounterSessionsScheduler } from './infrastructure/abandon-stale-counter-sessions.scheduler';
+import { QrAssistanceController } from './presentation/http/qr-assistance.controller';
 import { FloorController } from './presentation/http/floor.controller';
 
 @Module({
   imports: [AuthModule, AuditModule],
-  controllers: [FloorController],
+  controllers: [FloorController, QrAssistanceController],
   providers: [
     CreateTableService,
     ListTablesService,
+    TableAssistanceService,
     OpenTableSessionService,
     GetCurrentTableSessionService,
     CloseTableSessionService,
