@@ -31,6 +31,7 @@ const DEFER_REFERENCE_MS = 60_000;
 const MAX_ERROR_LENGTH = 500;
 const RECONCILE_BATCH = 50;
 const STUCK_ALERT_COOLDOWN_MS = 60 * 60 * 1000;
+const REFERENCE_NOT_ISSUED_CODE = 'REFERENCE_NOT_ISSUED';
 
 type DocumentWithReference = TaxDocument & {
   referenceDocument: {
@@ -386,10 +387,35 @@ export class TaxDocumentWorkerService {
       return 'HANDLED';
     }
 
+    if (reference.status === TaxDocumentStatus.VOIDED) {
+      const replacement = await this.prisma.taxDocument.findFirst({
+        where: {
+          billId: doc.billId,
+          type: TaxDocumentType.BOLETA_AFECTA,
+          status: {
+            in: [TaxDocumentStatus.PENDING, TaxDocumentStatus.ISSUED],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+
+      if (replacement) {
+        await this.prisma.taxDocument.updateMany({
+          where: { id: doc.id, status: TaxDocumentStatus.PENDING },
+          data: {
+            referenceDocumentId: replacement.id,
+            nextAttemptAt: new Date(),
+          },
+        });
+        return 'HANDLED';
+      }
+    }
+
     await this.reject(
       doc,
       attempts,
-      'REFERENCE_NOT_ISSUED',
+      REFERENCE_NOT_ISSUED_CODE,
       'La boleta de referencia no fue emitida, no se puede emitir la nota de credito.',
     );
     return 'HANDLED';
@@ -610,6 +636,24 @@ export class TaxDocumentWorkerService {
 
         if (doc.type === TaxDocumentType.NOTA_CREDITO && doc.refundId) {
           await this.refundSync.markIssued(doc.refundId, folio, tx);
+        }
+
+        if (doc.type !== TaxDocumentType.NOTA_CREDITO) {
+          await tx.taxDocument.updateMany({
+            where: {
+              referenceDocumentId: doc.id,
+              type: TaxDocumentType.NOTA_CREDITO,
+              status: TaxDocumentStatus.REJECTED,
+              providerDocId: null,
+              lastError: { startsWith: `[${REFERENCE_NOT_ISSUED_CODE}]` },
+            },
+            data: {
+              status: TaxDocumentStatus.PENDING,
+              attempts: 0,
+              nextAttemptAt: now,
+              lastError: null,
+            },
+          });
         }
 
         return true;

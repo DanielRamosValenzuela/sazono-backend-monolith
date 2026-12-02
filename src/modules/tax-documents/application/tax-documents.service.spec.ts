@@ -540,6 +540,50 @@ describe('TaxDocumentsService.reissue', () => {
     expect(result.id).toBe('td-2');
   });
 
+  it('moves the pending or reference-rejected credit notes of the voided boleta to the new one', async () => {
+    const ctx = buildReissue({
+      status: TaxDocumentStatus.REJECTED,
+      providerDocId: 'tok1',
+      nextAttemptAt: null,
+    });
+
+    await ctx.service.reissue(authUser, 'td-1', meta);
+
+    const calls = ctx.tx.taxDocument.updateMany.mock.calls as unknown as [
+      { where: Record<string, unknown>; data: Record<string, unknown> },
+    ][];
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1][0]).toEqual({
+      where: {
+        referenceDocumentId: 'td-1',
+        type: TaxDocumentType.NOTA_CREDITO,
+        providerDocId: null,
+        OR: [
+          { status: TaxDocumentStatus.PENDING },
+          {
+            status: TaxDocumentStatus.REJECTED,
+            lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+          },
+        ],
+      },
+      data: {
+        referenceDocumentId: 'td-2',
+        status: TaxDocumentStatus.PENDING,
+        attempts: 0,
+        nextAttemptAt: expect.any(Date),
+        lastError: null,
+      },
+    });
+    expect(ctx.audit.record).toHaveBeenCalledWith(
+      ctx.tx,
+      expect.objectContaining({
+        action: 'TAX_DOCUMENT_REISSUED',
+        after: expect.objectContaining({ relinkedCreditNotes: 1 }),
+      }),
+    );
+  });
+
   it('also allows documents parked for dedupe-window review', async () => {
     const ctx = buildReissue({
       lastError: 'REQUIRES_MANUAL_REVIEW_DEDUPE_WINDOW',

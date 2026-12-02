@@ -113,6 +113,7 @@ function build(
     credentials?: boolean;
     maxAttempts?: number;
     markIssuedError?: Error;
+    replacement?: { id: string } | null;
   } = {},
 ) {
   let updateManyCalls = 0;
@@ -124,6 +125,7 @@ function build(
     taxDocument: {
       findUnique: jest.fn().mockResolvedValue(document),
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(options.replacement ?? null),
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn(() => {
         updateManyCalls += 1;
@@ -176,6 +178,8 @@ function build(
 }
 
 type Call = { where: Record<string, unknown>; data: Record<string, unknown> };
+const firstUpdate = (ctx: ReturnType<typeof build>) =>
+  (ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [Call][])[0][0];
 const lastUpdate = (ctx: ReturnType<typeof build>) => {
   const calls = ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [
     Call,
@@ -287,7 +291,7 @@ describe('TaxDocumentWorkerService', () => {
           providerStatus: 'Emitido',
         }),
       });
-      expect(lastUpdate(ctx).data).toMatchObject({
+      expect(firstUpdate(ctx).data).toMatchObject({
         status: TaxDocumentStatus.ISSUED,
         folio: 734085,
         attempts: 1,
@@ -300,6 +304,33 @@ describe('TaxDocumentWorkerService', () => {
         expect.objectContaining({ action: 'TAX_DOCUMENT_ISSUED' }),
       );
       expect(ctx.refundSync.markIssued).not.toHaveBeenCalled();
+    });
+
+    it('requeues only the credit notes rejected because their boleta was not issued yet when the boleta issues', async () => {
+      const ctx = build(doc());
+
+      await ctx.service.processOne('td-1');
+
+      const calls = ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [
+        Call,
+      ][];
+
+      expect(calls).toHaveLength(2);
+      expect(calls[1][0]).toEqual({
+        where: {
+          referenceDocumentId: 'td-1',
+          type: TaxDocumentType.NOTA_CREDITO,
+          status: TaxDocumentStatus.REJECTED,
+          providerDocId: null,
+          lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+        },
+        data: {
+          status: TaxDocumentStatus.PENDING,
+          attempts: 0,
+          nextAttemptAt: NOW,
+          lastError: null,
+        },
+      });
     });
 
     it('syncs the refund credit note status when a credit note is issued', async () => {
@@ -332,6 +363,7 @@ describe('TaxDocumentWorkerService', () => {
         122605,
         expect.anything(),
       );
+      expect(ctx.prisma.taxDocument.updateMany).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -636,7 +668,7 @@ describe('TaxDocumentWorkerService', () => {
       expect(ctx.provider.getStatus).toHaveBeenCalledWith(
         expect.objectContaining({ token: 'tok1' }),
       );
-      expect(lastUpdate(ctx).data).toMatchObject({
+      expect(firstUpdate(ctx).data).toMatchObject({
         status: TaxDocumentStatus.ISSUED,
         folio: 734085,
         attempts: 2,
@@ -691,6 +723,59 @@ describe('TaxDocumentWorkerService', () => {
           folio: null,
           requestSnapshot: boletaSnapshot,
         }),
+      );
+
+      await ctx.service.processOne('td-nc');
+
+      expect(ctx.provider.emit).not.toHaveBeenCalled();
+      expect(lastUpdate(ctx).data).toMatchObject({
+        status: TaxDocumentStatus.REJECTED,
+      });
+      expect(lastUpdate(ctx).data.lastError).toContain('REFERENCE_NOT_ISSUED');
+    });
+
+    it('moves a credit note to the replacement boleta when its boleta was voided and reissued', async () => {
+      const ctx = build(
+        credit({
+          id: 'td-boleta',
+          status: TaxDocumentStatus.VOIDED,
+          folio: null,
+          requestSnapshot: boletaSnapshot,
+        }),
+        { replacement: { id: 'td-boleta-2' } },
+      );
+
+      await ctx.service.processOne('td-nc');
+
+      expect(ctx.prisma.taxDocument.findFirst).toHaveBeenCalledWith({
+        where: {
+          billId: 'bill-1',
+          type: TaxDocumentType.BOLETA_AFECTA,
+          status: {
+            in: [TaxDocumentStatus.PENDING, TaxDocumentStatus.ISSUED],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+      expect(ctx.prisma.taxDocument.updateMany).toHaveBeenCalledTimes(1);
+      expect(firstUpdate(ctx)).toEqual({
+        where: { id: 'td-nc', status: TaxDocumentStatus.PENDING },
+        data: { referenceDocumentId: 'td-boleta-2', nextAttemptAt: NOW },
+      });
+      expect(ctx.provider.emit).not.toHaveBeenCalled();
+      expect(ctx.audit.record).not.toHaveBeenCalled();
+    });
+
+    it('still rejects a credit note whose voided boleta has no replacement', async () => {
+      const ctx = build(
+        credit({
+          id: 'td-boleta',
+          status: TaxDocumentStatus.VOIDED,
+          folio: null,
+          requestSnapshot: boletaSnapshot,
+        }),
+        { replacement: null },
       );
 
       await ctx.service.processOne('td-nc');

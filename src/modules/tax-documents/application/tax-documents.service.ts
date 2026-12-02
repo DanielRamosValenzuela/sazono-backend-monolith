@@ -317,6 +317,28 @@ export class TaxDocumentsService {
         idempotencyKey,
       });
 
+      const relinked = await tx.taxDocument.updateMany({
+        where: {
+          referenceDocumentId: doc.id,
+          type: TaxDocumentType.NOTA_CREDITO,
+          providerDocId: null,
+          OR: [
+            { status: TaxDocumentStatus.PENDING },
+            {
+              status: TaxDocumentStatus.REJECTED,
+              lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+            },
+          ],
+        },
+        data: {
+          referenceDocumentId: created.id,
+          status: TaxDocumentStatus.PENDING,
+          attempts: 0,
+          nextAttemptAt: new Date(),
+          lastError: null,
+        },
+      });
+
       await this.audit.record(tx, {
         restaurantId: doc.restaurantId,
         branchId: doc.branchId,
@@ -326,7 +348,11 @@ export class TaxDocumentsService {
         entityType: 'TaxDocument',
         entityId: doc.id,
         before: { status: doc.status, lastError: doc.lastError },
-        after: { status: TaxDocumentStatus.VOIDED, newDocumentId: created.id },
+        after: {
+          status: TaxDocumentStatus.VOIDED,
+          newDocumentId: created.id,
+          relinkedCreditNotes: relinked.count,
+        },
         ip: meta.ip,
         userAgent: meta.userAgent,
       });
