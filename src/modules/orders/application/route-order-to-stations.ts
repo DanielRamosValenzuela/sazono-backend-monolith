@@ -1,5 +1,5 @@
+import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
-import { enqueueStationTicketPrints } from '../../printing/application/enqueue-station-ticket-print';
 
 export type RoutableOrderItem = {
   orderItemId: string;
@@ -10,7 +10,7 @@ export async function routeOrderToStations(
   tx: Prisma.TransactionClient,
   order: { id: string; branchId: string },
   orderItems: RoutableOrderItem[],
-): Promise<void> {
+): Promise<string[]> {
   const itemsByStation = new Map<string, RoutableOrderItem[]>();
 
   for (const item of orderItems) {
@@ -20,26 +20,36 @@ export async function routeOrderToStations(
   }
 
   const sentAt = new Date();
-  const ticketIds: Array<string | undefined> = [];
+  const baseTime = sentAt.getTime();
+  const tickets = [...itemsByStation].map(
+    ([preparationStationId, stationItems]) => ({
+      id: randomUUID(),
+      preparationStationId,
+      stationItems,
+    }),
+  );
+  let itemIndex = 0;
 
-  for (const [preparationStationId, stationItems] of itemsByStation) {
-    const ticket = await tx.stationTicket.create({
-      data: {
-        orderId: order.id,
-        branchId: order.branchId,
-        preparationStationId,
-        sentAt,
-        stationTicketItems: {
-          create: stationItems.map((item) => ({
-            orderItemId: item.orderItemId,
-            quantity: item.quantity,
-          })),
-        },
-      },
-    });
+  await tx.stationTicket.createMany({
+    data: tickets.map((ticket, index) => ({
+      id: ticket.id,
+      orderId: order.id,
+      branchId: order.branchId,
+      preparationStationId: ticket.preparationStationId,
+      sentAt,
+      createdAt: new Date(baseTime + index),
+    })),
+  });
+  await tx.stationTicketItem.createMany({
+    data: tickets.flatMap((ticket) =>
+      ticket.stationItems.map((item) => ({
+        stationTicketId: ticket.id,
+        orderItemId: item.orderItemId,
+        quantity: item.quantity,
+        createdAt: new Date(baseTime + itemIndex++),
+      })),
+    ),
+  });
 
-    ticketIds.push(ticket?.id);
-  }
-
-  await enqueueStationTicketPrints(tx, ticketIds);
+  return tickets.map((ticket) => ticket.id);
 }

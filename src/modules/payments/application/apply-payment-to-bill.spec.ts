@@ -5,6 +5,12 @@ import { applyPaymentToBill } from './apply-payment-to-bill';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (
+      tx: { bill: { findUniqueOrThrow: (args: unknown) => unknown } },
+      id: string,
+    ) => tx.bill.findUniqueOrThrow({ where: { id } }),
+  ),
 }));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest

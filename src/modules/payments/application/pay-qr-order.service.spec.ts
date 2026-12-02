@@ -17,8 +17,17 @@ import type { MercadoPagoConfigService } from '../infrastructure/mercado-pago/me
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolver.port';
 
+jest.mock('../../printing/application/enqueue-station-ticket-print', () => ({
+  enqueueStationTicketPrintsAfterCommit: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (
+      tx: { bill: { findUniqueOrThrow: (args: unknown) => unknown } },
+      id: string,
+    ) => tx.bill.findUniqueOrThrow({ where: { id } }),
+  ),
 }));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest
@@ -263,17 +272,6 @@ describe('PayQrOrderService', () => {
         id: 'bill-1',
         tableSessionId: 'session-1',
         status: BillStatus.OPEN,
-        subtotalAmount: new Prisma.Decimal(0),
-        discountAmount: new Prisma.Decimal(0),
-        tipAmount: new Prisma.Decimal(0),
-        taxAmount: new Prisma.Decimal(0),
-        totalAmount: new Prisma.Decimal(0),
-        remainingAmount: new Prisma.Decimal(0),
-      })
-      .mockResolvedValueOnce({
-        id: 'bill-1',
-        tableSessionId: 'session-1',
-        status: BillStatus.OPEN,
         subtotalAmount: new Prisma.Decimal(11800),
         discountAmount: new Prisma.Decimal(0),
         tipAmount: new Prisma.Decimal(0),
@@ -307,7 +305,10 @@ describe('PayQrOrderService', () => {
           billItem: { createMany: txBillItemCreateManyMock },
           tableSession: { updateMany: txSessionUpdateManyMock },
           orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-          stationTicket: { create: txStationTicketCreateMock },
+          stationTicket: { createMany: txStationTicketCreateMock },
+          stationTicketItem: {
+            createMany: jest.fn().mockResolvedValue({ count: 1 }),
+          },
         }),
     );
 

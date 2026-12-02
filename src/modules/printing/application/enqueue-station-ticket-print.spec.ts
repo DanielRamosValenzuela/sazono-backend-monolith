@@ -3,7 +3,8 @@ import { routeOrderToStations } from '../../orders/application/route-order-to-st
 import {
   allocateTicketSeq,
   bindTicketCounterClient,
-  enqueueStationTicketPrints,
+  enqueueStationTicketPrintsAfterCommit,
+  enqueueStationTicketPrintsUnsafe,
 } from './enqueue-station-ticket-print';
 import { voidStationTicketPrint } from './void-station-ticket-print';
 
@@ -159,8 +160,10 @@ describe('daily numbering', () => {
     (tx as never as Fake).printJob.createMany.mockRejectedValueOnce(
       new Error('constraint'),
     );
-    await enqueueStationTicketPrints(tx, ['st-1']);
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await expect(
+      enqueueStationTicketPrintsUnsafe(tx, ['st-1']),
+    ).rejects.toThrow('constraint');
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     const numbers = (tx as never as Fake).stationTicket.update.mock.calls.map(
       (c: Fake[]) => c[0].data.displayNumber,
@@ -199,7 +202,7 @@ describe('enqueueStationTicketPrint', () => {
       printers: [printer('p-1', 2), printer('p-2')],
     });
 
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(fake.stationTicket.findMany).toHaveBeenCalledTimes(1);
     expect(fake.printerStation.findMany).toHaveBeenCalledTimes(1);
@@ -237,7 +240,7 @@ describe('enqueueStationTicketPrint', () => {
       { printCode: '01' },
       { printCode: '07' },
     ]);
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(fake.preparationStation.update).toHaveBeenCalledWith({
       where: { id: 'ps-1' },
@@ -265,7 +268,7 @@ describe('enqueueStationTicketPrint', () => {
       { id: 'ps-1', printCode: '03' },
       { id: 'ps-2', printCode: '04' },
     ]);
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(calls.some((c) => c.includes('pg_advisory_xact_lock'))).toBe(true);
     expect(fake.preparationStation.update).not.toHaveBeenCalled();
@@ -274,7 +277,7 @@ describe('enqueueStationTicketPrint', () => {
     );
   });
 
-  it('does nothing beyond the savepoint when there is no print code and no printers', async () => {
+  it('does nothing when there is no print code and no printers', async () => {
     const { tx, fake, created } = makeTx({
       ticket: ticketRow({
         preparationStation: {
@@ -287,7 +290,7 @@ describe('enqueueStationTicketPrint', () => {
       printers: [],
     });
 
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(fake.stationTicket.update).not.toHaveBeenCalled();
     expect(fake.$queryRaw).not.toHaveBeenCalled();
@@ -300,7 +303,7 @@ describe('enqueueStationTicketPrint', () => {
       printers: [],
     });
 
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(fake.stationTicket.update).toHaveBeenCalled();
     expect(created).toHaveLength(0);
@@ -312,142 +315,93 @@ describe('enqueueStationTicketPrint', () => {
       printers: [printer('p-1')],
     });
 
-    await enqueueStationTicketPrints(tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
 
     expect(fake.$queryRaw).not.toHaveBeenCalled();
     expect(created[0].document.header.number).toBe('#01-005');
   });
-
-  it('swallows SQL errors and rolls back to the savepoint', async () => {
-    const { tx, calls, fake } = makeTx({
-      ticket: ticketRow(),
-      printers: [printer('p-1')],
-    });
-
-    fake.printJob.createMany.mockRejectedValue(new Error('constraint'));
-
-    await expect(
-      enqueueStationTicketPrints(tx, ['st-1']),
-    ).resolves.toBeUndefined();
-    expect(calls).toEqual([
-      'SAVEPOINT print_hook',
-      'ROLLBACK TO SAVEPOINT print_hook',
-      'RELEASE SAVEPOINT print_hook',
-    ]);
-  });
-
-  it('swallows a failing savepoint and logic errors', async () => {
-    const broken = makeTx({
-      ticket: ticketRow({ order: null }),
-      printers: [printer('p-1')],
-    });
-    const noSavepoint = makeTx({ ticket: ticketRow(), failOn: 'SAVEPOINT' });
-
-    await expect(
-      enqueueStationTicketPrints(broken.tx, ['st-1']),
-    ).resolves.toBeUndefined();
-    await expect(
-      enqueueStationTicketPrints(noSavepoint.tx, ['st-1']),
-    ).resolves.toBeUndefined();
-    expect(noSavepoint.created).toHaveLength(0);
-  });
-
-  it('ignores a missing ticket id', async () => {
-    const { tx, fake } = makeTx({});
-
-    await enqueueStationTicketPrints(tx, [undefined]);
-
-    expect(fake.$executeRaw).not.toHaveBeenCalled();
-  });
 });
 
-describe('routeOrderToStations hook', () => {
+describe('routeOrderToStations', () => {
   const items = [
     { orderItemId: 'oi-1', preparationStationId: 'ps-1', quantity: 1 },
     { orderItemId: 'oi-2', preparationStationId: 'ps-2', quantity: 2 },
+    { orderItemId: 'oi-3', preparationStationId: 'ps-1', quantity: 3 },
   ];
 
-  it('creates the tickets and still succeeds when the tx has no printing support', async () => {
-    const create = jest
-      .fn()
-      .mockResolvedValueOnce({ id: 'st-1' })
-      .mockResolvedValueOnce({ id: 'st-2' });
+  it('inserts one ticket per station and all their items in two statements without enqueueing prints', async () => {
+    const ticketCreateMany = jest.fn().mockResolvedValue({ count: 2 });
+    const itemCreateMany = jest.fn().mockResolvedValue({ count: 3 });
     const tx = {
-      stationTicket: { create },
+      stationTicket: { createMany: ticketCreateMany },
+      stationTicketItem: { createMany: itemCreateMany },
+      $executeRaw: jest.fn(),
     } as unknown as Prisma.TransactionClient;
 
-    await expect(
-      routeOrderToStations(tx, { id: 'o-1', branchId: 'br-1' }, items),
-    ).resolves.toBeUndefined();
-    expect(create).toHaveBeenCalledTimes(2);
-  });
-
-  it('works when create returns nothing (legacy mocks)', async () => {
-    const create = jest.fn().mockResolvedValue(undefined);
-    const tx = {
-      stationTicket: { create },
-    } as unknown as Prisma.TransactionClient;
-
-    await expect(
-      routeOrderToStations(tx, { id: 'o-1', branchId: 'br-1' }, items),
-    ).resolves.toBeUndefined();
-  });
-
-  it('enqueues all tickets of the order with one batched lookup in the same transaction', async () => {
-    const built = makeTx({
-      printers: [printer('p-1'), printer('p-2', 1, 'ps-2')],
-    });
-
-    built.fake.stationTicket.create = jest
-      .fn()
-      .mockResolvedValueOnce({ id: 'st-1' })
-      .mockResolvedValueOnce({ id: 'st-2' });
-    built.fake.stationTicket.findMany.mockResolvedValue([
-      ticketRow(),
-      ticketRow({
-        id: 'st-2',
-        preparationStationId: 'ps-2',
-        preparationStation: {
-          id: 'ps-2',
-          branchId: 'br-1',
-          name: 'bar',
-          printCode: '02',
-        },
-      }),
-    ]);
-
-    await routeOrderToStations(
-      built.tx,
+    const ids = await routeOrderToStations(
+      tx,
       { id: 'o-1', branchId: 'br-1' },
       items,
     );
 
-    expect(built.fake.stationTicket.findMany).toHaveBeenCalledTimes(1);
-    expect(built.fake.printerStation.findMany).toHaveBeenCalledTimes(1);
+    expect(ticketCreateMany).toHaveBeenCalledTimes(1);
+    expect(itemCreateMany).toHaveBeenCalledTimes(1);
+    expect((tx as never as Fake).$executeRaw).not.toHaveBeenCalled();
+
+    const tickets = ticketCreateMany.mock.calls[0][0].data as Fake[];
+    const rows = itemCreateMany.mock.calls[0][0].data as Fake[];
+
+    expect(ids).toEqual(tickets.map((t) => t.id));
+    expect(tickets.map((t) => t.preparationStationId)).toEqual([
+      'ps-1',
+      'ps-2',
+    ]);
+    expect(rows.map((r) => [r.stationTicketId, r.orderItemId])).toEqual([
+      [ids[0], 'oi-1'],
+      [ids[0], 'oi-3'],
+      [ids[1], 'oi-2'],
+    ]);
+    const times = rows.map((r) => r.createdAt.getTime());
+
+    expect(times).toEqual([...times].sort((x, y) => x - y));
+    expect(new Set(times).size).toBe(times.length);
+  });
+});
+
+describe('enqueueStationTicketPrintsAfterCommit', () => {
+  it('runs the enqueue inside its own transaction', async () => {
+    const built = makeTx({ ticket: ticketRow(), printers: [printer('p-1')] });
+    const client = {
+      $transaction: jest.fn((cb: (tx: unknown) => Promise<unknown>) =>
+        cb(built.tx),
+      ),
+    };
+
+    await enqueueStationTicketPrintsAfterCommit(client as never, ['st-1']);
+
+    expect(client.$transaction).toHaveBeenCalledTimes(1);
     expect(built.created.map((j) => j.idempotencyKey)).toEqual([
       'ST:st-1:P:p-1:R0',
-      'ST:st-2:P:p-2:R0',
     ]);
-    expect(built.created.map((j) => j.document.header.number)).toEqual([
-      '#01-001',
-      '#02-001',
-    ]);
+    expect(built.calls.some((c) => c.includes('SAVEPOINT'))).toBe(false);
   });
 
-  it('survives hook errors and rolls back only the savepoint', async () => {
-    const built = makeTx({ ticket: ticketRow(), printers: [printer('p-1')] });
+  it('does not open a transaction without tickets', async () => {
+    const client = { $transaction: jest.fn() };
 
-    built.fake.stationTicket.create = jest
-      .fn()
-      .mockResolvedValueOnce({ id: 'st-1' })
-      .mockResolvedValueOnce({ id: 'st-2' });
-    built.fake.stationTicket.findMany.mockRejectedValue(new Error('boom'));
+    await enqueueStationTicketPrintsAfterCommit(client as never, []);
+
+    expect(client.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('swallows failures so the order response is not affected', async () => {
+    const client = {
+      $transaction: jest.fn().mockRejectedValue(new Error('boom')),
+    };
 
     await expect(
-      routeOrderToStations(built.tx, { id: 'o-1', branchId: 'br-1' }, items),
+      enqueueStationTicketPrintsAfterCommit(client as never, ['st-1']),
     ).resolves.toBeUndefined();
-    expect(built.created).toHaveLength(0);
-    expect(built.calls.filter((c) => c.startsWith('ROLLBACK'))).toHaveLength(1);
   });
 });
 

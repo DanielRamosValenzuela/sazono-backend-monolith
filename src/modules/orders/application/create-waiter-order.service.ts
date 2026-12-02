@@ -15,7 +15,7 @@ import { ORDER_CREATED_EVENT } from '../domain/order-events';
 import type { OrderCreatedEvent } from '../domain/order-events';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
-import { buildOrderItemModifierRows } from './order-item-modifier-rows';
+import { insertOrderItems } from './insert-order-items';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { routeOrderToStations } from './route-order-to-stations';
 import type {
@@ -23,6 +23,7 @@ import type {
   OrderResponseDto,
 } from '../presentation/http/dto/orders.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 
 @Injectable()
 export class CreateWaiterOrderService {
@@ -62,18 +63,32 @@ export class CreateWaiterOrderService {
       );
     }
 
-    const context = await this.branchAccessService.ensureAccess(
-      authUser,
-      tableSession.branchId,
-      [Role.ADMIN, Role.SUPERVISOR, Role.WAITER, Role.CASHIER, Role.KITCHEN],
-    );
+    const [accessResult, resolveResult] = await Promise.allSettled([
+      this.branchAccessService.ensureAccess(authUser, tableSession.branchId, [
+        Role.ADMIN,
+        Role.SUPERVISOR,
+        Role.WAITER,
+        Role.CASHIER,
+        Role.KITCHEN,
+      ]),
+      this.orderableMenuItemResolverService.resolve(
+        tableSession.branchId,
+        dto.items,
+      ),
+    ]);
 
-    const resolvedItems = await this.orderableMenuItemResolverService.resolve(
-      tableSession.branchId,
-      dto.items,
-    );
+    if (accessResult.status === 'rejected') {
+      throw accessResult.reason;
+    }
 
-    const orderId = await this.prisma.$transaction(async (tx) => {
+    if (resolveResult.status === 'rejected') {
+      throw resolveResult.reason;
+    }
+
+    const context = accessResult.value;
+    const resolvedItems = resolveResult.value;
+
+    const placed = await this.prisma.$transaction(async (tx) => {
       const bill =
         tableSession.bill ??
         (await tx.bill.create({
@@ -99,39 +114,26 @@ export class CreateWaiterOrderService {
         },
       });
 
-      const orderItemsWithIds: Array<
-        (typeof resolvedItems)[number] & { orderItemId: string }
-      > = [];
+      const orderItemsWithIds = await insertOrderItems(
+        tx,
+        order.id,
+        resolvedItems,
+      );
 
-      for (const item of resolvedItems) {
-        const orderItem = await tx.orderItem.create({
-          data: {
-            orderId: order.id,
-            menuItemId: item.menuItemId,
-            menuCategoryId: item.menuCategoryId,
-            preparationStationId: item.preparationStationId,
-            nameSnapshot: item.name,
-            categoryPathSnapshot: item.categoryPath,
-            priceSnapshot: item.price,
-            quantity: item.quantity,
-            notes: item.notes,
-            modifiers: {
-              createMany: { data: buildOrderItemModifierRows(item.modifiers) },
-            },
-          },
-        });
+      await applyOrderChargeToBill(tx, bill.id, orderItemsWithIds);
+      const ticketIds = await routeOrderToStations(
+        tx,
+        order,
+        orderItemsWithIds,
+      );
 
-        orderItemsWithIds.push({ ...item, orderItemId: orderItem.id });
-      }
-
-      await applyOrderChargeToBill(tx, bill, orderItemsWithIds);
-      await routeOrderToStations(tx, order, orderItemsWithIds);
-
-      return order.id;
+      return { orderId: order.id, ticketIds };
     });
 
+    await enqueueStationTicketPrintsAfterCommit(this.prisma, placed.ticketIds);
+
     const event: OrderCreatedEvent = {
-      orderId,
+      orderId: placed.orderId,
       branchId: tableSession.branchId,
     };
 
@@ -139,7 +141,7 @@ export class CreateWaiterOrderService {
 
     const order = await this.prisma.order.findUniqueOrThrow({
       where: {
-        id: orderId,
+        id: placed.orderId,
       },
       include: ORDER_INCLUDE,
     });

@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { BillStatus } from '@prisma/client';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
 import { computeBillTotals } from '../../billing/domain/tax-policy';
 import { settleBillIfFullyPaid } from './settle-bill-if-fully-paid';
 
@@ -20,13 +20,7 @@ export async function applyPaymentToBill(
   paidAmount: Prisma.Decimal,
   tipDelta: Prisma.Decimal,
 ): Promise<BillAfterPayment> {
-  await lockBill(tx, billId);
-
-  const bill = await tx.bill.findUniqueOrThrow({
-    where: {
-      id: billId,
-    },
-  });
+  const bill = await lockAndReadBill(tx, billId);
 
   const tipAmount = bill.tipAmount.add(tipDelta);
   const { taxAmount, totalAmount } = computeBillTotals(

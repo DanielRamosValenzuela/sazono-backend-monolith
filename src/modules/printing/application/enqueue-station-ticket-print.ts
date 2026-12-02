@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Prisma, Printer, PrismaClient } from '@prisma/client';
 import { PrintJobKind } from '@prisma/client';
 import {
@@ -11,7 +12,8 @@ import {
   type StationTicketSnapshot,
 } from '../domain/receipt-builder';
 import { formatModifierLines } from '../../orders/domain/modifier-lines';
-import { runIsolated } from './isolated';
+
+const logger = new Logger('PrintingHooks');
 
 const TICKET_INCLUDE = {
   preparationStation: true,
@@ -278,17 +280,23 @@ export function enqueueStationTicketPrintUnsafe(
   return enqueueStationTicketPrintsUnsafe(tx, [stationTicketId]);
 }
 
-export async function enqueueStationTicketPrints(
-  tx: Prisma.TransactionClient,
-  stationTicketIds: Array<string | null | undefined>,
+export async function enqueueStationTicketPrintsAfterCommit(
+  client: Pick<PrismaClient, '$transaction'>,
+  stationTicketIds: string[],
 ): Promise<void> {
-  const ids = stationTicketIds.filter((id): id is string => Boolean(id));
-
-  if (ids.length === 0) {
+  if (stationTicketIds.length === 0) {
     return;
   }
 
-  await runIsolated(tx, 'Encolar comanda', () =>
-    enqueueStationTicketPrintsUnsafe(tx, ids),
-  );
+  try {
+    await client.$transaction((tx) =>
+      enqueueStationTicketPrintsUnsafe(tx, stationTicketIds),
+    );
+  } catch (error) {
+    logger.warn(
+      `Encolar comanda falló y se omitió sin afectar el pedido: ${
+        error instanceof Error ? error.message : 'error desconocido'
+      }`,
+    );
+  }
 }

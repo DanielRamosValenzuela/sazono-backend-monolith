@@ -23,6 +23,7 @@ import {
   type OrderCreatedEvent,
 } from '../../orders/domain/order-events';
 import { routeOrderToStations } from '../../orders/application/route-order-to-stations';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import { ChargePaymentService } from './charge-payment.service';
@@ -209,12 +210,6 @@ export class PayQrOrderService {
         gatewayMeta: chargeResult.gatewayMeta,
       });
 
-      const bill = await tx.bill.findUniqueOrThrow({
-        where: {
-          id: order.billId,
-        },
-      });
-
       const chargeItems = order.orderItems.map((item) => ({
         orderItemId: item.id,
         name: item.nameSnapshot,
@@ -223,7 +218,7 @@ export class PayQrOrderService {
         preparationStationId: item.preparationStationId,
       }));
 
-      await applyOrderChargeToBill(tx, bill, chargeItems);
+      await applyOrderChargeToBill(tx, order.billId, chargeItems);
 
       const billAfterPayment = await applyPaymentToBill(
         tx,
@@ -232,7 +227,7 @@ export class PayQrOrderService {
         tipDelta,
       );
 
-      await routeOrderToStations(
+      const ticketIds = await routeOrderToStations(
         tx,
         { id: order.id, branchId: order.branchId },
         chargeItems,
@@ -244,8 +239,10 @@ export class PayQrOrderService {
         },
       });
 
-      return { payment, billAfterPayment, updatedOrder };
+      return { payment, billAfterPayment, updatedOrder, ticketIds };
     });
+
+    await enqueueStationTicketPrintsAfterCommit(this.prisma, result.ticketIds);
 
     const event: OrderCreatedEvent = {
       orderId: order.id,
