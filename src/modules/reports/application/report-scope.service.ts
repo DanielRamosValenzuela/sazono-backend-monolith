@@ -7,10 +7,10 @@ import { Role } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
   addDaysToDateKey,
+  businessDateKey,
   daysBetweenDateKeys,
   isDateKey,
-  zonedDateKey,
-  zonedStartOfDay,
+  zonedInstantAt,
 } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ReportsPrismaRepository } from '../infrastructure/reports.prisma.repository';
@@ -19,6 +19,7 @@ import {
   MAX_CSV_RANGE_DAYS,
   MAX_RANGE_DAYS,
   METHOD_KEYS,
+  type BranchClock,
   type MethodKey,
   type ReportScope,
 } from './report-types';
@@ -32,6 +33,7 @@ export type ReportScopeQuery = RawReportFilters & {
 
 export type BranchAccessScope = {
   timeZone: string;
+  businessDayStartHour: number;
   cashierScoped: boolean;
   staffUserId: string;
   todayStart: Date;
@@ -82,9 +84,9 @@ export class ReportScopeService {
       branchId,
       options.fullAccessOnly ? FULL_ACCESS_ROLES : REPORT_ROLES,
     );
-    const timeZone = await this.reportsRepository.findBranchTimezone(branchId);
+    const clock = await this.reportsRepository.findBranchClock(branchId);
 
-    if (timeZone === null) {
+    if (clock === null) {
       throw new NotFoundException('La sucursal indicada no existe.');
     }
 
@@ -93,11 +95,14 @@ export class ReportScopeService {
     const cashierScoped = !context.roles.some((role) =>
       FULL_ACCESS_ROLES.includes(role),
     );
+    const today = businessDateKey(
+      new Date(),
+      clock.timeZone,
+      clock.businessDayStartHour,
+    );
 
     if (cashierScoped) {
-      const today = zonedDateKey(new Date(), timeZone);
-
-      return this.buildScope(branchId, timeZone, today, today, {
+      return this.buildScope(branchId, clock, today, today, {
         cashierId: context.staffUserId,
         methods,
         cashierScoped,
@@ -105,7 +110,6 @@ export class ReportScopeService {
       });
     }
 
-    const today = zonedDateKey(new Date(), timeZone);
     const { from, to } =
       options.defaultToToday &&
       query.from === undefined &&
@@ -113,7 +117,7 @@ export class ReportScopeService {
         ? { from: today, to: today }
         : this.validateRange(query, options.forCsv);
 
-    return this.buildScope(branchId, timeZone, from, to, {
+    return this.buildScope(branchId, clock, from, to, {
       cashierId: query.cashierId ?? null,
       methods,
       cashierScoped,
@@ -130,22 +134,35 @@ export class ReportScopeService {
       branchId,
       REPORT_ROLES,
     );
-    const timeZone = await this.reportsRepository.findBranchTimezone(branchId);
+    const clock = await this.reportsRepository.findBranchClock(branchId);
 
-    if (timeZone === null) {
+    if (clock === null) {
       throw new NotFoundException('La sucursal indicada no existe.');
     }
 
-    const today = zonedDateKey(new Date(), timeZone);
+    const today = businessDateKey(
+      new Date(),
+      clock.timeZone,
+      clock.businessDayStartHour,
+    );
 
     return {
-      timeZone,
+      timeZone: clock.timeZone,
+      businessDayStartHour: clock.businessDayStartHour,
       cashierScoped: !context.roles.some((role) =>
         FULL_ACCESS_ROLES.includes(role),
       ),
       staffUserId: context.staffUserId,
-      todayStart: zonedStartOfDay(today, timeZone),
-      todayEnd: zonedStartOfDay(addDaysToDateKey(today, 1), timeZone),
+      todayStart: zonedInstantAt(
+        today,
+        clock.businessDayStartHour,
+        clock.timeZone,
+      ),
+      todayEnd: zonedInstantAt(
+        addDaysToDateKey(today, 1),
+        clock.businessDayStartHour,
+        clock.timeZone,
+      ),
     };
   }
 
@@ -182,7 +199,7 @@ export class ReportScopeService {
 
   private buildScope(
     branchId: string,
-    timeZone: string,
+    clock: BranchClock,
     from: string,
     to: string,
     rest: Pick<
@@ -190,13 +207,20 @@ export class ReportScopeService {
       'cashierId' | 'methods' | 'cashierScoped' | 'filters'
     >,
   ): ReportScope {
+    const { timeZone, businessDayStartHour } = clock;
+
     return {
       branchId,
       timeZone,
+      businessDayStartHour,
       from,
       to,
-      start: zonedStartOfDay(from, timeZone),
-      end: zonedStartOfDay(addDaysToDateKey(to, 1), timeZone),
+      start: zonedInstantAt(from, businessDayStartHour, timeZone),
+      end: zonedInstantAt(
+        addDaysToDateKey(to, 1),
+        businessDayStartHour,
+        timeZone,
+      ),
       ...rest,
     };
   }

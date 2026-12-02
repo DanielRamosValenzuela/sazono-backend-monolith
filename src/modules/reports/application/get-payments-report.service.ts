@@ -439,6 +439,7 @@ export class GetPaymentsReportService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       methods: scope.methods,
       kind: query.kind ?? 'all',

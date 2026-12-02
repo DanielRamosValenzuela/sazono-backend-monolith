@@ -6,6 +6,8 @@ import {
   TableStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../../common/prisma/prisma.service';
+import { DEFAULT_BUSINESS_DAY_START_HOUR } from '../../../../common/time/restaurant-time';
+import type { BranchClock } from '../../../reports/application/report-types';
 
 export type OrdersByStatusRecord = {
   status: OrderStatus;
@@ -24,13 +26,25 @@ const TOP_ITEMS_LIMIT = 5;
 export class BranchAnalyticsPrismaRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findBranchTimezone(branchId: string): Promise<string | null> {
+  async findBranchClock(branchId: string): Promise<BranchClock | null> {
     const branch = await this.prisma.branch.findUnique({
       where: { id: branchId },
-      select: { restaurant: { select: { timezone: true } } },
+      select: {
+        restaurant: { select: { timezone: true } },
+        settings: { select: { businessDayStartHour: true } },
+      },
     });
 
-    return branch?.restaurant.timezone ?? null;
+    if (!branch) {
+      return null;
+    }
+
+    return {
+      timeZone: branch.restaurant.timezone,
+      businessDayStartHour:
+        branch.settings?.businessDayStartHour ??
+        DEFAULT_BUSINESS_DAY_START_HOUR,
+    };
   }
 
   countTables(branchId: string): Promise<number> {

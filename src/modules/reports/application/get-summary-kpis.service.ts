@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import {
   addDaysToDateKey,
   daysBetweenDateKeys,
-  zonedStartOfDay,
+  zonedInstantAt,
 } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -46,6 +46,7 @@ export type SummaryKpisResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   current: KpiBlock;
   previousRange: { from: string; to: string } | null;
@@ -151,7 +152,7 @@ export function previousScope(scope: ReportScope): ReportScope {
     ...scope,
     from,
     to,
-    start: zonedStartOfDay(from, scope.timeZone),
+    start: zonedInstantAt(from, scope.businessDayStartHour, scope.timeZone),
     end: scope.start,
   };
 }
@@ -235,6 +236,7 @@ export class GetSummaryKpisService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       current,
       previousRange: previous ? { from: before.from, to: before.to } : null,

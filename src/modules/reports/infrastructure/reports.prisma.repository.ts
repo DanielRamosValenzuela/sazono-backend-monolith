@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { DEFAULT_BUSINESS_DAY_START_HOUR } from '../../../common/time/restaurant-time';
 import {
   SOLD_ORDER_STATUSES,
   UNCLASSIFIED_METHOD,
+  type BranchClock,
   type KeysetCursor,
   type PaymentsOrderBy,
   type RefundsOrderBy,
@@ -405,13 +407,25 @@ function keysetSql(
 export class ReportsPrismaRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findBranchTimezone(branchId: string): Promise<string | null> {
+  async findBranchClock(branchId: string): Promise<BranchClock | null> {
     const branch = await this.prisma.branch.findUnique({
       where: { id: branchId },
-      select: { restaurant: { select: { timezone: true } } },
+      select: {
+        restaurant: { select: { timezone: true } },
+        settings: { select: { businessDayStartHour: true } },
+      },
     });
 
-    return branch?.restaurant.timezone ?? null;
+    if (!branch) {
+      return null;
+    }
+
+    return {
+      timeZone: branch.restaurant.timezone,
+      businessDayStartHour:
+        branch.settings?.businessDayStartHour ??
+        DEFAULT_BUSINESS_DAY_START_HOUR,
+    };
   }
 
   findBillPage(

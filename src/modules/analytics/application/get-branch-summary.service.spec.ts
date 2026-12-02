@@ -13,7 +13,7 @@ describe('GetBranchSummaryService', () => {
   const findPeriodBucketsMock = jest.fn();
   const groupOrdersByStatusInRangeMock = jest.fn();
   const findTopItemsInRangeMock = jest.fn();
-  const findBranchTimezoneMock = jest.fn();
+  const findBranchClockMock = jest.fn();
 
   const repository = {
     countTables: countTablesMock,
@@ -21,7 +21,7 @@ describe('GetBranchSummaryService', () => {
     countOpenSessions: countOpenSessionsMock,
     groupOrdersByStatusInRange: groupOrdersByStatusInRangeMock,
     findTopItemsInRange: findTopItemsInRangeMock,
-    findBranchTimezone: findBranchTimezoneMock,
+    findBranchClock: findBranchClockMock,
   } as unknown as BranchAnalyticsPrismaRepository;
 
   const insightsRepository = {
@@ -76,7 +76,10 @@ describe('GetBranchSummaryService', () => {
     findPeriodBucketsMock.mockResolvedValue([]);
     groupOrdersByStatusInRangeMock.mockResolvedValue([]);
     findTopItemsInRangeMock.mockResolvedValue([]);
-    findBranchTimezoneMock.mockResolvedValue('America/Santiago');
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
   });
 
   afterEach(() => {
@@ -183,6 +186,32 @@ describe('GetBranchSummaryService', () => {
       { date: '2026-07-16', amount: '12000.00', count: 1, refunded: '0.00' },
     ]);
     expect(result.todayRevenue).toBe('12000.00');
+  });
+
+  it('follows the business day: the window opens at the start hour and 01:30 still belongs to yesterday', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-02T04:30:00.000Z'));
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
+    });
+    findPeriodBucketsMock.mockResolvedValue([
+      bucket('2026-12-01', 2, 12000),
+      bucket('2026-12-02', 5, 99000),
+    ]);
+
+    const result = await service.execute(authUser, 'branch-1', {});
+
+    const [filter] = findPeriodBucketsMock.mock.calls[0] as [
+      { start: Date; end: Date; businessDayStartHour: number },
+    ];
+    expect(filter.businessDayStartHour).toBe(4);
+    expect(filter.start.toISOString()).toBe('2026-11-25T07:00:00.000Z');
+    expect(filter.end.toISOString()).toBe('2026-12-02T07:00:00.000Z');
+    expect(result.dailySeries).toHaveLength(7);
+    expect(result.dailySeries[0].date).toBe('2026-11-25');
+    expect(result.dailySeries[6].date).toBe('2026-12-01');
+    expect(result.todayRevenue).toBe('12000.00');
+    expect(result.todayPaymentsCount).toBe(2);
   });
 
   it('keeps todayRevenue independent from a custom past range', async () => {

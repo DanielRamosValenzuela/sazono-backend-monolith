@@ -114,12 +114,62 @@ describe('ReportsInsightsPrismaRepository', () => {
       repository.findPeriodBuckets(filter, 'month'),
     );
 
-    expect(heat.sql).toContain('EXTRACT(ISODOW FROM x.local_at)');
+    expect(heat.sql).toContain('EXTRACT(ISODOW FROM x.business_at)');
+    expect(heat.sql).toContain('EXTRACT(HOUR FROM x.local_at)');
     expect(heat.sql).toContain('AT TIME ZONE');
     expect(heat.sql).not.toContain('America/Santiago');
+    expect(heat.sql).not.toContain('make_interval');
     expect(heat.values).toContain('America/Santiago');
     expect(days.values).toContain('YYYY-MM-DD');
     expect(months.values).toContain('YYYY-MM');
+  });
+
+  describe('business day', () => {
+    const shifted = { ...filter, businessDayStartHour: 4 };
+    const shift = 'make_interval(hours => ?::int)';
+
+    it('shifts the weekday of the heatmap but not the clock hour', async () => {
+      const heat = await last(() => repository.findHourWeekday(shifted));
+      const flat = heat.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('EXTRACT(ISODOW FROM x.business_at)');
+      expect(flat).toContain('EXTRACT(HOUR FROM x.local_at)');
+      expect(flat).toContain(shift);
+      expect(heat.values).toContain(4);
+    });
+
+    it.each([
+      ['day', 'YYYY-MM-DD'],
+      ['month', 'YYYY-MM'],
+    ] as const)(
+      'buckets the %s by the business day',
+      async (bucket, format) => {
+        const query = await last(() =>
+          repository.findPeriodBuckets(shifted, bucket),
+        );
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(`to_char((`);
+        expect(flat).toContain(shift);
+        expect(query.values).toContain(format);
+      },
+    );
+
+    it('shifts the tip days and the payout days', async () => {
+      const tips = await last(() => repository.findTipsByWaiterDay(shifted));
+      const payouts = await last(() => repository.findTipPayouts(shifted));
+
+      expect(tips.sql.replace(/\s+/g, ' ')).toContain(shift);
+      expect(payouts.sql.replace(/\s+/g, ' ')).toContain(shift);
+    });
+
+    it('leaves the day buckets untouched when the hour is 0', async () => {
+      const query = await last(() =>
+        repository.findPeriodBuckets(filter, 'day'),
+      );
+
+      expect(query.sql).not.toContain('make_interval');
+    });
   });
 
   it('computes tip payouts per paid day for card methods passed as parameters', async () => {

@@ -23,9 +23,9 @@ describe('ReportScopeService', () => {
       },
     ),
   } as unknown as BranchAccessService;
-  const findBranchTimezoneMock = jest.fn();
+  const findBranchClockMock = jest.fn();
   const service = new ReportScopeService(branchAccessService, {
-    findBranchTimezone: findBranchTimezoneMock,
+    findBranchClock: findBranchClockMock,
   } as unknown as ReportsPrismaRepository);
   const authUser = {
     sub: 'auth-1',
@@ -42,7 +42,10 @@ describe('ReportScopeService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useRealTimers();
-    findBranchTimezoneMock.mockResolvedValue('America/Santiago');
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
     mockRoles(Role.ADMIN);
   });
 
@@ -179,6 +182,87 @@ describe('ReportScopeService', () => {
 
     expect(scope.start.toISOString()).toBe('2026-01-10T03:00:00.000Z');
     expect(scope.end.toISOString()).toBe('2026-01-11T03:00:00.000Z');
+  });
+
+  describe('business day', () => {
+    beforeEach(() => {
+      findBranchClockMock.mockResolvedValue({
+        timeZone: 'America/Santiago',
+        businessDayStartHour: 4,
+      });
+    });
+
+    it('opens the range at the start hour and closes it at the same hour of the next day', async () => {
+      const scope = await service.resolve(
+        authUser,
+        'branch-1',
+        { from: '2026-12-01', to: '2026-12-01' },
+        html,
+      );
+
+      expect(scope.businessDayStartHour).toBe(4);
+      expect(scope.start.toISOString()).toBe('2026-12-01T07:00:00.000Z');
+      expect(scope.end.toISOString()).toBe('2026-12-02T07:00:00.000Z');
+      expect(new Date('2026-12-02T04:30:00.000Z') < scope.end).toBe(true);
+      expect(new Date('2026-12-02T07:00:00.000Z') < scope.end).toBe(false);
+    });
+
+    it('keeps the cashier on the running shift at 00:30', async () => {
+      mockRoles(Role.CASHIER);
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-02T03:30:00.000Z'));
+
+      const scope = await service.resolve(authUser, 'branch-1', {}, html);
+
+      expect(scope).toMatchObject({ from: '2026-12-01', to: '2026-12-01' });
+      expect(scope.start.toISOString()).toBe('2026-12-01T07:00:00.000Z');
+      expect(scope.end.toISOString()).toBe('2026-12-02T07:00:00.000Z');
+    });
+
+    it('moves the Z default date and the access window to the new day only after the start hour', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-02T06:59:00.000Z'));
+      const before = await service.resolve(
+        authUser,
+        'branch-1',
+        {},
+        { forCsv: false, defaultToToday: true },
+      );
+      const accessBefore = await service.resolveAccess(authUser, 'branch-1');
+
+      jest.setSystemTime(new Date('2026-12-02T07:00:00.000Z'));
+      const after = await service.resolve(
+        authUser,
+        'branch-1',
+        {},
+        { forCsv: false, defaultToToday: true },
+      );
+
+      expect(before.from).toBe('2026-12-01');
+      expect(after.from).toBe('2026-12-02');
+      expect(accessBefore.businessDayStartHour).toBe(4);
+      expect(accessBefore.todayStart.toISOString()).toBe(
+        '2026-12-01T07:00:00.000Z',
+      );
+      expect(accessBefore.todayEnd.toISOString()).toBe(
+        '2026-12-02T07:00:00.000Z',
+      );
+    });
+
+    it('uses calendar days again when the hour is set to 0', async () => {
+      findBranchClockMock.mockResolvedValue({
+        timeZone: 'America/Santiago',
+        businessDayStartHour: 0,
+      });
+
+      const scope = await service.resolve(
+        authUser,
+        'branch-1',
+        { from: '2026-12-01', to: '2026-12-01' },
+        html,
+      );
+
+      expect(scope.start.toISOString()).toBe('2026-12-01T03:00:00.000Z');
+      expect(scope.end.toISOString()).toBe('2026-12-02T03:00:00.000Z');
+    });
   });
 
   it.each([

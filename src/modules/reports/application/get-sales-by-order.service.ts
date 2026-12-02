@@ -117,6 +117,7 @@ export type SalesByOrderResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   orderBy: SalesOrderBy;
   direction: SortDirection;
@@ -534,6 +535,7 @@ export class GetSalesByOrderService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       orderBy: filter.orderBy,
       direction: filter.direction,
@@ -642,6 +644,7 @@ export class GetSalesByOrderService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       methods: scope.methods,
       orderBy: query.orderBy ?? 'closedAt',

@@ -1,5 +1,5 @@
 import { PaymentMethod, PaymentStatus, RefundMethod } from '@prisma/client';
-import { zonedDateKey } from '../../../common/time/restaurant-time';
+import { businessDateKey } from '../../../common/time/restaurant-time';
 import { MERCADOPAGO_PROVIDER_NAME } from './mercado-pago-status';
 import { TRANSBANK_PROVIDER_NAME } from './transbank-status';
 
@@ -28,6 +28,7 @@ export type RefundModeInput = {
   isAdmin: boolean;
   now: Date;
   timeZone: string;
+  businessDayStartHour?: number;
 };
 
 export type RefundModeResult =
@@ -68,6 +69,7 @@ export function supportsGatewayRefund(payment: {
 
 export function resolveRefundMode(input: RefundModeInput): RefundModeResult {
   const { payment, isAdmin, now, timeZone } = input;
+  const startHour = input.businessDayStartHour ?? 0;
   const deny = (
     code: RefundModeDeniedCode,
     method: RefundMethod | null,
@@ -97,8 +99,11 @@ export function resolveRefundMode(input: RefundModeInput): RefundModeResult {
   if (
     method === RefundMethod.CASH_MANUAL &&
     !isAdmin &&
-    zonedDateKey(payment.paidAt ?? payment.createdAt, timeZone) !==
-      zonedDateKey(now, timeZone)
+    businessDateKey(
+      payment.paidAt ?? payment.createdAt,
+      timeZone,
+      startHour,
+    ) !== businessDateKey(now, timeZone, startHour)
   ) {
     return deny('REFUND_CASHIER_DAY_LIMIT', method);
   }

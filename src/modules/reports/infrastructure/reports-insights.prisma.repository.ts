@@ -3,11 +3,13 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UNCLASSIFIED_METHOD } from '../application/report-types';
 import {
+  businessLocalSql,
   eligibleBillsSql,
   paidPaymentConditionSql,
   periodRefundsSql,
   WAITER_ID_SQL,
   type BillFilter,
+  type BusinessClock,
 } from './report-sql';
 
 export const CARD_TIP_METHODS = [
@@ -138,8 +140,12 @@ function waiterBillsSql(filter: BillFilter): Prisma.Sql {
   `;
 }
 
-function localDaySql(column: Prisma.Sql, timeZone: string): Prisma.Sql {
-  return Prisma.sql`to_char(${column} AT TIME ZONE ${timeZone}::text, ${DAY_FORMAT}::text)`;
+function businessBucketSql(
+  column: Prisma.Sql,
+  clock: BusinessClock,
+  format: string,
+): Prisma.Sql {
+  return Prisma.sql`to_char(${businessLocalSql(column, clock)}, ${format}::text)`;
 }
 
 @Injectable()
@@ -287,7 +293,7 @@ export class ReportsInsightsPrismaRepository {
         SUM(u.refunded) AS refunded
       FROM (
         SELECT
-          EXTRACT(ISODOW FROM x.local_at)::int AS weekday,
+          EXTRACT(ISODOW FROM x.business_at)::int AS weekday,
           EXTRACT(HOUR FROM x.local_at)::int AS hour,
           COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
           COALESCE(SUM(e.guest_count) FILTER (WHERE e.bill_status = 'PAID'), 0)::int AS guests,
@@ -296,12 +302,14 @@ export class ReportsInsightsPrismaRepository {
           0::numeric AS refunded
         FROM (${eligibleBillsSql(filter)}) e
         CROSS JOIN LATERAL (
-          SELECT (e.closed_at AT TIME ZONE ${filter.timeZone}::text) AS local_at
+          SELECT
+            (e.closed_at AT TIME ZONE ${filter.timeZone}::text) AS local_at,
+            ${businessLocalSql(Prisma.sql`e.closed_at`, filter)} AS business_at
         ) x
         GROUP BY 1, 2
         UNION ALL
         SELECT
-          EXTRACT(ISODOW FROM y.local_at)::int,
+          EXTRACT(ISODOW FROM y.business_at)::int,
           EXTRACT(HOUR FROM y.local_at)::int,
           0,
           0,
@@ -310,7 +318,9 @@ export class ReportsInsightsPrismaRepository {
           COALESCE(SUM(r.consumption), 0)
         FROM (${periodRefundsSql(filter)}) r
         CROSS JOIN LATERAL (
-          SELECT (r.completed_at AT TIME ZONE ${filter.timeZone}::text) AS local_at
+          SELECT
+            (r.completed_at AT TIME ZONE ${filter.timeZone}::text) AS local_at,
+            ${businessLocalSql(Prisma.sql`r.completed_at`, filter)} AS business_at
         ) y
         GROUP BY 1, 2
       ) u
@@ -335,7 +345,7 @@ export class ReportsInsightsPrismaRepository {
         SUM(u.refunded) AS refunded
       FROM (
         SELECT
-          to_char(e.closed_at AT TIME ZONE ${filter.timeZone}::text, ${format}::text) AS bucket,
+          ${businessBucketSql(Prisma.sql`e.closed_at`, filter, format)} AS bucket,
           COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
           COALESCE(SUM(e.guest_count) FILTER (WHERE e.bill_status = 'PAID'), 0)::int AS guests,
           COALESCE(SUM(e.total), 0) AS amount,
@@ -345,7 +355,7 @@ export class ReportsInsightsPrismaRepository {
         GROUP BY 1
         UNION ALL
         SELECT
-          to_char(r.completed_at AT TIME ZONE ${filter.timeZone}::text, ${format}::text),
+          ${businessBucketSql(Prisma.sql`r.completed_at`, filter, format)},
           0,
           0,
           0::numeric,
@@ -372,7 +382,7 @@ export class ReportsInsightsPrismaRepository {
       FROM (
         SELECT
           w.waiter_id::text AS staff_id,
-          ${localDaySql(Prisma.sql`w.closed_at`, filter.timeZone)} AS day,
+          ${businessBucketSql(Prisma.sql`w.closed_at`, filter, DAY_FORMAT)} AS day,
           COUNT(*) FILTER (WHERE w.bill_status = 'PAID')::int AS bills,
           COALESCE(SUM(w.total), 0) AS sales,
           COALESCE(SUM(w.tip), 0) AS tip,
@@ -382,7 +392,7 @@ export class ReportsInsightsPrismaRepository {
         UNION ALL
         SELECT
           r.waiter_id,
-          ${localDaySql(Prisma.sql`r.completed_at`, filter.timeZone)},
+          ${businessBucketSql(Prisma.sql`r.completed_at`, filter, DAY_FORMAT)},
           0,
           0::numeric,
           0::numeric,
@@ -401,7 +411,7 @@ export class ReportsInsightsPrismaRepository {
     return this.prisma.$queryRaw<TipPayoutRecord[]>(Prisma.sql`
       SELECT
         w.waiter_id::text AS staff_id,
-        ${localDaySql(Prisma.sql`p.paid_at`, filter.timeZone)} AS paid_day,
+        ${businessBucketSql(Prisma.sql`p.paid_at`, filter, DAY_FORMAT)} AS paid_day,
         COALESCE(SUM(p.tip_amount) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip,
         COALESCE(SUM(p.tip_amount - p.refunded_tip_amount) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip_owed,
         COALESCE(SUM(p.tip_amount) FILTER (WHERE p.method::text = 'CASH'), 0) AS cash_tip,

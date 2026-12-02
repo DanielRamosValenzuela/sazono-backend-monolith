@@ -331,6 +331,7 @@ describe('GetDailyZService', () => {
   const baseScope: ReportScope = {
     branchId: 'b1',
     timeZone: 'America/Santiago',
+    businessDayStartHour: 0,
     from: '2026-11-17',
     to: '2026-11-17',
     start: new Date('2026-11-17T03:00:00.000Z'),

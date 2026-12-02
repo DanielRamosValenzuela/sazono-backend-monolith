@@ -2,7 +2,10 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { zonedDateKey } from '../../../common/time/restaurant-time';
+import {
+  DEFAULT_BUSINESS_DAY_START_HOUR,
+  businessDateKey,
+} from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   resolveRefundMode,
@@ -54,7 +57,10 @@ export class ListPaymentRefundsService {
         bill: {
           select: {
             branch: {
-              select: { restaurant: { select: { timezone: true } } },
+              select: {
+                restaurant: { select: { timezone: true } },
+                settings: { select: { businessDayStartHour: true } },
+              },
             },
           },
         },
@@ -62,13 +68,16 @@ export class ListPaymentRefundsService {
     });
 
     const timeZone = payment?.bill.branch.restaurant.timezone ?? '';
+    const startHour =
+      payment?.bill.branch.settings?.businessDayStartHour ??
+      DEFAULT_BUSINESS_DAY_START_HOUR;
     const hiddenFromCashier =
       !seesEverything &&
       payment !== null &&
       (payment.staffUserId !== context.staffUserId ||
         !payment.paidAt ||
-        zonedDateKey(payment.paidAt, timeZone) !==
-          zonedDateKey(new Date(), timeZone));
+        businessDateKey(payment.paidAt, timeZone, startHour) !==
+          businessDateKey(new Date(), timeZone, startHour));
 
     if (!payment || hiddenFromCashier) {
       throw new NotFoundException({
@@ -98,6 +107,7 @@ export class ListPaymentRefundsService {
           isAdmin,
           now: new Date(),
           timeZone: payment.bill.branch.restaurant.timezone,
+          businessDayStartHour: startHour,
         })
       : null;
 

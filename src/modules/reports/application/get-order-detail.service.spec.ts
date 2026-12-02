@@ -535,6 +535,7 @@ describe('GetOrderDetailService', () => {
     extra: Partial<BranchAccessScope> = {},
   ): BranchAccessScope => ({
     timeZone: 'America/Santiago',
+    businessDayStartHour: 0,
     cashierScoped: false,
     staffUserId: ME,
     todayStart: new Date('2026-07-15T04:00:00.000Z'),

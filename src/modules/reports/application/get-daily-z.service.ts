@@ -105,6 +105,7 @@ export type DailyZResponse = {
   branchId: string;
   date: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierScoped: boolean;
   sales: DailyZSales | null;
   refunds: DailyZRefunds | null;
@@ -476,6 +477,7 @@ export class GetDailyZService {
       branchId,
       date: scope.from,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierScoped: scope.cashierScoped,
     };
     const staffUserId = scope.cashierScoped ? scope.cashierId : null;

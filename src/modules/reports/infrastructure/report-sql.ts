@@ -12,12 +12,17 @@ import {
   type SortDirection,
 } from '../application/report-types';
 
+export type BusinessClock = {
+  timeZone: string;
+  businessDayStartHour?: number;
+};
+
 export type BillFilter = PaymentSqlFilter &
-  ReportFilters & {
+  ReportFilters &
+  BusinessClock & {
     branchId: string;
     start: Date;
     end: Date;
-    timeZone: string;
   };
 
 export type BillPageFilter = BillFilter & {
@@ -26,21 +31,20 @@ export type BillPageFilter = BillFilter & {
 };
 
 export type PaymentsReportFilter = PaymentSqlFilter &
-  ReportFilters & {
+  ReportFilters &
+  BusinessClock & {
     branchId: string;
     start: Date;
     end: Date;
-    timeZone: string;
     kind: 'payment' | 'attempt' | 'all';
     provider: string | null;
     status: string | null;
   };
 
-export type RefundsReportFilter = {
+export type RefundsReportFilter = BusinessClock & {
   branchId: string;
   start: Date;
   end: Date;
-  timeZone: string;
   scopedToStaffUserId: string | null;
   cashierId: string | null;
   requestedById: string | null;
@@ -162,12 +166,24 @@ export function paidPaymentConditionSql(
   return joinAnd(conditions);
 }
 
+export function businessLocalSql(
+  column: Prisma.Sql,
+  clock: BusinessClock,
+): Prisma.Sql {
+  const local = Prisma.sql`(${column} AT TIME ZONE ${clock.timeZone}::text)`;
+  const hours = clock.businessDayStartHour ?? 0;
+
+  return hours > 0
+    ? Prisma.sql`(${local} - make_interval(hours => ${hours}::int))`
+    : local;
+}
+
 export function timeConditionsSql(
   column: Prisma.Sql,
   filter: Pick<ReportFilters, 'timeFromMinute' | 'timeToMinute' | 'weekdays'>,
-  timeZone: string,
+  clock: BusinessClock,
 ): Prisma.Sql[] {
-  const local = Prisma.sql`(${column} AT TIME ZONE ${timeZone}::text)`;
+  const local = Prisma.sql`(${column} AT TIME ZONE ${clock.timeZone}::text)`;
   const minute = Prisma.sql`(EXTRACT(HOUR FROM ${local})::int * 60 + EXTRACT(MINUTE FROM ${local})::int)`;
   const { timeFromMinute: from, timeToMinute: to } = filter;
   const conditions: Prisma.Sql[] = [];
@@ -188,7 +204,7 @@ export function timeConditionsSql(
 
   if (filter.weekdays.length > 0) {
     conditions.push(
-      Prisma.sql`EXTRACT(ISODOW FROM ${local})::int IN (${Prisma.join(filter.weekdays)})`,
+      Prisma.sql`EXTRACT(ISODOW FROM ${businessLocalSql(column, clock)})::int IN (${Prisma.join(filter.weekdays)})`,
     );
   }
 
@@ -319,7 +335,7 @@ function billConditionsSql(filter: BillFilter): Prisma.Sql[] {
   conditions.push(
     ...amountConditionsSql(Prisma.sql`agg.total`, filter),
     ...tipConditionsSql(Prisma.sql`agg.tip`, filter),
-    ...timeConditionsSql(Prisma.sql`eff.closed_at`, filter, filter.timeZone),
+    ...timeConditionsSql(Prisma.sql`eff.closed_at`, filter, filter),
   );
 
   if (filter.q) {
@@ -581,7 +597,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
   outerConditions.push(
     ...amountConditionsSql(Prisma.sql`u.amount`, filter),
     ...tipConditionsSql(Prisma.sql`u.tip`, filter),
-    ...timeConditionsSql(Prisma.sql`u.event_at`, filter, filter.timeZone),
+    ...timeConditionsSql(Prisma.sql`u.event_at`, filter, filter),
   );
 
   if (filter.q) {
@@ -790,7 +806,7 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
   conditions.push(
     ...amountConditionsSql(Prisma.sql`r.amount`, filter),
     ...tipConditionsSql(Prisma.sql`r.tip_amount`, filter),
-    ...timeConditionsSql(eventAt, filter, filter.timeZone),
+    ...timeConditionsSql(eventAt, filter, filter),
   );
 
   if (filter.q) {

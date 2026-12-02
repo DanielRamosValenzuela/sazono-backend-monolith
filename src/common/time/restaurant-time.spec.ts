@@ -1,9 +1,11 @@
 import {
   addDaysToDateKey,
+  businessDateKey,
   daysBetweenDateKeys,
   formatZonedDateTime,
   isDateKey,
   zonedDateKey,
+  zonedInstantAt,
   zonedStartOfDay,
 } from './restaurant-time';
 
@@ -54,5 +56,81 @@ describe('restaurant-time', () => {
     expect(isDateKey('2026-2-8')).toBe(false);
     expect(addDaysToDateKey('2026-02-28', 1)).toBe('2026-03-01');
     expect(daysBetweenDateKeys('2026-01-01', '2026-01-03')).toBe(2);
+  });
+  describe('business day', () => {
+    it('equals the calendar day start when the hour is 0, DST days included', () => {
+      for (const key of [
+        '2026-01-15',
+        '2026-04-04',
+        '2026-04-05',
+        '2026-07-15',
+        '2026-09-05',
+        '2026-09-06',
+        '2026-09-07',
+      ]) {
+        expect(zonedInstantAt(key, 0, SANTIAGO).toISOString()).toBe(
+          zonedStartOfDay(key, SANTIAGO).toISOString(),
+        );
+      }
+    });
+
+    it('starts the day at the given local hour in summer and winter', () => {
+      expect(zonedInstantAt('2026-01-15', 4, SANTIAGO).toISOString()).toBe(
+        '2026-01-15T07:00:00.000Z',
+      );
+      expect(zonedInstantAt('2026-07-15', 4, SANTIAGO).toISOString()).toBe(
+        '2026-07-15T08:00:00.000Z',
+      );
+    });
+
+    it('resolves the hour with the offset of that day across the daylight saving changes', () => {
+      expect(zonedInstantAt('2026-09-05', 4, SANTIAGO).toISOString()).toBe(
+        '2026-09-05T08:00:00.000Z',
+      );
+      expect(zonedInstantAt('2026-09-06', 4, SANTIAGO).toISOString()).toBe(
+        '2026-09-06T07:00:00.000Z',
+      );
+      expect(zonedInstantAt('2026-04-04', 4, SANTIAGO).toISOString()).toBe(
+        '2026-04-04T07:00:00.000Z',
+      );
+      expect(zonedInstantAt('2026-04-05', 4, SANTIAGO).toISOString()).toBe(
+        '2026-04-05T08:00:00.000Z',
+      );
+      expect(zonedInstantAt('2026-09-06', 0, SANTIAGO).toISOString()).toBe(
+        '2026-09-06T04:00:00.000Z',
+      );
+    });
+
+    it('keeps the window of the day before a daylight saving change at 23 or 25 hours', () => {
+      const hours = (from: string, to: string) =>
+        (zonedInstantAt(to, 4, SANTIAGO).getTime() -
+          zonedInstantAt(from, 4, SANTIAGO).getTime()) /
+        3_600_000;
+
+      expect(hours('2026-09-05', '2026-09-06')).toBe(23);
+      expect(hours('2026-04-04', '2026-04-05')).toBe(25);
+      expect(hours('2026-12-01', '2026-12-02')).toBe(24);
+    });
+
+    it('assigns 01:30 to the previous business day and 04:00 to the new one', () => {
+      expect(
+        businessDateKey(new Date('2026-12-02T04:30:00.000Z'), SANTIAGO, 4),
+      ).toBe('2026-12-01');
+      expect(
+        businessDateKey(new Date('2026-12-02T06:59:59.000Z'), SANTIAGO, 4),
+      ).toBe('2026-12-01');
+      expect(
+        businessDateKey(new Date('2026-12-02T07:00:00.000Z'), SANTIAGO, 4),
+      ).toBe('2026-12-02');
+      expect(
+        businessDateKey(new Date('2026-12-02T04:30:00.000Z'), SANTIAGO, 0),
+      ).toBe('2026-12-02');
+    });
+
+    it('rolls the previous business day across a month boundary', () => {
+      expect(
+        businessDateKey(new Date('2026-12-01T05:00:00.000Z'), SANTIAGO, 4),
+      ).toBe('2026-11-30');
+    });
   });
 });

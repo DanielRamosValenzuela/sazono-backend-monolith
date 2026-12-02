@@ -25,6 +25,7 @@ const authUser = {
 const scope: ReportScope = {
   branchId: 'branch-1',
   timeZone: 'America/Santiago',
+  businessDayStartHour: 0,
   from: '2026-07-14',
   to: '2026-07-15',
   start: new Date('2026-07-14T04:00:00.000Z'),

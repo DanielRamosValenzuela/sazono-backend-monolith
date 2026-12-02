@@ -479,6 +479,7 @@ export class GetRefundsReportService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       scopedToStaffUserId: scope.cashierScoped ? scope.cashierId : null,
       cashierId: scope.cashierScoped ? null : scope.cashierId,
       requestedById: scope.cashierScoped ? null : requestedById,

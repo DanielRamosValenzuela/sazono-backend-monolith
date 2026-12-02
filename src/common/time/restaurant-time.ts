@@ -3,6 +3,7 @@ const DAY_MS = 24 * HOUR_MS;
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const DEFAULT_RESTAURANT_TIMEZONE = 'America/Santiago';
+export const DEFAULT_BUSINESS_DAY_START_HOUR = 4;
 
 type ZonedParts = {
   year: number;
@@ -108,6 +109,39 @@ export function zonedStartOfDay(dateKey: string, timeZone: string): Date {
   }
 
   return new Date(instant);
+}
+
+export function zonedInstantAt(
+  dateKey: string,
+  hour: number,
+  timeZone: string,
+): Date {
+  const wallClockAsUtc =
+    new Date(`${dateKey}T00:00:00.000Z`).getTime() + hour * HOUR_MS;
+  const firstGuess =
+    wallClockAsUtc - zonedOffsetMs(new Date(wallClockAsUtc), timeZone);
+  let instant = wallClockAsUtc - zonedOffsetMs(new Date(firstGuess), timeZone);
+
+  while (
+    instant + zonedOffsetMs(new Date(instant), timeZone) <
+    wallClockAsUtc
+  ) {
+    instant += HOUR_MS;
+  }
+
+  return new Date(instant);
+}
+
+export function businessDateKey(
+  date: Date,
+  timeZone: string,
+  startHour: number,
+): string {
+  const key = zonedDateKey(date, timeZone);
+
+  return readZonedParts(date, timeZone).hour < startHour
+    ? addDaysToDateKey(key, -1)
+    : key;
 }
 
 export function formatZonedDateTime(date: Date, timeZone: string): string {
