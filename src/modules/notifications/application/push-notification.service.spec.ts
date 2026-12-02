@@ -1,4 +1,4 @@
-import { Role } from '@prisma/client';
+import { Role, StaffUserStatus } from '@prisma/client';
 import type { FirebaseAdminService } from '../../../common/firebase/firebase-admin.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { PushNotificationService } from './push-notification.service';
@@ -170,8 +170,43 @@ describe('PushNotificationService', () => {
       expect.objectContaining({
         where: {
           staffUserId: { in: ['staff-kitchen-1', 'staff-bar-1'] },
+          staffUser: { status: StaffUserStatus.ACTIVE },
         },
       }),
     );
+  });
+
+  it('only addresses ACTIVE staff when resolving roles and device tokens', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+    staffUserBranchRoleFindManyMock.mockResolvedValue([
+      { staffUserId: 'staff-kitchen-1' },
+    ]);
+    staffDeviceTokenFindManyMock.mockResolvedValue([]);
+
+    await service.notifyBranchRoles('branch-1', [Role.KITCHEN], {
+      title: 'Nueva orden',
+      body: 'Hay una nueva orden.',
+    });
+    await service.sendDataToBranchRoles('branch-1', [Role.KITCHEN], {
+      type: 'refresh',
+    });
+
+    for (const call of staffUserBranchRoleFindManyMock.mock.calls) {
+      expect(call[0].where.staffUser).toEqual({
+        status: StaffUserStatus.ACTIVE,
+      });
+    }
+    expect(staffUserBranchRoleFindManyMock).toHaveBeenCalledTimes(2);
+    for (const call of staffDeviceTokenFindManyMock.mock.calls) {
+      expect(call[0].where.staffUser).toEqual({
+        status: StaffUserStatus.ACTIVE,
+      });
+    }
+    expect(staffDeviceTokenFindManyMock).toHaveBeenCalledTimes(2);
+    expect(sendEachForMulticastMock).not.toHaveBeenCalled();
   });
 });
