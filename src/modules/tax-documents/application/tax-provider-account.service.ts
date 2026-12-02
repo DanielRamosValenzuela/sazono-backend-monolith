@@ -24,6 +24,7 @@ import type {
   TaxDocumentProviderPort,
 } from './ports/tax-document-provider.port';
 import { TAX_DOCUMENT_PROVIDER } from './ports/tax-document-provider.port';
+import { requeueStuckTaxDocuments } from './tax-documents-requeue';
 import type { PutTaxProviderDto } from '../presentation/http/dto/tax-documents.dto';
 import type { TaxProviderStateDto } from '../presentation/http/dto/tax-documents.dto';
 
@@ -232,6 +233,27 @@ export class TaxProviderAccountService {
         ip: meta.ip,
         userAgent: meta.userAgent,
       });
+
+      const requeue = await requeueStuckTaxDocuments(
+        tx,
+        { restaurantId: context.restaurantId, environment: dto.environment },
+        now,
+      );
+
+      if (requeue.requeued > 0) {
+        await this.audit.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'TAX_DOCUMENTS_RETRY_ALL',
+          entityType: 'Restaurant',
+          entityId: context.restaurantId,
+          after: { ...requeue, trigger: 'PROVIDER_CONNECTED' },
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+        });
+      }
     });
 
     return this.buildState(context.restaurantId);

@@ -35,6 +35,10 @@ import {
   enqueueTaxDocument,
   findActiveTaxProviderAccount,
 } from './tax-documents-outbox';
+import {
+  requeueStuckTaxDocuments,
+  type RequeueResult,
+} from './tax-documents-requeue';
 import { TaxProviderAccountService } from './tax-provider-account.service';
 
 export const TAX_DOCUMENT_READ_ROLES: Role[] = [
@@ -193,6 +197,36 @@ export class TaxDocumentsService {
     });
 
     return mapTaxDocument(updated);
+  }
+
+  async retryAll(
+    authUser: JwtPayload,
+    branchId: string,
+    meta: RequestMeta,
+  ): Promise<RequeueResult> {
+    const context = await this.branchAccess.ensureAccess(authUser, branchId, [
+      Role.ADMIN,
+    ]);
+    const result = await requeueStuckTaxDocuments(
+      this.prisma,
+      { restaurantId: context.restaurantId },
+      new Date(),
+    );
+
+    await this.audit.record(null, {
+      restaurantId: context.restaurantId,
+      branchId,
+      actorStaffUserId: context.staffUserId,
+      actorRole: Role.ADMIN,
+      action: 'TAX_DOCUMENTS_RETRY_ALL',
+      entityType: 'Restaurant',
+      entityId: context.restaurantId,
+      after: result,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+
+    return result;
   }
 
   async reissue(

@@ -142,6 +142,25 @@ export class TaxDocumentsController {
     return this.documents.retry(authUser, id, readRequestMeta(request));
   }
 
+  @Post('branches/:branchId/tax-documents/retry-all')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Reencola todos los documentos detenidos del restaurante que aun se pueden reintentar y cuenta los que requieren volver a emitir. Requiere ADMIN.',
+  })
+  retryAll(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Req() request: Request,
+  ): Promise<{ requeued: number; needsReissue: number }> {
+    return this.documents.retryAll(
+      authUser,
+      branchId,
+      readRequestMeta(request),
+    );
+  }
+
   @Post('tax-documents/:id/reissue')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })

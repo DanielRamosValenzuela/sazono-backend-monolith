@@ -68,6 +68,7 @@ function build(
       findUnique: jest.fn().mockResolvedValue(document),
       findUniqueOrThrow: jest.fn().mockResolvedValue(document),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(0),
     },
   };
   const branchAccess = {
@@ -254,6 +255,64 @@ describe('TaxDocumentsService.retry', () => {
       ctx.service.retry(authUser, 'td-1', meta),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(ctx.prisma.taxDocument.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('TaxDocumentsService.retryAll', () => {
+  it('requires ADMIN and requeues only stuck PENDING documents of the restaurant inside the dedupe window', async () => {
+    const ctx = build(row());
+    ctx.prisma.taxDocument.updateMany.mockResolvedValue({ count: 4 });
+    ctx.prisma.taxDocument.count.mockResolvedValue(2);
+
+    const result = await ctx.service.retryAll(authUser, 'br-1', meta);
+
+    expect(ctx.branchAccess.ensureAccess).toHaveBeenCalledWith(
+      authUser,
+      'br-1',
+      [Role.ADMIN],
+    );
+    expect(result).toEqual({ requeued: 4, needsReissue: 2 });
+    const call = ctx.prisma.taxDocument.updateMany.mock.calls[0] as [
+      {
+        where: {
+          restaurantId: string;
+          status: TaxDocumentStatus;
+          nextAttemptAt: null;
+          OR: Array<Record<string, unknown>>;
+        };
+        data: Record<string, unknown>;
+      },
+    ];
+    expect(call[0].where).toMatchObject({
+      restaurantId: 'rest-1',
+      status: TaxDocumentStatus.PENDING,
+      nextAttemptAt: null,
+    });
+    expect(call[0].where.OR).toEqual([
+      { providerDocId: { not: null } },
+      { createdAt: { gt: expect.any(Date) } },
+    ]);
+    expect(call[0].data).toMatchObject({ attempts: 0, lastError: null });
+    expect(call[0].data.nextAttemptAt).toBeInstanceOf(Date);
+    expect(ctx.audit.record).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        action: 'TAX_DOCUMENTS_RETRY_ALL',
+        restaurantId: 'rest-1',
+        actorStaffUserId: 'staff-1',
+        after: { requeued: 4, needsReissue: 2 },
+      }),
+    );
+  });
+
+  it('propagates a role failure without touching documents', async () => {
+    const ctx = build(row(), { forbidden: true });
+
+    await expect(
+      ctx.service.retryAll(authUser, 'br-1', meta),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ctx.prisma.taxDocument.updateMany).not.toHaveBeenCalled();
+    expect(ctx.audit.record).not.toHaveBeenCalled();
   });
 });
 

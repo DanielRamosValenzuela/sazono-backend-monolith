@@ -1,14 +1,17 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   Prisma,
+  Role,
   TaxDocumentStatus,
   TaxDocumentType,
   type TaxDocument,
 } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { PushNotificationService } from '../../notifications/application/push-notification.service';
 import {
   DEDUPE_REVIEW_CODE,
+  computeAccountWaitAt,
   computeNextAttemptAt,
   isOutsideDedupeWindow,
 } from '../domain/retry-policy';
@@ -27,6 +30,7 @@ import { TaxProviderAccountService } from './tax-provider-account.service';
 const DEFER_REFERENCE_MS = 60_000;
 const MAX_ERROR_LENGTH = 500;
 const RECONCILE_BATCH = 50;
+const STUCK_ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 
 type DocumentWithReference = TaxDocument & {
   referenceDocument: {
@@ -46,6 +50,7 @@ function formatError(code: string, message: string): string {
 @Injectable()
 export class TaxDocumentWorkerService {
   private readonly logger = new Logger(TaxDocumentWorkerService.name);
+  private readonly lastStuckAlert = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -55,6 +60,7 @@ export class TaxDocumentWorkerService {
     private readonly refundSync: RefundCreditNoteSync,
     @Inject(TAX_DOCUMENT_PROVIDER)
     private readonly provider: TaxDocumentProviderPort,
+    private readonly push: PushNotificationService,
   ) {}
 
   async runOnce(): Promise<WorkerRunResult> {
@@ -234,7 +240,7 @@ export class TaxDocumentWorkerService {
         snapshot.environment,
       );
     } catch {
-      await this.retryLater(doc, attempts, {
+      await this.waitForAccount(doc, {
         retryable: true,
         code: 'CREDENTIALS_UNREADABLE',
         message: 'No se pudo descifrar la API key del proveedor.',
@@ -245,7 +251,7 @@ export class TaxDocumentWorkerService {
     }
 
     if (!resolvedAccount) {
-      await this.retryLater(doc, attempts, {
+      await this.waitForAccount(doc, {
         retryable: true,
         code: 'NO_ACTIVE_ACCOUNT',
         message: snapshot.environment
@@ -438,23 +444,54 @@ export class TaxDocumentWorkerService {
       entityId: doc.id,
       after: { attempts, code: DEDUPE_REVIEW_CODE },
     });
+    await this.alertStuck(doc);
   }
 
-  private async retryLater(
+  private waitForAccount(
+    doc: TaxDocument,
+    failure: ProviderFailure,
+  ): Promise<void> {
+    return this.scheduleRetry(
+      doc,
+      doc.attempts,
+      failure,
+      computeAccountWaitAt(doc.createdAt, new Date()),
+    );
+  }
+
+  private retryLater(
     doc: TaxDocument,
     attempts: number,
     failure: ProviderFailure,
     providerStatus?: string,
     folio?: number | null,
   ): Promise<void> {
-    const now = new Date();
-    const nextAttemptAt = computeNextAttemptAt(
-      now,
+    return this.scheduleRetry(
+      doc,
       attempts,
-      this.config.retryBaseMs,
-      this.config.maxAttempts,
-      failure.retryAfterMs ?? undefined,
+      failure,
+      computeNextAttemptAt(
+        new Date(),
+        attempts,
+        this.config.retryBaseMs,
+        this.config.maxAttempts,
+        failure.retryAfterMs ?? undefined,
+        doc.createdAt,
+      ),
+      providerStatus,
+      folio,
     );
+  }
+
+  private async scheduleRetry(
+    doc: TaxDocument,
+    attempts: number,
+    failure: ProviderFailure,
+    nextAttemptAt: Date | null,
+    providerStatus?: string,
+    folio?: number | null,
+  ): Promise<void> {
+    const now = new Date();
 
     await this.prisma.taxDocument.updateMany({
       where: { id: doc.id, status: TaxDocumentStatus.PENDING },
@@ -479,6 +516,31 @@ export class TaxDocumentWorkerService {
         entityId: doc.id,
         after: { attempts, code: failure.code },
       });
+      await this.alertStuck(doc);
+    }
+  }
+
+  private async alertStuck(doc: TaxDocument): Promise<void> {
+    const last = this.lastStuckAlert.get(doc.branchId) ?? 0;
+
+    if (Date.now() - last < STUCK_ALERT_COOLDOWN_MS) {
+      return;
+    }
+
+    this.lastStuckAlert.set(doc.branchId, Date.now());
+
+    try {
+      await this.push.notifyBranchRoles(doc.branchId, [Role.ADMIN], {
+        title: 'Boleta sin emitir',
+        body: 'Una boleta no se pudo emitir. Revisa Facturación.',
+        data: { type: 'TAX_DOCUMENT_STUCK', documentId: doc.id },
+      });
+    } catch (error) {
+      this.logger.error(
+        `No se pudo avisar de un documento tributario detenido: ${
+          error instanceof Error ? error.message : 'error desconocido'
+        }`,
+      );
     }
   }
 

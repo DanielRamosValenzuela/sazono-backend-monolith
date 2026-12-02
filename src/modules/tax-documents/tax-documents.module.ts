@@ -3,6 +3,7 @@ import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { TAX_DOCUMENT_PROVIDER } from './application/ports/tax-document-provider.port';
 import { TaxDocumentWorkerService } from './application/tax-document-worker.service';
 import { TaxDocumentsConfigService } from './application/tax-documents-config.service';
@@ -15,7 +16,7 @@ import { TaxDocumentsScheduler } from './infrastructure/tax-documents.scheduler'
 import { TaxDocumentsController } from './presentation/http/tax-documents.controller';
 
 @Module({
-  imports: [AuthModule, AuditModule],
+  imports: [AuthModule, AuditModule, NotificationsModule],
   controllers: [TaxDocumentsController],
   providers: [
     TaxDocumentsConfigService,
