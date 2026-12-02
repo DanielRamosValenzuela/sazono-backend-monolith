@@ -12,6 +12,7 @@ import {
   type TipDayRecord,
   type TipPayoutRecord,
 } from '../infrastructure/reports-insights.prisma.repository';
+import { isChileanPublicHoliday } from './chile-holidays';
 import type { CsvDownload } from './get-sales-by-order.service';
 import {
   ZERO,
@@ -110,7 +111,7 @@ export function addBusinessDays(dateKey: string, days: number): string {
     current = addDaysToDateKey(current, 1);
     const weekday = new Date(`${current}T00:00:00.000Z`).getUTCDay();
 
-    if (weekday !== 0 && weekday !== 6) {
+    if (weekday !== 0 && weekday !== 6 && !isChileanPublicHoliday(current)) {
       remaining -= 1;
     }
   }

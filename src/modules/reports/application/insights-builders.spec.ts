@@ -270,10 +270,16 @@ describe('time buckets', () => {
 
 describe('addBusinessDays', () => {
   it.each([
-    ['2026-07-15', 7, '2026-07-24'],
-    ['2026-07-12', 7, '2026-07-21'],
+    ['2026-07-15', 7, '2026-07-27'],
+    ['2026-07-12', 7, '2026-07-22'],
     ['2026-07-17', 1, '2026-07-20'],
     ['2026-07-18', 5, '2026-07-24'],
+    ['2026-08-03', 7, '2026-08-12'],
+    ['2026-12-07', 2, '2026-12-10'],
+    ['2026-12-24', 1, '2026-12-28'],
+    ['2026-12-31', 1, '2027-01-04'],
+    ['2027-03-25', 1, '2027-03-29'],
+    ['2028-07-14', 1, '2028-07-17'],
   ])('%s plus %i business days is %s', (from, days, expected) => {
     expect(addBusinessDays(from, days)).toBe(expected);
   });
@@ -329,7 +335,7 @@ describe('buildTips', () => {
   ];
 
   it('splits the tip by method and flags card tips past the seven business days', () => {
-    const result = buildTips(days, payouts, '2026-07-24');
+    const result = buildTips(days, payouts, '2026-07-25');
     const ana = result.byWaiter[0];
 
     expect(ana).toMatchObject({
@@ -344,8 +350,8 @@ describe('buildTips', () => {
       cardTipOverdue: '600',
       cardTipPending: '300',
       oldestCardTipDate: '2026-07-14',
-      oldestCardTipDueDate: '2026-07-23',
-      oldestCardTipAgeDays: 10,
+      oldestCardTipDueDate: '2026-07-24',
+      oldestCardTipAgeDays: 11,
       payoutStatus: 'OVERDUE',
     });
     expect(result.byWaiter[1]).toMatchObject({
@@ -367,12 +373,12 @@ describe('buildTips', () => {
       cardTipOverdue: '600',
       cardTipPending: '300',
       overdueWaiters: 1,
-      asOf: '2026-07-24',
+      asOf: '2026-07-25',
     });
   });
 
   it('keeps card tips pending while the due date has not passed', () => {
-    const result = buildTips(days, payouts, '2026-07-23');
+    const result = buildTips(days, payouts, '2026-07-24');
 
     expect(result.byWaiter[0]).toMatchObject({
       cardTipOverdue: '0',
