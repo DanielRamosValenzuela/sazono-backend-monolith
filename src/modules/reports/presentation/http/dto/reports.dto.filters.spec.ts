@@ -73,7 +73,7 @@ describe('SalesByOrderQueryDto filters', () => {
     [{ weekdays: '8' }, 'weekdays'],
     [{ weekdays: '1,,2' }, 'weekdays'],
     [{ weekdays: '1,2,3,4,5,6,7,1' }, 'weekdays'],
-    [{ q: 'x'.repeat(201) }, 'q'],
+    [{ q: 'x'.repeat(101) }, 'q'],
     [{ q: ['a', 'b'] }, 'q'],
     [{ productName: 'x'.repeat(401) }, 'productName'],
     [{ categoryPath: 'x'.repeat(901) }, 'categoryPath'],
@@ -94,8 +94,14 @@ describe('SalesByOrderQueryDto filters', () => {
         timeFrom: '00:00',
         timeTo: '23:59',
         weekdays: '7',
-        q: 'x'.repeat(200),
+        q: 'x'.repeat(100),
       }),
+    ).toEqual([]);
+  });
+
+  it('measures q after trimming surrounding spaces', () => {
+    expect(
+      errorsFor(SalesByOrderQueryDto, { q: `  ${'x'.repeat(100)}  ` }),
     ).toEqual([]);
   });
 
