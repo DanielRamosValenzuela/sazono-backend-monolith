@@ -35,6 +35,17 @@ export function assertStaffEntirelyInScope(
   }
 }
 
+export function assertStaffCredentialsManageable(
+  adminBranchIds: ReadonlySet<string>,
+  roles: ScopedRole[],
+): void {
+  if (roles.length === 0) {
+    throw outOfScope();
+  }
+
+  assertStaffEntirelyInScope(adminBranchIds, roles);
+}
+
 export function assertNoAdminRoleOutOfScope(
   adminBranchIds: ReadonlySet<string>,
   roles: ScopedRole[],

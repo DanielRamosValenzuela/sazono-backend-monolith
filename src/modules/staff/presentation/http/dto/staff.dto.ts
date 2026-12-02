@@ -11,6 +11,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -88,6 +89,32 @@ export class UpdateStaffUserDto {
   @ValidateNested({ each: true })
   @Type(() => StaffBranchRoleInputDto)
   branchRoles?: StaffBranchRoleInputDto[];
+}
+
+export class ResetStaffPasswordDto {
+  @ApiPropertyOptional({
+    example: 'Temporal123!',
+    description:
+      'Contraseña nueva. Si se omite, el servidor genera una temporal de 12 caracteres y la devuelve una sola vez.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(72)
+  newPassword?: string;
+}
+
+export class ResetStaffPasswordResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  staffUserId!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Contraseña temporal generada por el servidor. Solo viene cuando la solicitud no trajo newPassword y no se puede volver a consultar.',
+  })
+  temporaryPassword!: string | null;
 }
 
 class StaffBranchRoleResponseDto {
