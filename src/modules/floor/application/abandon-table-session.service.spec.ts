@@ -7,9 +7,12 @@ import type { BranchAccessService } from '../../../common/branch-access/branch-a
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock('../../payments/application/assert-no-active-terminal-charge', () => ({
-  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
-}));
+jest.mock(
+  '../../payments/application/assert-no-active-terminal-charge',
+  () => ({
+    assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+  }),
+);
 
 describe('AbandonTableSessionService', () => {
   const tableSessionFindUniqueMock = jest.fn();
