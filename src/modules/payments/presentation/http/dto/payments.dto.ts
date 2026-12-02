@@ -356,6 +356,19 @@ export class BillSplitParticipantDetailResponseDto {
   billStatus!: BillStatus;
 
   @ApiProperty({
+    example: '11800',
+    description:
+      'Monto que el participante puede pagar ahora: su parte pendiente sin superar el saldo real de la cuenta.',
+  })
+  payableAmount!: string;
+
+  @ApiProperty({
+    description:
+      'true cuando la parte pendiente del participante supera el saldo de la cuenta (la cuenta cambió después de dividirla); el pago se rechaza con SPLIT_OUT_OF_SYNC.',
+  })
+  outOfSync!: boolean;
+
+  @ApiProperty({
     type: () => [QrPaymentConfigOptionResponseDto],
     description:
       'Pasarelas conectadas y disponibles para pagar, ordenadas por prioridad. Vacio si el participante solo puede pagar de forma manual.',

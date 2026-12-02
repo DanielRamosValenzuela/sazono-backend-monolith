@@ -44,18 +44,13 @@ import {
   releaseFailedAttempt,
 } from './release-failed-attempt';
 import { requireSettledCharge } from './require-settled-charge';
+import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
 import { updateBillSplitStatus } from './update-bill-split-status';
 import type {
   PayBillSplitParticipantDto,
   PaymentResultResponseDto,
 } from '../presentation/http/dto/payments.dto';
-
-const PAYABLE_PARTICIPANT_STATUSES: BillSplitParticipantStatus[] = [
-  BillSplitParticipantStatus.PENDING,
-  BillSplitParticipantStatus.PARTIALLY_PAID,
-  BillSplitParticipantStatus.FAILED,
-];
 
 @Injectable()
 export class PayBillSplitParticipantService {

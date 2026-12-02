@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
 import { CancelOrderService } from './cancel-order.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -21,6 +22,9 @@ jest.mock(
     assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
   }),
 );
+jest.mock('../../payments/application/reconcile-bill-split', () => ({
+  reconcileBillSplit: jest.fn().mockResolvedValue(false),
+}));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest
     .fn()
@@ -318,6 +322,10 @@ describe('CancelOrderService', () => {
 
     const result = await service.execute(authUser, 'order-4', {});
     expect(result.status).toBe(OrderStatus.CANCELLED);
+    expect(reconcileBillSplit).toHaveBeenCalledWith(
+      expect.anything(),
+      'bill-1',
+    );
   });
 
   it('answers REFUND_REQUIRED with the bill id for a prepaid order in production', async () => {

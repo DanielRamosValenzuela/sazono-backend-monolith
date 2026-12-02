@@ -3,7 +3,7 @@
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BillSplitStatus, Role } from '@prisma/client';
+import { BillSplitStatus, BillStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
@@ -86,6 +86,9 @@ export class GetCurrentBillSplitService {
         billId,
         status: {
           in: ACTIVE_SPLIT_STATUSES,
+        },
+        bill: {
+          status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
         },
       },
       include: BILL_SPLIT_INCLUDE,

@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { reconcileBillSplit } from './reconcile-bill-split';
 import { ChargePaymentService } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -31,6 +32,9 @@ jest.mock('./reserve-payment-attempt', () => ({
       input: unknown,
     ) => client.paymentAttempt.create({ data: input }),
   ),
+}));
+jest.mock('./reconcile-bill-split', () => ({
+  reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));
 jest.mock('./assert-no-active-terminal-charge', () => ({
   assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
@@ -166,6 +170,10 @@ describe('SettleBillPaymentService', () => {
     expect(result.bill.remainingAmount).toBe('13600');
     expect(txSessionUpdateManyMock).not.toHaveBeenCalled();
     expect(resolveAvailableMock).not.toHaveBeenCalled();
+    expect(reconcileBillSplit).toHaveBeenCalledWith(
+      expect.anything(),
+      'bill-1',
+    );
   });
 
   it('persists tip separately plus the collector method, cashier and source on the payment', async () => {

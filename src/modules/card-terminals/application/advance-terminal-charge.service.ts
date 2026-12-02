@@ -10,6 +10,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from '../../payments/application/apply-payment-to-bill';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import {
   FinalizePaymentService,
   PaymentSource,
@@ -241,6 +242,7 @@ export class AdvanceTerminalChargeService {
         });
 
         await applyPaymentToBill(tx, charge.billId, total, charge.tipAmount);
+        await reconcileBillSplit(tx, charge.billId);
 
         await tx.terminalCharge.update({
           where: { id: charge.id },

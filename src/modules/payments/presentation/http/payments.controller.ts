@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
@@ -7,6 +16,7 @@ import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
+import { CancelBillSplitService } from '../../application/cancel-bill-split.service';
 import { CreateBillSplitService } from '../../application/create-bill-split.service';
 import { GetCurrentBillSplitService } from '../../application/get-current-bill-split.service';
 import { ListBillPaymentsService } from '../../application/list-bill-payments.service';
@@ -28,6 +38,7 @@ export class PaymentsController {
     private readonly listBillPaymentsService: ListBillPaymentsService,
     private readonly createBillSplitService: CreateBillSplitService,
     private readonly getCurrentBillSplitService: GetCurrentBillSplitService,
+    private readonly cancelBillSplitService: CancelBillSplitService,
   ) {}
 
   @Post('bills/:billId')
@@ -84,5 +95,20 @@ export class PaymentsController {
     @Param('billId') billId: string,
   ): Promise<BillSplitResponseDto | null> {
     return this.getCurrentBillSplitService.executeForStaff(authUser, billId);
+  }
+
+  @Post('bills/:billId/splits/current/cancel')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Cancela las partes sin pagar del split activo de la cuenta. Los pagos ya hechos se conservan y el saldo restante puede dividirse de nuevo.',
+  })
+  cancelCurrentBillSplit(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('billId') billId: string,
+  ): Promise<BillSplitResponseDto> {
+    return this.cancelBillSplitService.execute(authUser, billId);
   }
 }

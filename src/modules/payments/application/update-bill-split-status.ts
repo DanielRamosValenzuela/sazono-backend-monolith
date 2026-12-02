@@ -32,9 +32,10 @@ export async function updateBillSplitStatus(
       ? BillSplitStatus.PARTIALLY_PAID
       : BillSplitStatus.OPEN;
 
-  await tx.billSplit.update({
+  await tx.billSplit.updateMany({
     where: {
       id: billSplitId,
+      status: { not: BillSplitStatus.CANCELLED },
     },
     data: {
       status,

@@ -1,6 +1,5 @@
 import { ConflictException } from '@nestjs/common';
 import {
-  BillSplitParticipantStatus,
   BillStatus,
   type PaymentAttempt,
   PaymentAttemptStatus,
@@ -9,6 +8,7 @@ import {
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 import { mapPaymentTransactionError } from './release-failed-attempt';
 
 export const PAYMENT_DUPLICATE_WINDOW_MS = 30 * 1000;
@@ -16,11 +16,6 @@ export const PAYMENT_DUPLICATE_WINDOW_MS = 30 * 1000;
 const PAYABLE_BILL_STATUSES: BillStatus[] = [
   BillStatus.OPEN,
   BillStatus.PARTIALLY_PAID,
-];
-const PAYABLE_PARTICIPANT_STATUSES: BillSplitParticipantStatus[] = [
-  BillSplitParticipantStatus.PENDING,
-  BillSplitParticipantStatus.PARTIALLY_PAID,
-  BillSplitParticipantStatus.FAILED,
 ];
 
 export type ReservePaymentAttemptInput = {

@@ -33,6 +33,7 @@ import {
   mapPaymentTransactionError,
   releaseFailedAttempt,
 } from './release-failed-attempt';
+import { reconcileBillSplit } from './reconcile-bill-split';
 import { requireSettledCharge } from './require-settled-charge';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
 import type { PaymentChannel } from '../domain/payment-channel';
@@ -170,6 +171,8 @@ export class SettleBillPaymentService {
           paidAmount,
           tipDelta,
         );
+
+        await reconcileBillSplit(tx, bill.id);
 
         return { payment, billAfterPayment };
       });

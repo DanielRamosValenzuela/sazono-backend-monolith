@@ -51,6 +51,7 @@ describe('GetBillSplitParticipantService', () => {
     billSplit: {
       bill: {
         status: BillStatus.PARTIALLY_PAID,
+        remainingAmount: new Prisma.Decimal(11800),
         branch: {
           restaurantId: 'restaurant-1',
           restaurant: {
@@ -69,7 +70,49 @@ describe('GetBillSplitParticipantService', () => {
     status: BillSplitParticipantStatus.PENDING,
     currency: 'CLP',
     billStatus: BillStatus.PARTIALLY_PAID,
+    payableAmount: '11800',
+    outOfSync: false,
   };
+
+  it('caps the payable amount and flags the link when the bill owes less than the share', async () => {
+    findFirstMock.mockResolvedValue({
+      ...participant,
+      billSplit: {
+        bill: {
+          ...participant.billSplit.bill,
+          remainingAmount: new Prisma.Decimal(4000),
+        },
+      },
+    });
+    findConnectedByRestaurantMock.mockResolvedValue([]);
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result).toMatchObject({ payableAmount: '4000', outOfSync: true });
+  });
+
+  it('reports a cancelled participant that already paid as not payable', async () => {
+    findFirstMock.mockResolvedValue({
+      ...participant,
+      status: BillSplitParticipantStatus.CANCELLED,
+      paidAmount: new Prisma.Decimal(11800),
+      billSplit: {
+        bill: {
+          ...participant.billSplit.bill,
+          remainingAmount: new Prisma.Decimal(0),
+        },
+      },
+    });
+    findConnectedByRestaurantMock.mockResolvedValue([]);
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result).toMatchObject({
+      status: BillSplitParticipantStatus.CANCELLED,
+      payableAmount: '0',
+      outOfSync: false,
+    });
+  });
 
   it('returns no options when there is no connected account', async () => {
     findFirstMock.mockResolvedValue(participant);

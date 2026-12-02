@@ -9,11 +9,15 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { ORDER_CREATED_EVENT } from '../domain/order-events';
 import { CreateWaiterOrderService } from './create-waiter-order.service';
 import type { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
+jest.mock('../../payments/application/reconcile-bill-split', () => ({
+  reconcileBillSplit: jest.fn().mockResolvedValue(false),
+}));
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
 }));
@@ -213,6 +217,10 @@ describe('CreateWaiterOrderService', () => {
       remainingAmount: new Prisma.Decimal(23700),
     });
     expect(stationTicketCreateMock).toHaveBeenCalledTimes(2);
+    expect(reconcileBillSplit).toHaveBeenCalledWith(
+      expect.anything(),
+      'bill-1',
+    );
     expect(emitMock).toHaveBeenCalledWith(ORDER_CREATED_EVENT, {
       orderId: 'order-1',
       branchId: 'branch-1',
