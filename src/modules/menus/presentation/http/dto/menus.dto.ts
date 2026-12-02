@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   MenuCategoryStatus,
@@ -14,15 +15,39 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
-  IsNumberString,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
+
+const PRICE_PATTERN = /^[0-9]{1,9}$/;
+const PRICE_DELTA_PATTERN = /^-?[0-9]{1,9}$/;
+const PRICE_MESSAGE =
+  'El precio debe ser un número entero en pesos (CLP), sin decimales ni signo, de hasta 9 dígitos.';
+const PRICE_DELTA_MESSAGE =
+  'El costo adicional debe ser un número entero en pesos (CLP), sin decimales, de hasta 9 dígitos.';
+const MAX_SORT_ORDER = 100_000;
+const MAX_SELECT = 50;
+
+function trimString({ value }: { value: unknown }): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+function TrimmedName(maxLength: number): PropertyDecorator {
+  return applyDecorators(
+    Transform(trimString),
+    IsString(),
+    IsNotEmpty(),
+    MaxLength(maxLength),
+  );
+}
 
 export class ModifierOptionResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -108,8 +133,7 @@ export class CreateModifierGroupDto {
   parentOptionId?: string;
 
   @ApiProperty({ example: 'Elige tu acompañamiento' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiProperty({
@@ -124,6 +148,7 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   minSelect?: number;
 
   @ApiPropertyOptional({ example: 1 })
@@ -131,6 +156,7 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   maxSelect?: number;
 
   @ApiPropertyOptional({ default: false })
@@ -143,14 +169,14 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class UpdateModifierGroupDto {
   @ApiPropertyOptional({ example: 'Elige tu acompañamiento' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
   @ApiPropertyOptional({
@@ -166,6 +192,7 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   minSelect?: number;
 
   @ApiPropertyOptional({ example: 1 })
@@ -173,6 +200,7 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   maxSelect?: number;
 
   @ApiPropertyOptional()
@@ -185,18 +213,18 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class CreateModifierOptionDto {
   @ApiProperty({ example: 'Papas fritas' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: '0' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_DELTA_PATTERN, { message: PRICE_DELTA_MESSAGE })
   priceDelta?: string;
 
   @ApiPropertyOptional({ default: true })
@@ -209,19 +237,19 @@ export class CreateModifierOptionDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class UpdateModifierOptionDto {
   @ApiPropertyOptional({ example: 'Papas fritas' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
   @ApiPropertyOptional({ example: '0' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_DELTA_PATTERN, { message: PRICE_DELTA_MESSAGE })
   priceDelta?: string;
 
   @ApiPropertyOptional()
@@ -234,6 +262,7 @@ export class UpdateModifierOptionDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -529,8 +558,7 @@ export class CreatePreparationStationDto {
   branchId!: string;
 
   @ApiProperty({ example: 'Cocina caliente' })
-  @IsString()
-  @MaxLength(80)
+  @TrimmedName(80)
   name!: string;
 
   @ApiProperty({
@@ -550,8 +578,7 @@ export class ListPreparationStationsQueryDto {
 export class UpdatePreparationStationDto {
   @ApiPropertyOptional({ example: 'Cocina caliente' })
   @IsOptional()
-  @IsString()
-  @MaxLength(80)
+  @TrimmedName(80)
   name?: string;
 
   @ApiPropertyOptional({
@@ -577,13 +604,11 @@ export class CreateMenuDto {
   branchId!: string;
 
   @ApiProperty({ example: 'Carta invierno 2026' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiProperty({ example: 'es' })
-  @IsString()
-  @MaxLength(10)
+  @IsIn(['es', 'en'])
   defaultLanguage!: string;
 }
 
@@ -631,6 +656,7 @@ export class CreateMenuCategoryDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 
   @ApiPropertyOptional({
@@ -645,8 +671,7 @@ export class CreateMenuCategoryDto {
 
 export class CreateMenuItemDto {
   @ApiProperty({ example: 'Pisco Sour' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: 'Pisco, limon, goma y clara.' })
@@ -656,7 +681,7 @@ export class CreateMenuItemDto {
   description?: string;
 
   @ApiProperty({ example: '5900' })
-  @IsNumberString()
+  @Matches(PRICE_PATTERN, { message: PRICE_MESSAGE })
   price!: string;
 
   @ApiPropertyOptional({ example: 'TRG-001' })
@@ -683,6 +708,7 @@ export class CreateMenuItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -702,6 +728,7 @@ export class UpdateMenuCategoryDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 
   @ApiPropertyOptional({
@@ -727,8 +754,7 @@ export class UpdateMenuCategoryDto {
 export class UpdateMenuItemDto {
   @ApiPropertyOptional({ example: 'Pisco Sour' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
   @ApiPropertyOptional({ example: 'Pisco, limon, goma y clara.' })
@@ -739,7 +765,7 @@ export class UpdateMenuItemDto {
 
   @ApiPropertyOptional({ example: '5900' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_PATTERN, { message: PRICE_MESSAGE })
   price?: string;
 
   @ApiPropertyOptional({ example: 'TRG-001' })
@@ -768,6 +794,7 @@ export class UpdateMenuItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -791,15 +818,13 @@ export class ReorderMenuItemsDto {
 
 export class UpsertCategoryTranslationDto {
   @ApiProperty({ example: 'Mains' })
-  @IsString()
-  @MaxLength(100)
+  @TrimmedName(100)
   name!: string;
 }
 
 export class UpsertItemTranslationDto {
   @ApiProperty({ example: 'Pisco Sour' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: 'Pisco, lime and simple syrup.' })

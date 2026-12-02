@@ -1,0 +1,233 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import {
+  CreateMenuCategoryDto,
+  CreateMenuDto,
+  CreateMenuItemDto,
+  CreateModifierGroupDto,
+  CreateModifierOptionDto,
+  CreatePreparationStationDto,
+  UpdateMenuItemDto,
+  UpdateModifierGroupDto,
+  UpdateModifierOptionDto,
+  UpdatePreparationStationDto,
+  UpsertCategoryTranslationDto,
+  UpsertItemTranslationDto,
+} from './menus.dto';
+
+const UUID = '4a8bd1b7-6473-4ae9-92bd-0c476b8ca676';
+
+async function errorsOf<T extends object>(
+  cls: new () => T,
+  payload: Record<string, unknown>,
+): Promise<string[]> {
+  const instance = plainToInstance(cls, payload, {
+    enableImplicitConversion: true,
+  });
+  const errors = await validate(instance, {
+    whitelist: true,
+    forbidNonWhitelisted: true,
+  });
+
+  return errors.map((error) => error.property);
+}
+
+const validItem = {
+  name: 'Pisco Sour',
+  price: '5900',
+  itemType: 'FOOD',
+  preparationStationId: UUID,
+};
+
+describe('menu item price validation', () => {
+  it.each(['0', '12000', '999999999'])('accepts %s', async (price) => {
+    expect(await errorsOf(CreateMenuItemDto, { ...validItem, price })).toEqual(
+      [],
+    );
+    expect(await errorsOf(UpdateMenuItemDto, { price })).toEqual([]);
+  });
+
+  it.each([
+    '-5',
+    '1.5',
+    '1e3',
+    ' 5',
+    '+7',
+    '',
+    '9999999999',
+    '99999999999',
+    '5900.00',
+  ])('rejects %p', async (price) => {
+    expect(await errorsOf(CreateMenuItemDto, { ...validItem, price })).toEqual([
+      'price',
+    ]);
+    expect(await errorsOf(UpdateMenuItemDto, { price })).toEqual(['price']);
+  });
+
+  it('accepts a numeric JSON price', async () => {
+    expect(
+      await errorsOf(CreateMenuItemDto, { ...validItem, price: 5900 }),
+    ).toEqual([]);
+  });
+
+  it('rejects a negative numeric JSON price', async () => {
+    expect(
+      await errorsOf(CreateMenuItemDto, { ...validItem, price: -5 }),
+    ).toEqual(['price']);
+  });
+});
+
+describe('modifier option priceDelta validation', () => {
+  it.each(['0', '500', '-500', '999999999', '-999999999'])(
+    'accepts %s',
+    async (priceDelta) => {
+      expect(
+        await errorsOf(CreateModifierOptionDto, { name: 'Palta', priceDelta }),
+      ).toEqual([]);
+      expect(await errorsOf(UpdateModifierOptionDto, { priceDelta })).toEqual(
+        [],
+      );
+    },
+  );
+
+  it.each(['1.5', '1e3', '--5', '+5', '', '9999999999', '1'.repeat(30)])(
+    'rejects %p',
+    async (priceDelta) => {
+      expect(
+        await errorsOf(CreateModifierOptionDto, { name: 'Palta', priceDelta }),
+      ).toEqual(['priceDelta']);
+      expect(await errorsOf(UpdateModifierOptionDto, { priceDelta })).toEqual([
+        'priceDelta',
+      ]);
+    },
+  );
+
+  it('keeps priceDelta optional', async () => {
+    expect(await errorsOf(CreateModifierOptionDto, { name: 'Palta' })).toEqual(
+      [],
+    );
+  });
+});
+
+describe('integer bounds', () => {
+  it('rejects sortOrder above the maximum and accepts the maximum', async () => {
+    expect(
+      await errorsOf(CreateMenuCategoryDto, {
+        name: 'Fondos',
+        sortOrder: 100000,
+      }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(CreateMenuCategoryDto, {
+        name: 'Fondos',
+        sortOrder: 2147483648,
+      }),
+    ).toEqual(['sortOrder']);
+    expect(
+      await errorsOf(UpdateMenuItemDto, { sortOrder: 2147483648 }),
+    ).toEqual(['sortOrder']);
+    expect(
+      await errorsOf(UpdateModifierOptionDto, { sortOrder: 100001 }),
+    ).toEqual(['sortOrder']);
+  });
+
+  it('rejects minSelect and maxSelect above 50', async () => {
+    const base = { branchId: UUID, name: 'Punto', selectionType: 'ONE' };
+
+    expect(
+      await errorsOf(CreateModifierGroupDto, { ...base, minSelect: 50 }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(CreateModifierGroupDto, { ...base, minSelect: 51 }),
+    ).toEqual(['minSelect']);
+    expect(await errorsOf(UpdateModifierGroupDto, { maxSelect: 51 })).toEqual([
+      'maxSelect',
+    ]);
+  });
+});
+
+describe('required names', () => {
+  const blanks = ['', '   ', '\t\n'];
+
+  it.each(blanks)('rejects blank %p on every create DTO', async (name) => {
+    expect(await errorsOf(CreateMenuItemDto, { ...validItem, name })).toEqual([
+      'name',
+    ]);
+    expect(
+      await errorsOf(CreateModifierGroupDto, {
+        branchId: UUID,
+        name,
+        selectionType: 'ONE',
+      }),
+    ).toEqual(['name']);
+    expect(await errorsOf(CreateModifierOptionDto, { name })).toEqual(['name']);
+    expect(
+      await errorsOf(CreatePreparationStationDto, {
+        branchId: UUID,
+        name,
+        stationType: 'KITCHEN',
+      }),
+    ).toEqual(['name']);
+    expect(
+      await errorsOf(CreateMenuDto, {
+        branchId: UUID,
+        name,
+        defaultLanguage: 'es',
+      }),
+    ).toEqual(['name']);
+    expect(await errorsOf(UpsertCategoryTranslationDto, { name })).toEqual([
+      'name',
+    ]);
+    expect(await errorsOf(UpsertItemTranslationDto, { name })).toEqual([
+      'name',
+    ]);
+  });
+
+  it.each(blanks)('rejects blank %p on every update DTO', async (name) => {
+    expect(await errorsOf(UpdateMenuItemDto, { name })).toEqual(['name']);
+    expect(await errorsOf(UpdateModifierGroupDto, { name })).toEqual(['name']);
+    expect(await errorsOf(UpdateModifierOptionDto, { name })).toEqual(['name']);
+    expect(await errorsOf(UpdatePreparationStationDto, { name })).toEqual([
+      'name',
+    ]);
+  });
+
+  it('keeps names optional on update DTOs', async () => {
+    expect(await errorsOf(UpdateMenuItemDto, { price: '100' })).toEqual([]);
+    expect(
+      await errorsOf(UpdatePreparationStationDto, { status: 'INACTIVE' }),
+    ).toEqual([]);
+  });
+
+  it('trims names before the length check', async () => {
+    const instance = plainToInstance(CreateMenuItemDto, {
+      ...validItem,
+      name: '  Pisco Sour  ',
+    });
+
+    expect(instance.name).toBe('Pisco Sour');
+    expect(
+      await errorsOf(CreateMenuItemDto, {
+        ...validItem,
+        name: `  ${'a'.repeat(120)}  `,
+      }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(CreateMenuItemDto, {
+        ...validItem,
+        name: 'a'.repeat(121),
+      }),
+    ).toEqual(['name']);
+  });
+
+  it('restricts the menu default language to es and en', async () => {
+    const base = { branchId: UUID, name: 'Carta' };
+
+    expect(
+      await errorsOf(CreateMenuDto, { ...base, defaultLanguage: 'en' }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(CreateMenuDto, { ...base, defaultLanguage: 'zz' }),
+    ).toEqual(['defaultLanguage']);
+  });
+});
