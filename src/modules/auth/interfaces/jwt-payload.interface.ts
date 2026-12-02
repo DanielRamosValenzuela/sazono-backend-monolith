@@ -5,6 +5,7 @@ export interface JwtPayload {
   profileType: LoginProfileType;
   profileId: string;
   restaurantId?: string;
+  pwdAt?: number;
   iat?: number;
 }
 

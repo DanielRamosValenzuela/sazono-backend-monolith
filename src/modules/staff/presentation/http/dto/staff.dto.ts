@@ -152,4 +152,10 @@ export class StaffUserResponseDto {
 
   @ApiProperty({ type: [StaffBranchRoleResponseDto] })
   branchRoles!: StaffBranchRoleResponseDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Solo en el listado: indica si el usuario ya configuró un PIN (sin exponer el PIN).',
+  })
+  hasPin?: boolean;
 }

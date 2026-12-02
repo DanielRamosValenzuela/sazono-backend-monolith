@@ -64,10 +64,11 @@ export class AuthController {
 
   @Post('pin/set')
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Configura (o reemplaza) el PIN de desbloqueo rapido del staff autenticado.',
+      'Configura el PIN del staff autenticado. Reemplazar un PIN existente exige currentPassword, salvo justo después de iniciar sesión con contraseña.',
   })
   setPin(
     @CurrentAuthUser() user: JwtPayload,

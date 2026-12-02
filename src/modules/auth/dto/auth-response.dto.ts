@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BranchStatus } from '@prisma/client';
 import { LoginProfileType } from './login.dto';
 
@@ -40,6 +40,11 @@ export class AuthenticatedProfileDto {
 
   @ApiProperty({ type: [StaffBranchRoleDto] })
   branchRoles!: StaffBranchRoleDto[];
+
+  @ApiPropertyOptional({
+    description: 'Solo perfiles staff: indica si ya configuró un PIN.',
+  })
+  hasPin?: boolean;
 }
 
 export class AuthResponseDto {

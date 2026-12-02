@@ -20,8 +20,14 @@ import {
   RESTAURANT_INACTIVE_CODE,
   RESTAURANT_INACTIVE_MESSAGE,
 } from '../../common/branch-access/branch-access.service';
+import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { LoginAttemptsService } from './application/login-attempts.service';
+import {
+  isWeakPin,
+  WEAK_PIN_CODE,
+  WEAK_PIN_MESSAGE,
+} from './application/pin-strength';
 import {
   AUTH_PROVIDER,
   PasswordRejectedError,
@@ -70,6 +76,7 @@ const STAFF_PROFILE_INCLUDE = {
 } as const;
 
 const PIN_SALT_ROUNDS = 10;
+const PIN_FRESH_PASSWORD_WINDOW_SECONDS = 10 * 60;
 const PIN_MAX_FAILED_ATTEMPTS = 5;
 const PIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 export const APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS = 20;
@@ -94,6 +101,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly loginAttempts: LoginAttemptsService,
+    private readonly auditService: AuditService,
   ) {}
 
   async login(loginDto: LoginDto): Promise<AuthResponseDto> {
@@ -122,6 +130,7 @@ export class AuthService {
       profileType: profile.profileType,
       profileId: profile.profileId,
       ...(profile.restaurantId ? { restaurantId: profile.restaurantId } : {}),
+      pwdAt: Math.floor(Date.now() / 1000),
     };
 
     const { accessToken, refreshToken, expiresIn, expiresAt } =
@@ -198,27 +207,10 @@ export class AuthService {
     user: JwtPayload,
     dto: ChangePasswordDto,
   ): Promise<AuthResponseDto> {
-    const identity = await this.authProvider.getUserById(user.sub);
-
-    if (!identity?.email) {
-      throw new UnauthorizedException('Sesion invalida.');
-    }
-
-    await this.loginAttempts.reserve(identity.email);
-
-    const verified = await this.authProvider.signInWithPassword(
-      identity.email,
+    const identity = await this.verifyCurrentPassword(
+      user,
       dto.currentPassword,
     );
-
-    if (verified?.authUserId !== identity.authUserId) {
-      throw new BadRequestException({
-        message: 'La contraseña actual no es correcta.',
-        code: 'CURRENT_PASSWORD_INVALID',
-      });
-    }
-
-    await this.loginAttempts.clear(identity.email);
 
     const profile = await this.getCurrentUser(user);
 
@@ -264,18 +256,63 @@ export class AuthService {
       );
     }
 
+    if (isWeakPin(dto.pin)) {
+      throw new BadRequestException({
+        message: WEAK_PIN_MESSAGE,
+        code: WEAK_PIN_CODE,
+      });
+    }
+
+    const staffUser = await this.prisma.staffUser.findUnique({
+      where: { id: user.profileId },
+      select: { id: true, restaurantId: true, status: true, pinHash: true },
+    });
+
+    if (!staffUser || staffUser.status !== StaffUserStatus.ACTIVE) {
+      throw this.accountDisabledError();
+    }
+
+    const replacesPin = staffUser.pinHash !== null;
+
+    if (replacesPin && !this.hasFreshPasswordProof(user)) {
+      if (!dto.currentPassword) {
+        throw new BadRequestException({
+          message: 'Ingresa tu contraseña actual para cambiar el PIN.',
+          code: 'CURRENT_PASSWORD_REQUIRED',
+        });
+      }
+
+      await this.verifyCurrentPassword(user, dto.currentPassword);
+    }
+
     const pinHash = await bcrypt.hash(dto.pin, PIN_SALT_ROUNDS);
 
-    await this.prisma.staffUser.update({
-      where: {
-        id: user.profileId,
-      },
-      data: {
-        pinHash,
-        pinSetAt: new Date(),
-        pinFailedAttempts: 0,
-        pinLockedUntil: null,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.staffUser.updateMany({
+        where: { id: staffUser.id, status: StaffUserStatus.ACTIVE },
+        data: {
+          pinHash,
+          pinSetAt: new Date(),
+          pinFailedAttempts: 0,
+          pinLockedUntil: null,
+          approvalPinFailedAttempts: 0,
+          approvalPinLockedUntil: null,
+        },
+      });
+
+      if (updated.count === 0) {
+        throw this.accountDisabledError();
+      }
+
+      await this.auditService.record(tx, {
+        restaurantId: staffUser.restaurantId,
+        branchId: null,
+        actorStaffUserId: staffUser.id,
+        actorRole: null,
+        action: replacesPin ? 'PIN_CHANGED' : 'PIN_SET',
+        entityType: 'StaffUser',
+        entityId: staffUser.id,
+      });
     });
   }
 
@@ -412,6 +449,49 @@ export class AuthService {
     `);
 
     return reserved > 0;
+  }
+
+  private async verifyCurrentPassword(
+    user: JwtPayload,
+    currentPassword: string,
+  ): Promise<AuthenticatedIdentity> {
+    const identity = await this.authProvider.getUserById(user.sub);
+
+    if (!identity?.email) {
+      throw new UnauthorizedException('Sesion invalida.');
+    }
+
+    await this.loginAttempts.reserve(identity.email);
+
+    const verified = await this.authProvider.signInWithPassword(
+      identity.email,
+      currentPassword,
+    );
+
+    if (verified?.authUserId !== identity.authUserId) {
+      throw new BadRequestException({
+        message: 'La contraseña actual no es correcta.',
+        code: 'CURRENT_PASSWORD_INVALID',
+      });
+    }
+
+    await this.loginAttempts.clear(identity.email);
+
+    return identity;
+  }
+
+  private hasFreshPasswordProof(user: JwtPayload): boolean {
+    return (
+      typeof user.pwdAt === 'number' &&
+      Date.now() / 1000 - user.pwdAt <= PIN_FRESH_PASSWORD_WINDOW_SECONDS
+    );
+  }
+
+  private accountDisabledError(): ForbiddenException {
+    return new ForbiddenException({
+      message: 'La cuenta está desactivada.',
+      code: 'ACCOUNT_DISABLED',
+    });
   }
 
   private async signTokens(payload: JwtPayload): Promise<SignedTokens> {
@@ -702,6 +782,7 @@ export class AuthService {
       firstName: staffUser.firstName,
       lastName: staffUser.lastName,
       restaurantId: staffUser.restaurantId,
+      hasPin: Boolean(staffUser.pinHash),
       branchRoles: staffUser.branchRoles
         .filter((branchRole) => branchRole.status === 'ACTIVE')
         .map((branchRole) => ({

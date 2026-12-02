@@ -76,6 +76,7 @@ export class ListStaffUsersService {
       firstName: staffUser.firstName,
       lastName: staffUser.lastName,
       status: staffUser.status,
+      hasPin: Boolean(staffUser.pinHash),
       branchRoles: keepRolesInScope(
         context.adminBranchIds,
         staffUser.branchRoles,

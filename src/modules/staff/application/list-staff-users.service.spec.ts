@@ -48,6 +48,7 @@ describe('ListStaffUsersService', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        pinHash: '$2a$10$hash',
         branchRoles: [
           {
             branchId: 'branch-1',
@@ -81,6 +82,7 @@ describe('ListStaffUsersService', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        hasPin: true,
         branchRoles: [
           {
             branchId: 'branch-1',
@@ -90,6 +92,37 @@ describe('ListStaffUsersService', () => {
         ],
       },
     ]);
+  });
+
+  it('reports hasPin false without exposing the hash when no PIN is configured', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+      adminBranchIds: new Set(['branch-1']),
+    });
+    findManyMock.mockResolvedValue([
+      {
+        id: 'staff-1',
+        authUserId: 'auth-1',
+        restaurantId: 'restaurant-1',
+        firstName: 'Ana',
+        lastName: 'Diaz',
+        status: StaffUserStatus.ACTIVE,
+        pinHash: null,
+        branchRoles: [],
+      },
+    ]);
+    getUserByIdMock.mockResolvedValue({ authUserId: 'auth-1', email: null });
+
+    const [entry] = await service.execute({
+      sub: 'auth-admin',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+    });
+
+    expect(entry.hasPin).toBe(false);
+    expect(entry).not.toHaveProperty('pinHash');
   });
 
   describe('multi-branch scope', () => {

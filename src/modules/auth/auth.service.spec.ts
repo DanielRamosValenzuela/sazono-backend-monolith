@@ -14,6 +14,7 @@ import {
   RestaurantStatus,
   StaffUserStatus,
 } from '@prisma/client';
+import type { AuditService } from '../../common/audit/audit.service';
 import type { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthService } from './auth.service';
 import { LoginProfileType } from './dto/login.dto';
@@ -27,6 +28,8 @@ const loginAttempts = {
   reserve: reserveAttemptMock,
   clear: clearAttemptsMock,
 } as unknown as LoginAttemptsService;
+const auditRecordMock = jest.fn().mockResolvedValue(undefined);
+const auditService = { record: auditRecordMock } as unknown as AuditService;
 
 describe('AuthService.login', () => {
   const signInWithPasswordMock = jest.fn();
@@ -74,6 +77,7 @@ describe('AuthService.login', () => {
       jwtService,
       configService,
       loginAttempts,
+      auditService,
     );
   });
 
@@ -138,6 +142,7 @@ describe('AuthService.login', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        pinHash: null,
         restaurant: { status: RestaurantStatus.ACTIVE },
         branchRoles: [],
       },
@@ -154,6 +159,14 @@ describe('AuthService.login', () => {
     expect(result.expiresIn).toBe('8h');
     expect(result.expiresAt).toBe('2026-07-14T09:00:00.000Z');
     expect(result.user.restaurantId).toBe('restaurant-target');
+    expect(result.user.hasPin).toBe(false);
+    expect(signAsyncMock.mock.calls[0][0]).toEqual({
+      sub: 'auth-1',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-1',
+      restaurantId: 'restaurant-target',
+      pwdAt: expect.any(Number),
+    });
   });
 
   it('logs in platform admin without needing a restaurant slug', async () => {
@@ -248,6 +261,7 @@ describe('AuthService PIN login', () => {
       jwtService,
       configService,
       loginAttempts,
+      auditService,
     );
   });
 
@@ -342,6 +356,7 @@ describe('AuthService.verifyStaffPin', () => {
     {} as unknown as JwtService,
     {} as unknown as ConfigService,
     loginAttempts,
+    auditService,
   );
   const subject = {
     id: 'staff-1',
@@ -469,26 +484,57 @@ describe('AuthService.verifyStaffPin', () => {
 });
 
 describe('AuthService.setPin', () => {
+  const findUniqueMock = jest.fn();
+  const updateManyMock = jest.fn();
+  const signInWithPasswordMock = jest.fn();
+  const getUserByIdMock = jest.fn();
   const prisma = {
-    staffUser: {
-      update: jest.fn().mockResolvedValue({}),
-    },
+    staffUser: { findUnique: findUniqueMock },
+    $transaction: jest.fn((callback: (tx: unknown) => Promise<unknown>) =>
+      callback({ staffUser: { updateMany: updateManyMock } }),
+    ),
   } as unknown as PrismaService;
 
-  const authProvider = {} as unknown as AuthProvider;
+  const authProvider = {
+    signInWithPassword: signInWithPasswordMock,
+    getUserById: getUserByIdMock,
+  } as unknown as AuthProvider;
   const jwtService = {} as unknown as JwtService;
   const configService = {} as unknown as ConfigService;
+
+  const staffPayload = {
+    sub: 'auth-1',
+    profileType: LoginProfileType.STAFF,
+    profileId: 'staff-1',
+    restaurantId: 'restaurant-1',
+  };
 
   let service: AuthService;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    findUniqueMock.mockResolvedValue({
+      id: 'staff-1',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      pinHash: null,
+    });
+    updateManyMock.mockResolvedValue({ count: 1 });
+    getUserByIdMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'ana@resto.cl',
+    });
+    signInWithPasswordMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'ana@resto.cl',
+    });
     service = new AuthService(
       prisma,
       authProvider,
       jwtService,
       configService,
       loginAttempts,
+      auditService,
     );
   });
 
@@ -500,29 +546,164 @@ describe('AuthService.setPin', () => {
           profileType: LoginProfileType.PLATFORM_ADMIN,
           profileId: 'platform-1',
         },
-        { pin: '1234' },
+        { pin: '4827' },
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('hashes and stores the PIN for the authenticated staff profile', async () => {
-    await service.setPin(
-      {
-        sub: 'auth-1',
-        profileType: LoginProfileType.STAFF,
-        profileId: 'staff-1',
-        restaurantId: 'restaurant-1',
-      },
-      { pin: '1234' },
-    );
+  it('hashes and stores a first PIN without asking for the password and audits PIN_SET', async () => {
+    await service.setPin(staffPayload, { pin: '4827' });
 
-    const updateArgs = (prisma.staffUser.update as jest.Mock).mock
-      .calls[0][0] as {
-      where: { id: string };
+    const updateArgs = updateManyMock.mock.calls[0][0] as {
+      where: { id: string; status: StaffUserStatus };
       data: { pinHash: string };
     };
-    expect(updateArgs.where).toEqual({ id: 'staff-1' });
-    expect(bcrypt.compareSync('1234', updateArgs.data.pinHash)).toBe(true);
+    expect(updateArgs.where).toEqual({
+      id: 'staff-1',
+      status: StaffUserStatus.ACTIVE,
+    });
+    expect(bcrypt.compareSync('4827', updateArgs.data.pinHash)).toBe(true);
+    expect(signInWithPasswordMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'PIN_SET',
+        entityId: 'staff-1',
+        restaurantId: 'restaurant-1',
+      }),
+    );
+  });
+
+  it.each(['0000', '1111', '1234', '4321', '123456', '654321', '7890'])(
+    'rejects the weak PIN %s with a stable code and writes nothing',
+    async (pin) => {
+      const error = await service
+        .setPin(staffPayload, { pin })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'WEAK_PIN',
+      });
+      expect(updateManyMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['4827', '1357', '1212', '908172'])(
+    'accepts the PIN %s',
+    async (pin) => {
+      await service.setPin(staffPayload, { pin });
+
+      expect(updateManyMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('refuses a disabled staff user and writes nothing', async () => {
+    findUniqueMock.mockResolvedValue({
+      id: 'staff-1',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.DISABLED,
+      pinHash: null,
+    });
+
+    const error = await service
+      .setPin(staffPayload, { pin: '4827' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({
+      code: 'ACCOUNT_DISABLED',
+    });
+    expect(updateManyMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the user is disabled between the read and the write', async () => {
+    updateManyMock.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.setPin(staffPayload, { pin: '4827' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(auditRecordMock).not.toHaveBeenCalled();
+  });
+
+  describe('when a PIN already exists', () => {
+    beforeEach(() => {
+      findUniqueMock.mockResolvedValue({
+        id: 'staff-1',
+        restaurantId: 'restaurant-1',
+        status: StaffUserStatus.ACTIVE,
+        pinHash: bcrypt.hashSync('2580', 4),
+      });
+    });
+
+    it('requires the current password', async () => {
+      const error = await service
+        .setPin(staffPayload, { pin: '4827' })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'CURRENT_PASSWORD_REQUIRED',
+      });
+      expect(updateManyMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a wrong current password, counts it toward the lockout and keeps the old PIN', async () => {
+      signInWithPasswordMock.mockResolvedValue(null);
+
+      const error = await service
+        .setPin(staffPayload, { pin: '4827', currentPassword: 'wrong' })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'CURRENT_PASSWORD_INVALID',
+      });
+      expect(reserveAttemptMock).toHaveBeenCalledWith('ana@resto.cl');
+      expect(updateManyMock).not.toHaveBeenCalled();
+    });
+
+    it('replaces the PIN with the right password, resets counters and audits PIN_CHANGED', async () => {
+      await service.setPin(staffPayload, {
+        pin: '4827',
+        currentPassword: 'Password123!',
+      });
+
+      const updateArgs = updateManyMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data).toMatchObject({
+        pinFailedAttempts: 0,
+        pinLockedUntil: null,
+        approvalPinFailedAttempts: 0,
+        approvalPinLockedUntil: null,
+      });
+      expect(clearAttemptsMock).toHaveBeenCalledWith('ana@resto.cl');
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ action: 'PIN_CHANGED' }),
+      );
+    });
+
+    it('accepts a token issued by a password login moments ago without asking again', async () => {
+      await service.setPin(
+        { ...staffPayload, pwdAt: Math.floor(Date.now() / 1000) - 60 },
+        { pin: '4827' },
+      );
+
+      expect(signInWithPasswordMock).not.toHaveBeenCalled();
+      expect(updateManyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for the password again once the password proof is older than 10 minutes', async () => {
+      await expect(
+        service.setPin(
+          { ...staffPayload, pwdAt: Math.floor(Date.now() / 1000) - 11 * 60 },
+          { pin: '4827' },
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(updateManyMock).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -575,6 +756,7 @@ describe('AuthService concurrent lookups', () => {
       jwtService,
       configService,
       loginAttempts,
+      auditService,
     );
   });
 
@@ -748,6 +930,7 @@ describe('AuthService restaurant status, lockout and sessions', () => {
       jwtService,
       configService,
       loginAttempts,
+      auditService,
     );
   });
 
