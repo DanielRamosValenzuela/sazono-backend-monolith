@@ -427,6 +427,27 @@ describe('ReportsPrismaRepository filters', () => {
       expect(bySource.sql).toContain('p.source IN (?)');
     });
 
+    it.each([
+      ['page', () => repository.findPaymentsPage(paymentsFilter, null, 10)],
+      ['totals', () => repository.findPaymentStatusTotals(paymentsFilter)],
+    ])(
+      'bounds the dates inside each arm of the union so the %s query can use the date indexes',
+      async (_name, run) => {
+        const query = await last(run);
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(
+          '(p.paid_at >= ? AND p.paid_at < ?) OR (p.paid_at IS NULL AND p.created_at >= ? AND p.created_at < ?)',
+        );
+        expect(flat).toContain('a.created_at >= ? AND a.created_at < ?');
+        expect(flat).not.toContain('OR (pa.bill_id = a.bill_id');
+        expect(flat.split('NOT EXISTS').length - 1).toBe(2);
+        expect(flat).toContain('pa.payment_attempt_id = a.id )');
+        expect(flat).toContain('u.event_at >= ?');
+        expect(flat).toContain('u.event_at < ?');
+      },
+    );
+
     it('applies amount, tip, time, weekday, place and search filters to rows and totals alike', async () => {
       const filter = {
         ...paymentsFilter,

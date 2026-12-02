@@ -439,6 +439,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
     filter.sources.length > 0;
   const paymentConditions: Prisma.Sql[] = [
     Prisma.sql`b.branch_id = ${filter.branchId}::uuid`,
+    Prisma.sql`((p.paid_at >= ${filter.start} AND p.paid_at < ${filter.end}) OR (p.paid_at IS NULL AND p.created_at >= ${filter.start} AND p.created_at < ${filter.end}))`,
   ];
 
   if (filter.cashierId) {
@@ -516,14 +517,17 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
     FROM payment_attempts a
     JOIN bills b ON b.id = a.bill_id
     WHERE b.branch_id = ${filter.branchId}::uuid
+      AND a.created_at >= ${filter.start}
+      AND a.created_at < ${filter.end}
       AND NOT EXISTS (
         SELECT 1 FROM payments pa
         WHERE pa.payment_attempt_id = a.id
-          OR (
-            pa.bill_id = a.bill_id
-            AND pa.provider_reference IS NOT NULL
-            AND pa.provider_reference = a.provider_reference
-          )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM payments pa
+        WHERE pa.bill_id = a.bill_id
+          AND pa.provider_reference IS NOT NULL
+          AND pa.provider_reference = a.provider_reference
       )
   `;
 
