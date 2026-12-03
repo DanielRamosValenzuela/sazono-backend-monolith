@@ -4,6 +4,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type {
   ListTablesQueryDto,
   TableResponseDto,
@@ -14,6 +15,7 @@ export class ListTablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchFloorSettings: BranchFloorSettingsService,
   ) {}
 
   async execute(
@@ -28,16 +30,8 @@ export class ListTablesService {
       Role.KITCHEN,
     ]);
 
-    const branchSettings = await this.prisma.branchSettings.findUnique({
-      where: {
-        branchId: query.branchId,
-      },
-      select: {
-        tableAssignmentEnabled: true,
-      },
-    });
-    const isTableAssignmentEnabled =
-      branchSettings?.tableAssignmentEnabled ?? false;
+    const { tableAssignmentEnabled: isTableAssignmentEnabled } =
+      await this.branchFloorSettings.find(query.branchId);
 
     const tables = await this.prisma.table.findMany({
       where: {

@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Role, TableSessionStatus, TableStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { OpenTableSessionService } from './open-table-session.service';
 import { GetCurrentTableSessionService } from './get-current-table-session.service';
@@ -24,6 +25,12 @@ const ensureAccess = jest.fn().mockResolvedValue({
   roles: [Role.ADMIN],
 });
 const access = { ensureAccess } as unknown as BranchAccessService;
+const floorSettings = {
+  find: jest.fn().mockResolvedValue({
+    tableAssignmentEnabled: false,
+    autoDeliverAfterMinutes: null,
+  }),
+} as unknown as BranchFloorSettingsService;
 const virtualTable = {
   id: 'table-v',
   branchId: 'branch-1',
@@ -60,7 +67,7 @@ describe('virtual (counter) table guards', () => {
 
   it('get-current-table-session rejects the virtual table', async () => {
     await expect(
-      new GetCurrentTableSessionService(prisma, access).execute(
+      new GetCurrentTableSessionService(prisma, access, floorSettings).execute(
         authUser,
         'table-v',
       ),
@@ -88,9 +95,12 @@ describe('virtual (counter) table guards', () => {
   });
 
   it('list-tables and zones exclude virtual tables', async () => {
-    await new ListTablesService(prisma, access).execute(authUser, {
-      branchId: 'branch-1',
-    });
+    await new ListTablesService(prisma, access, floorSettings).execute(
+      authUser,
+      {
+        branchId: 'branch-1',
+      },
+    );
     expect(
       (tableFindMany.mock.calls[0] as [{ where: object }])[0].where,
     ).toMatchObject({ isVirtual: false });
