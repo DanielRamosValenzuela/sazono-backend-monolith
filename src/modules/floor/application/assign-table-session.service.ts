@@ -4,12 +4,14 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BranchRoleStatus, StaffUserStatus } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import {
   FLOOR_ASSIGN_ROLES,
   FLOOR_REASSIGN_ANYONE_ROLES,
+  TABLE_SESSION_REASSIGNED_AUDIT_ACTION,
 } from '../domain/floor-assignment-roles';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
@@ -22,6 +24,7 @@ export class AssignTableSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -108,13 +111,34 @@ export class AssignTableSessionService {
       }
     }
 
-    const updatedSession = await this.prisma.tableSession.update({
-      where: {
-        id: tableSessionId,
-      },
-      data: {
-        assignedStaffUserId: targetStaffUserId,
-      },
+    const previousStaffUserId = existingSession.assignedStaffUserId;
+    const updatedSession = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.tableSession.update({
+        where: {
+          id: tableSessionId,
+        },
+        data: {
+          assignedStaffUserId: targetStaffUserId,
+        },
+      });
+
+      if (previousStaffUserId && previousStaffUserId !== targetStaffUserId) {
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId: existingSession.branchId,
+          actorStaffUserId: context.staffUserId,
+          actorRole:
+            FLOOR_ASSIGN_ROLES.find((role) => context.roles.includes(role)) ??
+            null,
+          action: TABLE_SESSION_REASSIGNED_AUDIT_ACTION,
+          entityType: 'TableSession',
+          entityId: tableSessionId,
+          before: { assignedStaffUserId: previousStaffUserId },
+          after: { assignedStaffUserId: targetStaffUserId },
+        });
+      }
+
+      return updated;
     });
 
     return {

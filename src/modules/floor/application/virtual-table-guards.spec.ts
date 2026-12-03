@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Role, TableSessionStatus, TableStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -83,7 +84,11 @@ describe('virtual (counter) table guards', () => {
       branchId: 'branch-1',
     });
     await expect(
-      new AssignTableSessionService(prisma, access).execute(authUser, 's1', {}),
+      new AssignTableSessionService(
+        prisma,
+        access,
+        { record: jest.fn() } as unknown as AuditService,
+      ).execute(authUser, 's1', {}),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 

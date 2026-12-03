@@ -6,6 +6,7 @@ import {
   TableSessionOpenedBySource,
   TableSessionStatus,
 } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { AssignTableSessionService } from './assign-table-session.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -16,6 +17,8 @@ describe('AssignTableSessionService', () => {
   const branchSettingsFindUniqueMock = jest.fn();
   const staffUserBranchRoleFindFirstMock = jest.fn();
   const updateSessionMock = jest.fn();
+  const auditRecordMock = jest.fn();
+  const transactionMock = jest.fn();
   const prisma = {
     tableSession: {
       findUnique: findUniqueSessionMock,
@@ -27,7 +30,11 @@ describe('AssignTableSessionService', () => {
     staffUserBranchRole: {
       findFirst: staffUserBranchRoleFindFirstMock,
     },
+    $transaction: transactionMock,
   } as unknown as PrismaService;
+  const auditService = {
+    record: auditRecordMock,
+  } as unknown as AuditService;
 
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
@@ -64,7 +71,91 @@ describe('AssignTableSessionService', () => {
       ...existingSession,
       assignedStaffUserId: 'staff-1',
     });
-    service = new AssignTableSessionService(prisma, branchAccessService);
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({ tableSession: { update: updateSessionMock } }),
+    );
+    service = new AssignTableSessionService(
+      prisma,
+      branchAccessService,
+      auditService,
+    );
+  });
+
+  describe('taking over a table assigned to someone else', () => {
+    const waiterContext = {
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles: [Role.WAITER],
+    };
+
+    it('lets a waiter take it and records who lost it', async () => {
+      ensureAccessMock.mockResolvedValue(waiterContext);
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-9',
+      });
+
+      const result = await service.execute(authUser, 'session-1', {});
+
+      expect(result.assignedStaffUserId).toBe('staff-1');
+      expect(auditRecordMock).toHaveBeenCalledTimes(1);
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        { tableSession: { update: updateSessionMock } },
+        {
+          restaurantId: 'restaurant-1',
+          branchId: 'branch-1',
+          actorStaffUserId: 'staff-1',
+          actorRole: Role.WAITER,
+          action: 'TABLE_SESSION_REASSIGNED',
+          entityType: 'TableSession',
+          entityId: 'session-1',
+          before: { assignedStaffUserId: 'staff-9' },
+          after: { assignedStaffUserId: 'staff-1' },
+        },
+      );
+    });
+
+    it('records nothing for an unassigned table or when re-taking your own', async () => {
+      ensureAccessMock.mockResolvedValue(waiterContext);
+
+      await service.execute(authUser, 'session-1', {});
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-1',
+      });
+      await service.execute(authUser, 'session-1', {});
+
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('audits a supervisor reassignment with the supervisor role', async () => {
+      ensureAccessMock.mockResolvedValue({
+        ...waiterContext,
+        staffUserId: 'staff-supervisor',
+        roles: [Role.SUPERVISOR],
+      });
+      staffUserBranchRoleFindFirstMock.mockResolvedValue({
+        staffUserId: 'staff-2',
+      });
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-9',
+      });
+
+      await service.execute(authUser, 'session-1', { staffUserId: 'staff-2' });
+
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          actorStaffUserId: 'staff-supervisor',
+          actorRole: Role.SUPERVISOR,
+          before: { assignedStaffUserId: 'staff-9' },
+          after: { assignedStaffUserId: 'staff-2' },
+        }),
+      );
+    });
   });
 
   it('lets a waiter self-assign the table', async () => {
