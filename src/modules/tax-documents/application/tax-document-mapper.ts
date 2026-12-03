@@ -19,7 +19,46 @@ export function isRetryable(
   );
 }
 
-export function mapTaxDocument(doc: TaxDocument): TaxDocumentResponseDto {
+type BillLabelSession = {
+  isCounter: boolean;
+  ticketNumber: number | null;
+  table: { name: string };
+};
+
+export const TAX_DOCUMENT_BILL_LABEL_INCLUDE = {
+  bill: {
+    select: {
+      tableSession: {
+        select: {
+          isCounter: true,
+          ticketNumber: true,
+          table: { select: { name: true } },
+        },
+      },
+    },
+  },
+} as const;
+
+export function billLabelOf(
+  session: BillLabelSession | null | undefined,
+): string | null {
+  if (!session) {
+    return null;
+  }
+
+  if (session.isCounter) {
+    return session.ticketNumber === null
+      ? 'Mesa virtual'
+      : `Ticket #${session.ticketNumber}`;
+  }
+
+  return session.table.name || null;
+}
+
+export function mapTaxDocument(
+  doc: TaxDocument,
+  billLabel: string | null = null,
+): TaxDocumentResponseDto {
   const hasPdf =
     doc.status === TaxDocumentStatus.ISSUED && Boolean(doc.providerDocId);
 
@@ -28,6 +67,7 @@ export function mapTaxDocument(doc: TaxDocument): TaxDocumentResponseDto {
     type: doc.type,
     status: doc.status,
     billId: doc.billId,
+    billLabel,
     branchId: doc.branchId,
     refundId: doc.refundId,
     referenceDocumentId: doc.referenceDocumentId,

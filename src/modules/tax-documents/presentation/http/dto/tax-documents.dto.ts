@@ -110,6 +110,7 @@ export type TaxDocumentResponseDto = {
   type: string;
   status: string;
   billId: string;
+  billLabel: string | null;
   branchId: string;
   refundId: string | null;
   referenceDocumentId: string | null;
