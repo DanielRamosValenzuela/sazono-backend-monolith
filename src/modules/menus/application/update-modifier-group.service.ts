@@ -1,9 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { ModifierSelectionType, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
-import { modifierGroupDepth } from '../domain/modifier-tree';
+import {
+  assertValidGroupShape,
+  modifierGroupDepth,
+} from '../domain/modifier-tree';
 import {
   MODIFIER_GROUP_ANCESTRY_INCLUDE,
   MODIFIER_GROUP_TREE_INCLUDE,
@@ -41,14 +44,20 @@ export class UpdateModifierGroupService {
       Role.ADMIN,
     ]);
 
-    const nextMinSelect = dto.minSelect ?? group.minSelect;
+    const nextSelectionType = dto.selectionType ?? group.selectionType;
     const nextMaxSelect =
       dto.maxSelect !== undefined ? dto.maxSelect : group.maxSelect;
+    const shapeChanged =
+      dto.selectionType !== undefined ||
+      dto.minSelect !== undefined ||
+      dto.maxSelect !== undefined;
 
-    if (nextMaxSelect !== null && nextMaxSelect < nextMinSelect) {
-      throw new BadRequestException(
-        'El maximo de selecciones no puede ser menor que el minimo.',
-      );
+    if (shapeChanged) {
+      assertValidGroupShape({
+        selectionType: nextSelectionType,
+        minSelect: dto.minSelect ?? group.minSelect,
+        maxSelect: nextMaxSelect,
+      });
     }
 
     const updated = await this.prisma.modifierGroup.update({
@@ -59,7 +68,14 @@ export class UpdateModifierGroupService {
           ? { selectionType: dto.selectionType }
           : {}),
         ...(dto.minSelect !== undefined ? { minSelect: dto.minSelect } : {}),
-        ...(dto.maxSelect !== undefined ? { maxSelect: dto.maxSelect } : {}),
+        ...(shapeChanged
+          ? {
+              maxSelect:
+                nextSelectionType === ModifierSelectionType.ONE
+                  ? 1
+                  : nextMaxSelect,
+            }
+          : {}),
         ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
       },

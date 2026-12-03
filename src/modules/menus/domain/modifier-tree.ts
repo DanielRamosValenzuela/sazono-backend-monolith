@@ -39,6 +39,46 @@ type AncestryGroup = {
   parentOption?: { modifierGroup: AncestryGroup } | null;
 };
 
+export type ModifierGroupShape = {
+  selectionType: string;
+  minSelect: number;
+  maxSelect: number | null;
+};
+
+export const assertValidGroupShape = ({
+  selectionType,
+  minSelect,
+  maxSelect,
+}: ModifierGroupShape): void => {
+  if (maxSelect !== null && maxSelect < 1) {
+    throw new BadRequestException(
+      'El máximo de selecciones debe ser al menos 1.',
+    );
+  }
+
+  if (maxSelect !== null && maxSelect < minSelect) {
+    throw new BadRequestException(
+      'El máximo de selecciones no puede ser menor que el mínimo.',
+    );
+  }
+
+  if (selectionType !== 'ONE') {
+    return;
+  }
+
+  if (minSelect > 1) {
+    throw new BadRequestException(
+      'Un grupo de selección única no puede exigir más de 1 opción como mínimo.',
+    );
+  }
+
+  if (maxSelect !== null && maxSelect !== 1) {
+    throw new BadRequestException(
+      'Un grupo de selección única admite como máximo 1 opción.',
+    );
+  }
+};
+
 export const effectiveMin = (group: ModifierTreeGroup): number =>
   group.isRequired ? Math.max(group.minSelect, 1) : group.minSelect;
 
