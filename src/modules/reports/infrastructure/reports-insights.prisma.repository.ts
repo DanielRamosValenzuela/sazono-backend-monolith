@@ -106,6 +106,12 @@ export type OpenTabRecord = {
   cancelled_amount: Prisma.Decimal.Value | null;
 };
 
+export type OpenTabWindowRecord = OpenTabRecord & {
+  total_count: number;
+  total_pending: Prisma.Decimal.Value;
+  total_alerts: number;
+};
+
 export type OpenTabsFilter = {
   kind: OpenTabKind;
   branchId: string;
@@ -115,6 +121,8 @@ export type OpenTabsFilter = {
   tableId: string | null;
   zoneId: string | null;
   limit: number;
+  now: Date;
+  alertAfterMinutes: number;
 };
 
 export type KpiTotalsRecord = {
@@ -423,7 +431,7 @@ export class ReportsInsightsPrismaRepository {
     `);
   }
 
-  findOpenTabs(filter: OpenTabsFilter): Promise<OpenTabRecord[]> {
+  findOpenTabs(filter: OpenTabsFilter): Promise<OpenTabWindowRecord[]> {
     const conditions: Prisma.Sql[] = [
       Prisma.sql`ts.branch_id = ${filter.branchId}::uuid`,
     ];
@@ -482,7 +490,12 @@ export class ReportsInsightsPrismaRepository {
       order = Prisma.sql`cx.last_at DESC, ts.id ASC`;
     }
 
-    return this.prisma.$queryRaw<OpenTabRecord[]>(Prisma.sql`
+    const alerts =
+      filter.kind === 'open'
+        ? Prisma.sql`(COUNT(*) FILTER (WHERE ts.opened_at <= ${filter.now}::timestamptz - make_interval(mins => ${filter.alertAfterMinutes + 1}::int)) OVER ())::int`
+        : Prisma.sql`0::int`;
+
+    return this.prisma.$queryRaw<OpenTabWindowRecord[]>(Prisma.sql`
       SELECT
         ts.id::text AS session_id,
         b.id::text AS bill_id,
@@ -502,7 +515,10 @@ export class ReportsInsightsPrismaRepository {
         COALESCE(b.total_amount - b.remaining_amount, 0) AS paid,
         COALESCE(b.remaining_amount, 0) AS pending,
         COALESCE(b.discount_amount, 0) AS discount,
-        ${cancelledColumns}
+        ${cancelledColumns},
+        (COUNT(*) OVER ())::int AS total_count,
+        COALESCE(SUM(COALESCE(b.remaining_amount, 0)) OVER (), 0) AS total_pending,
+        ${alerts} AS total_alerts
       FROM table_sessions ts
       JOIN tables t ON t.id = ts.table_id
       LEFT JOIN table_zones z ON z.id = t.zone_id

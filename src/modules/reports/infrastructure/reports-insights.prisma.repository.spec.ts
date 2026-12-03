@@ -10,6 +10,7 @@ describe('ReportsInsightsPrismaRepository', () => {
     $queryRaw: queryRawMock,
   } as unknown as PrismaService);
   const branchId = '11111111-1111-4111-8111-111111111111';
+  const now = new Date('2026-12-01T20:00:00.000Z');
   const filter = {
     ...EMPTY_FILTERS,
     branchId,
@@ -209,6 +210,8 @@ describe('ReportsInsightsPrismaRepository', () => {
           tableId: null,
           zoneId: null,
           limit: 501,
+          now,
+          alertAfterMinutes: 180,
         }),
       );
       const flat = query.sql.replace(/\s+/g, ' ');
@@ -222,6 +225,43 @@ describe('ReportsInsightsPrismaRepository', () => {
         `LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL.sql.replace(/\s+/g, ' ')}`,
       );
       expect(query.values).toEqual(expect.arrayContaining([branchId, 501]));
+    },
+  );
+
+  it.each(['open', 'abandoned', 'cancelled'] as const)(
+    'reads the totals of the whole %s filter in the same statement before the limit',
+    async (kind) => {
+      const query = await last(() =>
+        repository.findOpenTabs({
+          kind,
+          branchId,
+          start: filter.start,
+          end: filter.end,
+          waiterId: null,
+          tableId: null,
+          zoneId: null,
+          limit: 501,
+          now,
+          alertAfterMinutes: 180,
+        }),
+      );
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('(COUNT(*) OVER ())::int AS total_count');
+      expect(flat).toContain(
+        'COALESCE(SUM(COALESCE(b.remaining_amount, 0)) OVER (), 0) AS total_pending',
+      );
+
+      if (kind === 'open') {
+        expect(flat).toContain(
+          '(COUNT(*) FILTER (WHERE ts.opened_at <= ?::timestamptz - make_interval(mins => ?::int)) OVER ())::int AS total_alerts',
+        );
+        expect(query.values).toContain(181);
+        expect(query.values).toContain(now);
+      } else {
+        expect(flat).toContain('0::int AS total_alerts');
+        expect(flat).not.toContain('make_interval');
+      }
     },
   );
 
