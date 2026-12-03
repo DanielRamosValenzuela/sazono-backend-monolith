@@ -1,4 +1,4 @@
-import { OrderStatus, Role } from '@prisma/client';
+import { Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -7,9 +7,8 @@ import { ListBranchReadySummaryService } from './list-branch-ready-summary.servi
 describe('ListBranchReadySummaryService', () => {
   const settingsMock = jest.fn();
   const orderFindManyMock = jest.fn();
-  const txOrderFindManyMock = jest.fn();
-  const orderUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
-  const itemUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
+  const orderUpdateManyMock = jest.fn();
+  const itemUpdateManyMock = jest.fn();
   const transactionMock = jest.fn();
   const service = new ListBranchReadySummaryService(
     {
@@ -33,6 +32,7 @@ describe('ListBranchReadySummaryService', () => {
     id: string,
     sessionId: string,
     session: Record<string, unknown>,
+    completedAt: Date = longAgo,
   ) => ({
     id,
     tableSessionId: sessionId,
@@ -46,56 +46,35 @@ describe('ListBranchReadySummaryService', () => {
       table: { code: 'M01' },
       ...session,
     },
-    stationTickets: [{ completedAt: longAgo }],
+    stationTickets: [{ completedAt }],
   });
+  const counterSession = {
+    isCounter: true,
+    ticketNumber: 12,
+    customerLabel: 'Ana',
+    table: { code: 'MOSTRADOR' },
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
-    transactionMock.mockImplementation(
-      (callback: (tx: unknown) => Promise<unknown>) =>
-        callback({
-          order: {
-            findMany: txOrderFindManyMock,
-            updateMany: orderUpdateManyMock,
-          },
-          orderItem: { updateMany: itemUpdateManyMock },
-        }),
-    );
-    txOrderFindManyMock.mockResolvedValue([{ id: 'o-table' }]);
     settingsMock.mockResolvedValue({
       autoDeliverAfterMinutes: 5,
       tableAssignmentEnabled: false,
     });
   });
 
-  it('auto-delivers table orders only while still READY and never counter orders', async () => {
+  it('is read-only: hides table orders past the auto-deliver delay without writing and never hides counter orders', async () => {
     orderFindManyMock.mockResolvedValue([
       readyOrder('o-table', 's-table', {}),
-      readyOrder('o-counter-1', 's-counter', {
-        isCounter: true,
-        ticketNumber: 12,
-        customerLabel: 'Ana',
-        table: { code: 'MOSTRADOR' },
-      }),
-      readyOrder('o-counter-2', 's-counter', {
-        isCounter: true,
-        ticketNumber: 12,
-        customerLabel: 'Ana',
-        table: { code: 'MOSTRADOR' },
-      }),
+      readyOrder('o-counter-1', 's-counter', counterSession),
+      readyOrder('o-counter-2', 's-counter', counterSession),
     ]);
 
     const result = await service.execute(authUser, { branchId: 'branch-1' });
 
-    expect(orderUpdateManyMock).toHaveBeenCalledWith({
-      where: { id: { in: ['o-table'] }, status: OrderStatus.READY },
-      data: { status: OrderStatus.DELIVERED },
-    });
-    expect(itemUpdateManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ orderId: { in: ['o-table'] } }),
-      }),
-    );
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(orderUpdateManyMock).not.toHaveBeenCalled();
+    expect(itemUpdateManyMock).not.toHaveBeenCalled();
     expect(result).toEqual([
       {
         tableSessionId: 's-counter',
@@ -109,5 +88,54 @@ describe('ListBranchReadySummaryService', () => {
         readyUndeliveredCount: 2,
       },
     ]);
+  });
+
+  it('keeps recently ready table orders and counts them per session', async () => {
+    orderFindManyMock.mockResolvedValue([
+      readyOrder('o-1', 's-1', {}, new Date()),
+      readyOrder('o-2', 's-1', {}, new Date()),
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      tableSessionId: 's-1',
+      tableCode: 'M01',
+      readyUndeliveredCount: 2,
+    });
+  });
+
+  it('keeps every ready order when auto delivery is off and hides the assignee unless assignment is enabled', async () => {
+    settingsMock.mockResolvedValue({
+      autoDeliverAfterMinutes: null,
+      tableAssignmentEnabled: false,
+    });
+    orderFindManyMock.mockResolvedValue([
+      readyOrder('o-1', 's-1', { assignedStaffUserId: 'staff-9' }),
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].assignedStaffUserId).toBeNull();
+  });
+
+  it('reads settings and ready orders in parallel', async () => {
+    let releaseSettings: (value: unknown) => void = () => undefined;
+    settingsMock.mockReturnValue(
+      new Promise((resolve) => {
+        releaseSettings = resolve;
+      }),
+    );
+    orderFindManyMock.mockResolvedValue([]);
+
+    const pending = service.execute(authUser, { branchId: 'branch-1' });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(orderFindManyMock).toHaveBeenCalledTimes(1);
+
+    releaseSettings(null);
+    await expect(pending).resolves.toEqual([]);
   });
 });

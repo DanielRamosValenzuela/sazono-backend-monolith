@@ -247,7 +247,7 @@ describe('UpdateBranchService', () => {
         status: BranchStatus.ACTIVE,
         settings: {
           qrOrderingEnabled: true,
-          qrPaymentMode: 'postpaid_order',
+          qrPaymentMode: 'prepaid_order',
           splitBillEnabled: true,
           partialDeliveryEnabled: true,
         },
@@ -267,7 +267,7 @@ describe('UpdateBranchService', () => {
 
     const result = await service.execute(authUser, 'branch-1', {
       settings: {
-        qrPaymentMode: 'postpaid_order',
+        qrPaymentMode: 'prepaid_order',
       },
     });
 
@@ -277,12 +277,12 @@ describe('UpdateBranchService', () => {
         branchId: 'branch-1',
       },
       update: {
-        qrPaymentMode: 'postpaid_order',
+        qrPaymentMode: 'prepaid_order',
       },
       create: {
         branchId: 'branch-1',
         qrOrderingEnabled: true,
-        qrPaymentMode: 'postpaid_order',
+        qrPaymentMode: 'prepaid_order',
         splitBillEnabled: true,
         partialDeliveryEnabled: true,
         autoDeliverAfterMinutes: null,
@@ -291,7 +291,7 @@ describe('UpdateBranchService', () => {
         refundTipDefault: false,
       },
     });
-    expect(result.settings.qrPaymentMode).toBe('postpaid_order');
+    expect(result.settings.qrPaymentMode).toBe('prepaid_order');
   });
 
   it('stores the cashier refund limit and the tip default', async () => {

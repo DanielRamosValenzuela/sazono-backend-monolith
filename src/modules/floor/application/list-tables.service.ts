@@ -28,37 +28,38 @@ export class ListTablesService {
       Role.KITCHEN,
     ]);
 
-    const branchSettings = await this.prisma.branchSettings.findUnique({
-      where: {
-        branchId: query.branchId,
-      },
-      select: {
-        tableAssignmentEnabled: true,
-      },
-    });
+    const [branchSettings, tables] = await Promise.all([
+      this.prisma.branchSettings.findUnique({
+        where: {
+          branchId: query.branchId,
+        },
+        select: {
+          tableAssignmentEnabled: true,
+        },
+      }),
+      this.prisma.table.findMany({
+        where: {
+          branchId: query.branchId,
+          isVirtual: false,
+        },
+        include: {
+          tableSessions: {
+            where: {
+              status: {
+                in: ACTIVE_TABLE_SESSION_STATUSES,
+              },
+            },
+            orderBy: {
+              openedAt: 'desc',
+            },
+            take: 1,
+          },
+        },
+        orderBy: [{ code: 'asc' }, { name: 'asc' }],
+      }),
+    ]);
     const isTableAssignmentEnabled =
       branchSettings?.tableAssignmentEnabled ?? false;
-
-    const tables = await this.prisma.table.findMany({
-      where: {
-        branchId: query.branchId,
-        isVirtual: false,
-      },
-      include: {
-        tableSessions: {
-          where: {
-            status: {
-              in: ACTIVE_TABLE_SESSION_STATUSES,
-            },
-          },
-          orderBy: {
-            openedAt: 'desc',
-          },
-          take: 1,
-        },
-      },
-      orderBy: [{ code: 'asc' }, { name: 'asc' }],
-    });
 
     return tables.map((table) => ({
       tableId: table.id,
