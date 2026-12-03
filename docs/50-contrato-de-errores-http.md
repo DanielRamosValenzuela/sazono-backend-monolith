@@ -34,7 +34,7 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 
 ## Pendiente
 
-Quedan excepciones sin `code` en los módulos de auth, staff, branches, cash, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente (`INVALID_CREDENTIALS` en login). Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
+Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID`, `PIN_LOCKED`; faltan `attemptsRemaining` y `retryAfterSeconds` en el PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
 
 ## Textos que el backend escribe fuera de los errores
 
