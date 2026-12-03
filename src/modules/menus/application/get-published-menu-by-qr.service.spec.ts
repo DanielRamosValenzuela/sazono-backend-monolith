@@ -8,8 +8,25 @@ import {
   RestaurantStatus,
   TableStatus,
 } from '@prisma/client';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { GetPublishedMenuByQrService } from './get-published-menu-by-qr.service';
+
+const createCache = (): CacheStore => {
+  const entries = new Map<string, unknown>();
+
+  return {
+    get: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
+    set: (key: string, value: unknown) => {
+      entries.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key: string) => {
+      entries.delete(key);
+      return Promise.resolve();
+    },
+  };
+};
 
 describe('GetPublishedMenuByQrService nested categories', () => {
   it('hides subcategories whose parent is not active and keeps parentId', async () => {
@@ -19,7 +36,11 @@ describe('GetPublishedMenuByQrService nested categories', () => {
         status: BranchStatus.ACTIVE,
         restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
-          defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
+          defaultMenu: {
+            id: 'menu-1',
+            status: MenuStatus.PUBLISHED,
+            defaultLanguage: 'es',
+          },
         },
       },
     });
@@ -45,10 +66,13 @@ describe('GetPublishedMenuByQrService nested categories', () => {
         emptyCategory('orphan-child', 'hidden-parent'),
       ],
     });
-    const service = new GetPublishedMenuByQrService({
-      table: { findUnique: tableFindUnique },
-      menu: { findUniqueOrThrow: menuFindUniqueOrThrow },
-    } as unknown as PrismaService);
+    const service = new GetPublishedMenuByQrService(
+      {
+        table: { findUnique: tableFindUnique },
+        menu: { findUniqueOrThrow: menuFindUniqueOrThrow },
+      } as unknown as PrismaService,
+      createCache(),
+    );
 
     const result = await service.execute('qr-token');
 
@@ -79,6 +103,7 @@ describe('GetPublishedMenuByQrService', () => {
   } as unknown as PrismaService;
 
   let service: GetPublishedMenuByQrService;
+  let cache: CacheStore;
 
   const table = {
     status: TableStatus.AVAILABLE,
@@ -86,7 +111,11 @@ describe('GetPublishedMenuByQrService', () => {
       status: BranchStatus.ACTIVE,
       restaurant: { status: RestaurantStatus.ACTIVE },
       settings: {
-        defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
+        defaultMenu: {
+          id: 'menu-1',
+          status: MenuStatus.PUBLISHED,
+          defaultLanguage: 'es',
+        },
       },
     },
   };
@@ -131,7 +160,8 @@ describe('GetPublishedMenuByQrService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new GetPublishedMenuByQrService(prisma);
+    cache = createCache();
+    service = new GetPublishedMenuByQrService(prisma, cache);
     tableFindUniqueMock.mockResolvedValue(table);
     menuFindUniqueOrThrowMock.mockResolvedValue(menuFixture);
   });
@@ -210,7 +240,11 @@ describe('GetPublishedMenuByQrService qr ordering flag', () => {
         restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
           ...(qrOrderingEnabled === undefined ? {} : { qrOrderingEnabled }),
-          defaultMenu: { id: 'menu-1', status: MenuStatus.PUBLISHED },
+          defaultMenu: {
+            id: 'menu-1',
+            status: MenuStatus.PUBLISHED,
+            defaultLanguage: 'es',
+          },
         },
       },
     });
@@ -229,7 +263,7 @@ describe('GetPublishedMenuByQrService qr ordering flag', () => {
       menu: { findUniqueOrThrow: menuFindUniqueOrThrow },
     } as unknown as PrismaService;
 
-    return new GetPublishedMenuByQrService(prisma);
+    return new GetPublishedMenuByQrService(prisma, createCache());
   };
 
   it('exposes false when the branch disabled QR ordering', async () => {
@@ -271,9 +305,212 @@ describe('GetPublishedMenuByQrService inactive tenants', () => {
       } as unknown as PrismaService;
 
       await expect(
-        new GetPublishedMenuByQrService(prisma).execute('qr-token'),
+        new GetPublishedMenuByQrService(prisma, createCache()).execute(
+          'qr-token',
+        ),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(menuFindUniqueOrThrow).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('GetPublishedMenuByQrService cache and public projection', () => {
+  const tableFindUniqueMock = jest.fn();
+  const menuFindUniqueOrThrowMock = jest.fn();
+  const translationFindManyMock = jest.fn();
+  const prisma = {
+    table: { findUnique: tableFindUniqueMock },
+    menu: { findUniqueOrThrow: menuFindUniqueOrThrowMock },
+    translation: { findMany: translationFindManyMock },
+  } as unknown as PrismaService;
+
+  const tableRow = (overrides: Record<string, unknown> = {}) => ({
+    isVirtual: false,
+    status: TableStatus.AVAILABLE,
+    branch: {
+      status: BranchStatus.ACTIVE,
+      restaurant: { status: RestaurantStatus.ACTIVE },
+      settings: {
+        qrOrderingEnabled: true,
+        defaultMenu: {
+          id: 'menu-1',
+          status: MenuStatus.PUBLISHED,
+          version: 3,
+          defaultLanguage: 'es',
+        },
+      },
+    },
+    ...overrides,
+  });
+
+  const storedMenu = {
+    id: 'menu-1',
+    branchId: 'branch-1',
+    name: 'Carta',
+    status: MenuStatus.PUBLISHED,
+    version: 3,
+    defaultLanguage: 'es',
+    publishedAt: null,
+    categories: [
+      {
+        id: 'category-1',
+        name: 'Fondos',
+        sortOrder: 0,
+        status: MenuCategoryStatus.ACTIVE,
+        parentId: null,
+        items: [
+          {
+            id: 'item-1',
+            name: 'Lomo saltado',
+            description: null,
+            price: { toString: () => '11900' },
+            sku: 'SKU-1',
+            itemType: 'FOOD',
+            isAvailable: true,
+            sortOrder: 0,
+            media: [],
+            preparationStation: {
+              id: 'station-1',
+              name: 'Cocina',
+              stationType: PreparationStationType.KITCHEN,
+              status: PreparationStationStatus.ACTIVE,
+            },
+            modifierGroups: [],
+          },
+        ],
+      },
+    ],
+  };
+
+  let service: GetPublishedMenuByQrService;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    service = new GetPublishedMenuByQrService(prisma, createCache());
+    tableFindUniqueMock.mockResolvedValue(tableRow());
+    menuFindUniqueOrThrowMock.mockResolvedValue(storedMenu);
+    translationFindManyMock.mockResolvedValue([]);
+  });
+
+  it('does not expose sku or the preparation station to diners', async () => {
+    const result = await service.execute('qr-token');
+    const item = result.categories[0].items[0];
+
+    expect(item).not.toHaveProperty('sku');
+    expect(item).not.toHaveProperty('preparationStation');
+    expect(item).toMatchObject({
+      menuItemId: 'item-1',
+      name: 'Lomo saltado',
+      price: '11900',
+    });
+  });
+
+  it('serves the second request from the cache without rebuilding the menu', async () => {
+    await service.execute('qr-token');
+    await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('recomputes qrOrderingEnabled on every request even when the menu is cached', async () => {
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: true,
+    });
+
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({
+        branch: {
+          status: BranchStatus.ACTIVE,
+          restaurant: { status: RestaurantStatus.ACTIVE },
+          settings: {
+            qrOrderingEnabled: false,
+            defaultMenu: {
+              id: 'menu-1',
+              status: MenuStatus.PUBLISHED,
+              version: 3,
+              defaultLanguage: 'es',
+            },
+          },
+        },
+      }),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: false,
+    });
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps answering 404 for disabled tables and unpublished menus even with a warm cache', async () => {
+    await service.execute('qr-token');
+
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({ status: TableStatus.DISABLED }),
+    );
+    await expect(service.execute('qr-token')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    tableFindUniqueMock.mockResolvedValue(tableRow({ isVirtual: true }));
+    await expect(service.execute('qr-token')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({
+        branch: {
+          status: BranchStatus.ACTIVE,
+          restaurant: { status: RestaurantStatus.ACTIVE },
+          settings: { defaultMenu: null },
+        },
+      }),
+    );
+    await expect(service.execute('qr-token')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('caches each supported locale separately and falls back to the default for anything else', async () => {
+    await service.execute('qr-token', 'en');
+    await service.execute('qr-token', 'en');
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+    expect(translationFindManyMock).toHaveBeenCalledTimes(1);
+
+    await service.execute('qr-token');
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(2);
+
+    await service.execute('qr-token', 'not-a-locale<script>');
+    await service.execute('qr-token', 'ES');
+    await service.execute('qr-token', 'es');
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(2);
+    expect(translationFindManyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a different cache entry when the default menu changes', async () => {
+    await service.execute('qr-token');
+
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({
+        branch: {
+          status: BranchStatus.ACTIVE,
+          restaurant: { status: RestaurantStatus.ACTIVE },
+          settings: {
+            qrOrderingEnabled: true,
+            defaultMenu: {
+              id: 'menu-2',
+              status: MenuStatus.PUBLISHED,
+              version: 1,
+              defaultLanguage: 'es',
+            },
+          },
+        },
+      }),
+    );
+    await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(2);
+    expect(menuFindUniqueOrThrowMock.mock.calls[1][0]).toMatchObject({
+      where: { id: 'menu-2' },
+    });
+  });
 });

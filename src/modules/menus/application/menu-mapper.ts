@@ -18,6 +18,7 @@ import type {
   ModifierGroupResponseDto,
   ModifierOptionResponseDto,
   PreparationStationResponseDto,
+  QrMenuResponseDto,
 } from '../presentation/http/dto/menus.dto';
 
 type ModifierOptionRecord = {
@@ -336,6 +337,27 @@ export const mapMenuDetail = (
         item.modifierGroups,
         publicView,
       ),
+    })),
+  })),
+});
+
+export const toQrMenuContent = (
+  detail: MenuDetailResponseDto,
+): Omit<QrMenuResponseDto, 'qrOrderingEnabled'> => ({
+  ...detail,
+  categories: detail.categories.map((category) => ({
+    ...category,
+    items: category.items.map((item) => ({
+      menuItemId: item.menuItemId,
+      name: item.name,
+      description: item.description,
+      price: item.price,
+      itemType: item.itemType,
+      isAvailable: item.isAvailable,
+      sortOrder: item.sortOrder,
+      imageUrl: item.imageUrl,
+      translations: item.translations,
+      modifierGroups: item.modifierGroups,
     })),
   })),
 });

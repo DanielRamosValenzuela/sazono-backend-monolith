@@ -20,42 +20,50 @@ export class GetQrOrderPaymentStatusService {
     qrToken: string,
     orderId: string,
   ): Promise<QrOrderPaymentStatusResponseDto> {
-    const table = await this.prisma.table.findUnique({
-      where: {
-        qrToken,
-      },
-    });
+    const tableFilter = {
+      qrToken,
+      isVirtual: false,
+      status: { not: TableStatus.DISABLED },
+    };
 
-    if (!table || table.isVirtual || table.status === TableStatus.DISABLED) {
-      throw new NotFoundException('El QR indicado no esta disponible.');
-    }
+    const [order, latestAttempt] = await Promise.all([
+      this.prisma.order.findFirst({
+        where: {
+          id: orderId,
+          tableSession: { table: tableFilter },
+        },
+        select: {
+          id: true,
+          status: true,
+          updatedAt: true,
+          tableSession: { select: { status: true } },
+        },
+      }),
+      this.prisma.paymentAttempt.findFirst({
+        where: {
+          orderId,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+        include: {
+          payment: true,
+        },
+      }),
+    ]);
 
-    const order = await this.prisma.order.findUnique({
-      where: {
-        id: orderId,
-      },
-      include: {
-        tableSession: true,
-      },
-    });
+    if (!order) {
+      const table = await this.prisma.table.findFirst({
+        where: tableFilter,
+        select: { id: true },
+      });
 
-    if (!order || order.tableSession.tableId !== table.id) {
       throw new NotFoundException(
-        'La orden indicada no pertenece a la mesa del QR.',
+        table
+          ? 'La orden indicada no pertenece a la mesa del QR.'
+          : 'El QR indicado no esta disponible.',
       );
     }
-
-    const latestAttempt = await this.prisma.paymentAttempt.findFirst({
-      where: {
-        orderId: order.id,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-      include: {
-        payment: true,
-      },
-    });
 
     if (
       UNPAID_ORDER_STATUSES.includes(order.status) &&

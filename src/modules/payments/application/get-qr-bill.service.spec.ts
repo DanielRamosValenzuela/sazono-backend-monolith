@@ -1,17 +1,17 @@
 import { NotFoundException } from '@nestjs/common';
-import { BillStatus, Prisma, TableStatus } from '@prisma/client';
+import { BillStatus, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { GetQrBillService } from './get-qr-bill.service';
 
 describe('GetQrBillService', () => {
-  const tableFindUniqueMock = jest.fn();
   const tableSessionFindFirstMock = jest.fn();
+  const tableFindFirstMock = jest.fn();
   const prisma = {
-    table: {
-      findUnique: tableFindUniqueMock,
-    },
     tableSession: {
       findFirst: tableSessionFindFirstMock,
+    },
+    table: {
+      findFirst: tableFindFirstMock,
     },
   } as unknown as PrismaService;
 
@@ -22,13 +22,8 @@ describe('GetQrBillService', () => {
     service = new GetQrBillService(prisma);
   });
 
-  it('returns the bill summary for the active session', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      status: TableStatus.OCCUPIED,
-    });
+  it('returns the bill summary for the active session with a single query', async () => {
     tableSessionFindFirstMock.mockResolvedValue({
-      id: 'session-1',
       bill: {
         id: 'bill-1',
         status: BillStatus.PARTIALLY_PAID,
@@ -51,14 +46,12 @@ describe('GetQrBillService', () => {
       totalAmount: '11000',
       remainingAmount: '5000',
     });
+    expect(tableFindFirstMock).not.toHaveBeenCalled();
   });
 
   it('returns null when the table has no active session', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      status: TableStatus.AVAILABLE,
-    });
     tableSessionFindFirstMock.mockResolvedValue(null);
+    tableFindFirstMock.mockResolvedValue({ id: 'table-1' });
 
     const result = await service.execute('qr-token-1');
 
@@ -66,35 +59,18 @@ describe('GetQrBillService', () => {
   });
 
   it('returns null when the active session has no bill yet', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      status: TableStatus.OCCUPIED,
-    });
-    tableSessionFindFirstMock.mockResolvedValue({
-      id: 'session-1',
-      bill: null,
-    });
+    tableSessionFindFirstMock.mockResolvedValue({ bill: null });
 
     const result = await service.execute('qr-token-1');
 
     expect(result).toBeNull();
   });
 
-  it('throws NotFoundException when the qr token does not resolve to a table', async () => {
-    tableFindUniqueMock.mockResolvedValue(null);
+  it('throws NotFoundException when the qr token does not resolve to an available table', async () => {
+    tableSessionFindFirstMock.mockResolvedValue(null);
+    tableFindFirstMock.mockResolvedValue(null);
 
     await expect(service.execute('bad-token')).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
-  });
-
-  it('throws NotFoundException when the table is disabled', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      status: TableStatus.DISABLED,
-    });
-
-    await expect(service.execute('qr-token-1')).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });

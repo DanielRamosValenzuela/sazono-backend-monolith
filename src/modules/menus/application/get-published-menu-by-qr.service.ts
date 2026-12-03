@@ -1,37 +1,64 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
   TableStatus,
   TranslationEntityType,
 } from '@prisma/client';
+import { CACHE_STORE } from '../../../common/cache/cache-store';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
 import { keepReachableCategories } from './menu-category-tree';
-import { groupTranslationsByEntity, mapMenuDetail } from './menu-mapper';
+import {
+  groupTranslationsByEntity,
+  mapMenuDetail,
+  toQrMenuContent,
+} from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
 
+const QR_MENU_CACHE_TTL_MS = 30_000;
+const SUPPORTED_LOCALE_PATTERN = /^[a-z]{2}$/;
+
+type QrMenuContent = Omit<QrMenuResponseDto, 'qrOrderingEnabled'>;
+
 @Injectable()
 export class GetPublishedMenuByQrService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(CACHE_STORE) private readonly cache: CacheStore,
+  ) {}
+
   async execute(qrToken: string, locale?: string): Promise<QrMenuResponseDto> {
     const table = await this.prisma.table.findUnique({
       where: {
         qrToken,
       },
-      include: {
+      select: {
+        isVirtual: true,
+        status: true,
         branch: {
-          include: {
+          select: {
+            status: true,
             restaurant: { select: { status: true } },
             settings: {
-              include: {
-                defaultMenu: true,
+              select: {
+                qrOrderingEnabled: true,
+                defaultMenu: {
+                  select: {
+                    id: true,
+                    status: true,
+                    version: true,
+                    defaultLanguage: true,
+                  },
+                },
               },
             },
           },
         },
       },
+      relationLoadStrategy: 'join',
     });
 
     if (
@@ -51,9 +78,33 @@ export class GetPublishedMenuByQrService {
       );
     }
 
+    const qrOrderingEnabled = table.branch.settings?.qrOrderingEnabled ?? true;
+    const translationLocale =
+      locale &&
+      locale !== defaultMenu.defaultLanguage &&
+      SUPPORTED_LOCALE_PATTERN.test(locale)
+        ? locale
+        : undefined;
+    const cacheKey = `qr-menu:${defaultMenu.id}:${defaultMenu.version}:${translationLocale ?? 'default'}`;
+    const cached = await this.cache.get<QrMenuContent>(cacheKey);
+
+    if (cached) {
+      return { ...cached, qrOrderingEnabled };
+    }
+
+    const content = await this.buildMenu(defaultMenu.id, translationLocale);
+    await this.cache.set(cacheKey, content, QR_MENU_CACHE_TTL_MS);
+
+    return { ...content, qrOrderingEnabled };
+  }
+
+  private async buildMenu(
+    menuId: string,
+    locale: string | undefined,
+  ): Promise<QrMenuContent> {
     const storedMenu = await this.prisma.menu.findUniqueOrThrow({
       where: {
-        id: defaultMenu.id,
+        id: menuId,
       },
       include: {
         categories: {
@@ -85,18 +136,13 @@ export class GetPublishedMenuByQrService {
       },
     });
 
-    const qrOrderingEnabled = table.branch.settings?.qrOrderingEnabled ?? true;
-
     const menu = {
       ...storedMenu,
       categories: keepReachableCategories(storedMenu.categories),
     };
 
-    if (!locale || locale === menu.defaultLanguage) {
-      return {
-        ...mapMenuDetail(menu, true, undefined, true),
-        qrOrderingEnabled,
-      };
+    if (!locale) {
+      return toQrMenuContent(mapMenuDetail(menu, true, undefined, true));
     }
 
     const categoryIds = menu.categories.map((category) => category.id);
@@ -123,9 +169,8 @@ export class GetPublishedMenuByQrService {
     const translationsByEntity = groupTranslationsByEntity(translations);
     const detail = mapMenuDetail(menu, true, translationsByEntity, true);
 
-    return {
+    return toQrMenuContent({
       ...detail,
-      qrOrderingEnabled,
       categories: detail.categories.map((category) => {
         const categoryTranslation = translationsByEntity
           .get(category.menuCategoryId)
@@ -149,6 +194,6 @@ export class GetPublishedMenuByQrService {
           }),
         };
       }),
-    };
+    });
   }
 }

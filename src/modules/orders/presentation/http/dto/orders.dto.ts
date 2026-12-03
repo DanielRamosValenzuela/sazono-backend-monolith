@@ -268,3 +268,54 @@ export class OrderResponseDto {
   @ApiProperty({ type: [OrderStationTicketSummaryDto] })
   stationTickets!: OrderStationTicketSummaryDto[];
 }
+
+class QrOrderItemModifierResponseDto {
+  @ApiProperty({ type: [String], example: ['Papas', 'Duquesa'] })
+  path!: string[];
+
+  @ApiProperty({ example: 'Duquesa' })
+  name!: string;
+
+  @ApiProperty({ example: '1500' })
+  priceDelta!: string;
+}
+
+class QrOrderItemResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  orderItemId!: string;
+
+  @ApiProperty({ example: 'Pisco Sour' })
+  name!: string;
+
+  @ApiProperty({ example: '5900' })
+  unitPrice!: string;
+
+  @ApiProperty({ example: 2 })
+  quantity!: number;
+
+  @ApiProperty({ example: '11800' })
+  totalPrice!: string;
+
+  @ApiProperty({ enum: OrderItemStatus, enumName: 'OrderItemStatus' })
+  status!: OrderItemStatus;
+
+  @ApiProperty({ type: [QrOrderItemModifierResponseDto] })
+  modifiers!: QrOrderItemModifierResponseDto[];
+}
+
+export class QrOrderResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  orderId!: string;
+
+  @ApiProperty({ enum: OrderStatus, enumName: 'OrderStatus' })
+  status!: OrderStatus;
+
+  @ApiProperty()
+  createdAt!: string;
+
+  @ApiProperty({ example: '23600' })
+  orderTotalAmount!: string;
+
+  @ApiProperty({ type: [QrOrderItemResponseDto] })
+  items!: QrOrderItemResponseDto[];
+}

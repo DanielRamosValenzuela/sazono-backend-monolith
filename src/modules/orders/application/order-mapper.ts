@@ -8,7 +8,10 @@ import type {
   StationTicketStatus,
 } from '@prisma/client';
 import { Prisma } from '@prisma/client';
-import type { OrderResponseDto } from '../presentation/http/dto/orders.dto';
+import type {
+  OrderResponseDto,
+  QrOrderResponseDto,
+} from '../presentation/http/dto/orders.dto';
 
 export type OrderWithRelations = {
   id: string;
@@ -74,10 +77,42 @@ export const ORDER_INCLUDE = {
   stationTickets: {
     orderBy: [{ createdAt: 'asc' as const }],
     include: {
-      preparationStation: true,
+      preparationStation: { select: { name: true, stationType: true } },
     },
   },
 } satisfies Prisma.OrderInclude;
+
+export const QR_ORDER_SELECT = {
+  id: true,
+  status: true,
+  createdAt: true,
+  orderItems: {
+    orderBy: [{ createdAt: 'asc' as const }],
+    select: {
+      id: true,
+      nameSnapshot: true,
+      priceSnapshot: true,
+      quantity: true,
+      status: true,
+      modifiers: {
+        orderBy: [
+          { depth: 'asc' as const },
+          { createdAt: 'asc' as const },
+          { id: 'asc' as const },
+        ],
+        select: {
+          nameSnapshot: true,
+          pathSnapshot: true,
+          priceDeltaSnapshot: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.OrderSelect;
+
+export type QrOrderRow = Prisma.OrderGetPayload<{
+  select: typeof QR_ORDER_SELECT;
+}>;
 
 export const mapOrder = (order: OrderWithRelations): OrderResponseDto => {
   const orderTotalAmount = order.orderItems.reduce(
@@ -134,6 +169,36 @@ export const mapOrder = (order: OrderWithRelations): OrderResponseDto => {
       stationType: ticket.preparationStation.stationType,
       status: ticket.status,
       sentAt: ticket.sentAt?.toISOString() ?? null,
+    })),
+  };
+};
+
+export const mapQrOrder = (order: QrOrderRow): QrOrderResponseDto => {
+  const orderTotalAmount = order.orderItems.reduce(
+    (total, item) => total.add(item.priceSnapshot.mul(item.quantity)),
+    new Prisma.Decimal(0),
+  );
+
+  return {
+    orderId: order.id,
+    status: order.status,
+    createdAt: order.createdAt.toISOString(),
+    orderTotalAmount: orderTotalAmount.toString(),
+    items: order.orderItems.map((item) => ({
+      orderItemId: item.id,
+      name: item.nameSnapshot,
+      unitPrice: item.priceSnapshot.toString(),
+      quantity: item.quantity,
+      totalPrice: item.priceSnapshot.mul(item.quantity).toString(),
+      status: item.status,
+      modifiers: item.modifiers.map((modifier) => ({
+        path:
+          modifier.pathSnapshot.length > 0
+            ? modifier.pathSnapshot
+            : [modifier.nameSnapshot],
+        name: modifier.nameSnapshot,
+        priceDelta: modifier.priceDeltaSnapshot.toString(),
+      })),
     })),
   };
 };
