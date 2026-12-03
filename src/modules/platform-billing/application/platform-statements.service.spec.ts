@@ -6,8 +6,8 @@ import {
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuditService } from '../../../common/audit/audit.service';
-import { ConfigService } from '@nestjs/config';
-import { SchedulerRegistry } from '@nestjs/schedule';
+import type { ConfigService } from '@nestjs/config';
+import type { SchedulerRegistry } from '@nestjs/schedule';
 import {
   PlatformStatementsScheduler,
   isDraftRunDue,
