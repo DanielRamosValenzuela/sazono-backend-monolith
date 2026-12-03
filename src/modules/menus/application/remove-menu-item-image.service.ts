@@ -9,6 +9,7 @@ import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapMenuItemModifierGroups } from './menu-mapper';
+import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
 const BUCKET_NAME = 'menu-media';
@@ -65,6 +66,7 @@ export class RemoveMenuItemImageService {
       .remove([`menu-items/${menuItemId}/primary`]);
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({
+      relationLoadStrategy: 'join',
       where: {
         id: menuItemId,
       },
@@ -74,13 +76,7 @@ export class RemoveMenuItemImageService {
         modifierGroups: {
           orderBy: { sortOrder: 'asc' },
           include: {
-            modifierGroup: {
-              include: {
-                options: {
-                  orderBy: { sortOrder: 'asc' },
-                },
-              },
-            },
+            modifierGroup: { include: MODIFIER_GROUP_TREE_INCLUDE },
           },
         },
       },

@@ -25,6 +25,7 @@ export class CreateMenuItemService {
     dto: CreateMenuItemDto,
   ): Promise<MenuItemResponseDto> {
     const category = await this.prisma.menuCategory.findUnique({
+      relationLoadStrategy: 'join',
       where: {
         id: menuCategoryId,
       },
@@ -49,11 +50,23 @@ export class CreateMenuItemService {
       );
     }
 
-    const station = await this.prisma.preparationStation.findUnique({
-      where: {
-        id: dto.preparationStationId,
-      },
-    });
+    const [station, maxSortOrder] = await Promise.all([
+      this.prisma.preparationStation.findUnique({
+        where: {
+          id: dto.preparationStationId,
+        },
+      }),
+      dto.sortOrder === undefined
+        ? this.prisma.menuItem.aggregate({
+            where: {
+              menuCategoryId,
+            },
+            _max: {
+              sortOrder: true,
+            },
+          })
+        : null,
+    ]);
 
     if (!station || station.branchId !== category.menu.branchId) {
       throw new BadRequestException(
@@ -68,17 +81,7 @@ export class CreateMenuItemService {
     }
 
     const nextSortOrder =
-      dto.sortOrder ??
-      ((
-        await this.prisma.menuItem.aggregate({
-          where: {
-            menuCategoryId,
-          },
-          _max: {
-            sortOrder: true,
-          },
-        })
-      )._max.sortOrder ?? -1) + 1;
+      dto.sortOrder ?? (maxSortOrder?._max.sortOrder ?? -1) + 1;
 
     const item = await this.prisma.menuItem.create({
       data: {
