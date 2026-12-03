@@ -89,6 +89,19 @@ export class PlatformStatementsController {
     return this.service.finalize(period, authUser.profileId);
   }
 
+  @Post(':restaurantId/:period/reissue')
+  @ApiOperation({
+    summary:
+      'Reemite como ISSUED un estado de cuenta anulado de un mes cerrado, recalculado con los datos actuales.',
+  })
+  reissue(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
+    @Param('period') period: string,
+  ): Promise<StatementRow> {
+    return this.service.reissue(restaurantId, period, authUser.profileId);
+  }
+
   @Patch(':restaurantId/:period')
   @ApiOperation({
     summary: 'Marca un estado de cuenta emitido como PAID, WAIVED o VOID.',

@@ -286,12 +286,7 @@ export class PlatformStatementsService {
     actorPlatformAdminId: string,
   ): Promise<FinalizeResponse> {
     this.assertPeriod(period);
-
-    if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
-      throw new BadRequestException(
-        'El mes aun no termina; solo se pueden finalizar meses cerrados.',
-      );
-    }
+    this.assertClosed(period);
 
     const restaurants = await this.loadBillableRestaurants(period);
     const stored = await this.loadStored(period, restaurants);
@@ -344,10 +339,14 @@ export class PlatformStatementsService {
   async createDrafts(period: string): Promise<number> {
     this.assertPeriod(period);
     const restaurants = await this.loadBillableRestaurants(period);
-    const live = await this.computeLive(restaurants, period);
+    const existing = await this.loadStored(period, restaurants);
+    const missing = restaurants.filter(
+      (restaurant) => !existing.has(restaurant.id),
+    );
+    const live = await this.computeLive(missing, period);
     let created = 0;
 
-    for (const restaurant of restaurants) {
+    for (const restaurant of missing) {
       created += await this.upsertStatement(
         restaurant,
         period,
@@ -447,6 +446,99 @@ export class PlatformStatementsService {
     return this.rowFromStored(restaurant, period, updated);
   }
 
+  async reissue(
+    restaurantId: string,
+    period: string,
+    actorPlatformAdminId: string,
+  ): Promise<StatementRow> {
+    this.assertPeriod(period);
+    this.assertClosed(period);
+    const restaurant = await this.requireRestaurant(restaurantId);
+    const stored = await this.prisma.platformFeeStatement.findUnique({
+      where: {
+        restaurantId_periodMonth: {
+          restaurantId,
+          periodMonth: periodMonthDate(period),
+        },
+      },
+    });
+
+    if (!stored) {
+      throw new NotFoundException(
+        'No existe un estado de cuenta emitido para ese periodo.',
+      );
+    }
+
+    if (stored.status !== 'VOID') {
+      throw new BadRequestException(
+        'Solo se puede reemitir un estado de cuenta anulado.',
+      );
+    }
+
+    const live = (await this.computeLive([restaurant], period)).get(
+      restaurant.id,
+    ) as LiveStatement;
+    const breakdown = await this.buildBreakdown(restaurant, period, live);
+    const { figures } = live;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.platformFeeStatement.updateMany({
+        where: { id: stored.id, status: 'VOID' },
+        data: {
+          grossSales: figures.gross,
+          tipsTotal: figures.tips,
+          discounts: figures.discounts,
+          refundsTotal: figures.refunds,
+          carryOverIn: figures.carryOver,
+          netSales: figures.net,
+          feeBps: restaurant.platformFeeBps,
+          feeAmount: figures.fee,
+          status: 'ISSUED',
+          breakdown,
+          notes: null,
+          issuedAt: new Date(),
+          paidAt: null,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          'El estado de cuenta cambió mientras lo editabas. Recarga e inténtalo de nuevo.',
+        );
+      }
+
+      const row = await tx.platformFeeStatement.findUniqueOrThrow({
+        where: { id: stored.id },
+      });
+      await this.audit.record(tx, {
+        restaurantId,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENT_REISSUED',
+        entityType: 'PlatformFeeStatement',
+        entityId: stored.id,
+        before: {
+          period,
+          status: stored.status,
+          notes: stored.notes,
+          netSales: money(stored.netSales),
+          feeAmount: money(stored.feeAmount),
+        },
+        after: {
+          period,
+          status: row.status,
+          netSales: money(row.netSales),
+          feeAmount: money(row.feeAmount),
+        },
+      });
+
+      return row;
+    });
+
+    return this.rowFromStored(restaurant, period, updated);
+  }
+
   async exportCsv(period: string): Promise<StatementCsvDownload> {
     const { rows } = await this.list(period);
     const integer = (value: string): number =>
@@ -482,6 +574,14 @@ export class PlatformStatementsService {
 
     if (period > this.currentPeriod()) {
       throw new BadRequestException('El período no puede ser futuro.');
+    }
+  }
+
+  private assertClosed(period: string): void {
+    if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
+      throw new BadRequestException(
+        'El mes aun no termina; solo se pueden finalizar meses cerrados.',
+      );
     }
   }
 

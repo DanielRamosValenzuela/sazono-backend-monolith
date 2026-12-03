@@ -6,7 +6,12 @@ import {
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuditService } from '../../../common/audit/audit.service';
-import { isDraftRunDue } from '../infrastructure/platform-statements.scheduler';
+import { ConfigService } from '@nestjs/config';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import {
+  PlatformStatementsScheduler,
+  isDraftRunDue,
+} from '../infrastructure/platform-statements.scheduler';
 import { PlatformStatementsService } from './platform-statements.service';
 
 const RESTAURANT = {
@@ -589,6 +594,98 @@ describe('PlatformStatementsService', () => {
     });
   });
 
+  describe('reissue', () => {
+    const voided = (overrides: Record<string, unknown> = {}) =>
+      stored({ status: 'VOID', notes: 'Emitido por error', ...overrides });
+
+    it('re-bills a VOID statement from live figures with one audit row', async () => {
+      const { service, prisma, audit } = build({
+        payments: [{ key: 'branch-1', gross: '1000000', tips: '0' }],
+      });
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(voided());
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({
+          status: 'ISSUED',
+          notes: null,
+          netSales: new Prisma.Decimal(1000000),
+          feeAmount: new Prisma.Decimal(10000),
+        }),
+      );
+
+      const row = await service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID);
+
+      expect(row.status).toBe('ISSUED');
+      expect(prisma.platformFeeStatement.updateMany).toHaveBeenCalledWith({
+        where: { id: 'st-1', status: 'VOID' },
+        data: expect.objectContaining({
+          status: 'ISSUED',
+          notes: null,
+          paidAt: null,
+          feeAmount: new Prisma.Decimal(10000),
+          grossSales: new Prisma.Decimal(1000000),
+        }),
+      });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record.mock.calls[0][1]).toMatchObject({
+        action: 'PLATFORM_STATEMENT_REISSUED',
+        actorPlatformAdminId: ADMIN_ID,
+        before: { status: 'VOID', notes: 'Emitido por error' },
+        after: { status: 'ISSUED', feeAmount: '10000.00' },
+      });
+    });
+
+    it('only reissues VOID statements', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.platformFeeStatement.updateMany).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('404s without a statement and refuses an unfinished month', async () => {
+      const { service, prisma } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.reissue(RESTAURANT.id, service.currentPeriod(), ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('answers 409 when the statement was touched concurrently', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(voided());
+      prisma.platformFeeStatement.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+  });
+
+  it('creates drafts only for restaurants without a statement', async () => {
+    const { service, prisma } = build({ stored: [stored({})] });
+    prisma.restaurant.findMany.mockResolvedValue([
+      RESTAURANT,
+      {
+        ...RESTAURANT,
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Cafe',
+      },
+    ]);
+
+    const created = await service.createDrafts('2026-10');
+
+    expect(created).toBe(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
   describe('finalize audit', () => {
     it('records one audit row with actor and counts when rows were issued', async () => {
       const { service, audit } = build({});
@@ -663,15 +760,63 @@ describe('isDraftRunDue', () => {
     });
   });
 
-  it('is not due before 03:00 local, mid-month or when already run', () => {
+  it('is not due before 03:00 local on day 1 or when already run', () => {
     expect(isDraftRunDue(new Date('2026-11-01T05:00:00Z'), null).due).toBe(
-      false,
-    );
-    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), null).due).toBe(
       false,
     );
     expect(isDraftRunDue(new Date('2026-11-01T07:00:00Z'), '2026-10').due).toBe(
       false,
     );
+  });
+
+  it('catches up later in the month when the day-1 run was missed', () => {
+    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), null)).toEqual({
+      due: true,
+      period: '2026-10',
+    });
+    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), '2026-10').due).toBe(
+      false,
+    );
+    expect(isDraftRunDue(new Date('2026-12-02T12:00:00Z'), '2026-10')).toEqual({
+      due: true,
+      period: '2026-11',
+    });
+  });
+});
+
+describe('PlatformStatementsScheduler.tick', () => {
+  const build = (createDrafts: jest.Mock) => {
+    const statements = { createDrafts } as unknown as PlatformStatementsService;
+
+    return new PlatformStatementsScheduler(
+      {} as SchedulerRegistry,
+      statements,
+      {} as ConfigService,
+    );
+  };
+
+  it('creates the previous month drafts once after a missed day 1', async () => {
+    const createDrafts = jest.fn().mockResolvedValue(2);
+    const scheduler = build(createDrafts);
+
+    await scheduler.tick(new Date('2026-11-15T12:00:00Z'));
+    await scheduler.tick(new Date('2026-11-15T12:15:00Z'));
+
+    expect(createDrafts).toHaveBeenCalledTimes(1);
+    expect(createDrafts).toHaveBeenCalledWith('2026-10');
+  });
+
+  it('retries on the next tick when creating drafts fails', async () => {
+    const createDrafts = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('db'))
+      .mockResolvedValue(1);
+    const scheduler = build(createDrafts);
+
+    await scheduler.tick(new Date('2026-11-01T07:00:00Z'));
+    await scheduler.tick(new Date('2026-11-01T07:15:00Z'));
+    await scheduler.tick(new Date('2026-11-01T07:30:00Z'));
+
+    expect(createDrafts).toHaveBeenCalledTimes(2);
   });
 });
