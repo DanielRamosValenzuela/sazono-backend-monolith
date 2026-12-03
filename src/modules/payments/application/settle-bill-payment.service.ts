@@ -15,6 +15,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
+import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import {
   ChargePaymentService,
@@ -81,6 +82,7 @@ export class SettleBillPaymentService {
     private readonly chargePaymentService: ChargePaymentService,
     private readonly finalizePaymentService: FinalizePaymentService,
     private readonly failPaymentService: FailPaymentService,
+    private readonly approvedChargeCompensation: ApprovedChargeCompensationService,
   ) {}
 
   async execute(
@@ -313,6 +315,13 @@ export class SettleBillPaymentService {
         charge,
         error,
         logger: this.logger,
+        compensation: {
+          service: this.approvedChargeCompensation,
+          billId: bill.id,
+          restaurantId: bill.restaurantId,
+          amount: paidAmount,
+          currency: bill.currency,
+        },
       });
 
       throw mapPaymentTransactionError(error);

@@ -1,8 +1,4 @@
-import {
-  OrderStatus,
-  PaymentAttemptStatus,
-  type Prisma,
-} from '@prisma/client';
+import { OrderStatus, PaymentAttemptStatus, type Prisma } from '@prisma/client';
 
 const UNPAID_ORDER_STATUSES: OrderStatus[] = [
   OrderStatus.AWAITING_PAYMENT,

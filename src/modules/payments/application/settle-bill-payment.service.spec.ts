@@ -21,6 +21,7 @@ import { SettleBillPaymentService } from './settle-bill-payment.service';
 import type { MercadoPagoConfigService } from '../infrastructure/mercado-pago/mercado-pago-config.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolver.port';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
@@ -52,6 +53,10 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
 }));
 
 describe('SettleBillPaymentService', () => {
+  const compensateMock = jest.fn().mockResolvedValue(undefined);
+  const approvedChargeCompensation = {
+    execute: compensateMock,
+  } as unknown as ApprovedChargeCompensationService;
   const attemptCreateMock = jest.fn();
   const attemptUpdateManyMock = jest.fn();
   const attemptUpdateMock = jest.fn();
@@ -106,6 +111,7 @@ describe('SettleBillPaymentService', () => {
       chargePaymentService,
       finalizePaymentService,
       failPaymentService,
+      approvedChargeCompensation,
     );
   });
 
@@ -388,6 +394,7 @@ describe('SettleBillPaymentService', () => {
       rejectingChargePaymentService,
       finalizePaymentService,
       failPaymentService,
+      approvedChargeCompensation,
     );
 
     await expect(
@@ -425,6 +432,7 @@ describe('SettleBillPaymentService', () => {
       { execute: chargeExecuteMock } as unknown as ChargePaymentService,
       finalizePaymentService,
       failPaymentService,
+      approvedChargeCompensation,
     );
 
     await expect(
@@ -482,6 +490,7 @@ describe('SettleBillPaymentService', () => {
       spyingChargePaymentService,
       finalizePaymentService,
       failPaymentService,
+      approvedChargeCompensation,
     );
 
     const checkout = {
@@ -527,6 +536,7 @@ describe('SettleBillPaymentService', () => {
         } as unknown as ChargePaymentService,
         finalizePaymentService,
         failPaymentService,
+        approvedChargeCompensation,
       );
 
     it('fails the offline attempt and rethrows the original error', async () => {
@@ -564,7 +574,7 @@ describe('SettleBillPaymentService', () => {
       });
     });
 
-    it('leaves the attempt PENDING and logs it when a gateway already approved the charge', async () => {
+    it('hands the approved gateway charge to the compensation service and rethrows the original error', async () => {
       const failure = new Error('connection reset');
       transactionMock.mockRejectedValue(failure);
 
@@ -584,10 +594,39 @@ describe('SettleBillPaymentService', () => {
       ).rejects.toBe(failure);
 
       expect(attemptUpdateManyMock).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('attempt-1'),
-        expect.anything(),
-      );
+      expect(compensateMock).toHaveBeenCalledTimes(1);
+      expect(compensateMock).toHaveBeenCalledWith({
+        attemptId: 'attempt-1',
+        billId: 'bill-1',
+        restaurantId: 'restaurant-1',
+        amount: new Prisma.Decimal(10000),
+        currency: 'CLP',
+        charge: expect.objectContaining({
+          providerName: 'MERCADO_PAGO',
+          providerReference: 'ORD01',
+        }),
+        error: failure,
+      });
+    });
+
+    it('does not run the compensation for a staff offline payment', async () => {
+      transactionMock.mockRejectedValue(new Error('connection reset'));
+
+      await expect(
+        buildService({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MANUAL',
+          providerReference: 'manual-ref-1',
+        }).execute(
+          PaymentChannel.STAFF_OFFLINE,
+          openBill,
+          new Prisma.Decimal(10000),
+          new Prisma.Decimal(0),
+        ),
+      ).rejects.toThrow('connection reset');
+
+      expect(compensateMock).not.toHaveBeenCalled();
     });
 
     it('does not book anything while a terminal charge is active on the bill', async () => {

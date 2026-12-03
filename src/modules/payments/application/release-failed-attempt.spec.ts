@@ -1,6 +1,7 @@
 import { ConflictException, type Logger } from '@nestjs/common';
 import { PaymentAttemptStatus, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import {
   mapPaymentTransactionError,
   releaseFailedAttempt,
@@ -75,6 +76,43 @@ describe('releaseFailedAttempt', () => {
       expect.stringContaining('attempt-1'),
       expect.any(String),
     );
+  });
+
+  it('hands an approved gateway charge to the compensation service instead of only logging', async () => {
+    const executeMock = jest.fn().mockResolvedValue(undefined);
+    const charge = {
+      kind: 'SETTLED' as const,
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'ORD01',
+    };
+
+    await releaseFailedAttempt(prisma, {
+      ...base,
+      checkout,
+      charge,
+      compensation: {
+        service: {
+          execute: executeMock,
+        } as unknown as ApprovedChargeCompensationService,
+        billId: 'bill-1',
+        restaurantId: 'restaurant-1',
+        amount: new Prisma.Decimal(5000),
+        currency: 'CLP',
+      },
+    });
+
+    expect(executeMock).toHaveBeenCalledWith({
+      attemptId: 'attempt-1',
+      billId: 'bill-1',
+      restaurantId: 'restaurant-1',
+      amount: new Prisma.Decimal(5000),
+      currency: 'CLP',
+      charge,
+      error: base.error,
+    });
+    expect(updateManyMock).not.toHaveBeenCalled();
+    expect(errorMock).not.toHaveBeenCalled();
   });
 
   it('keeps the attempt PENDING and logs when the gateway call itself threw after a checkout was sent', async () => {

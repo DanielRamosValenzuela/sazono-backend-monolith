@@ -18,6 +18,7 @@ import {
   applyPaymentToBill,
   type BillAfterPayment,
 } from './apply-payment-to-bill';
+import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
@@ -64,6 +65,7 @@ export class PayBillSplitParticipantService {
     private readonly chargePaymentService: ChargePaymentService,
     private readonly finalizePaymentService: FinalizePaymentService,
     private readonly failPaymentService: FailPaymentService,
+    private readonly approvedChargeCompensation: ApprovedChargeCompensationService,
   ) {}
   async execute(
     participantToken: string,
@@ -252,6 +254,13 @@ export class PayBillSplitParticipantService {
         charge,
         error,
         logger: this.logger,
+        compensation: {
+          service: this.approvedChargeCompensation,
+          billId: bill.id,
+          restaurantId: bill.branch.restaurantId,
+          amount: paidAmount,
+          currency,
+        },
       });
 
       throw mapPaymentTransactionError(error);

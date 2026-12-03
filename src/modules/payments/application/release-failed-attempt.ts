@@ -1,6 +1,7 @@
 import { ConflictException, HttpException, type Logger } from '@nestjs/common';
 import { PaymentAttemptStatus, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import type {
   ChargePaymentCheckout,
   ChargePaymentResult,
@@ -24,6 +25,14 @@ export function mapPaymentTransactionError(error: unknown): unknown {
   return error;
 }
 
+export type ReleaseFailedAttemptCompensation = {
+  service: ApprovedChargeCompensationService;
+  billId: string;
+  restaurantId: string;
+  amount: Prisma.Decimal;
+  currency: string;
+};
+
 export type ReleaseFailedAttemptInput = {
   attemptId: string;
   offlineProvider: string;
@@ -31,6 +40,7 @@ export type ReleaseFailedAttemptInput = {
   charge: ChargePaymentResult | undefined;
   error: unknown;
   logger: Logger;
+  compensation?: ReleaseFailedAttemptCompensation;
 };
 
 function describeFailure(error: unknown): string {
@@ -46,7 +56,8 @@ export async function releaseFailedAttempt(
   prisma: PrismaService,
   input: ReleaseFailedAttemptInput,
 ): Promise<void> {
-  const { attemptId, offlineProvider, checkout, charge, logger } = input;
+  const { attemptId, offlineProvider, checkout, charge, logger, compensation } =
+    input;
 
   const offlineOrNothingCharged =
     charge === undefined
@@ -60,6 +71,20 @@ export async function releaseFailedAttempt(
         charge.providerName !== offlineProvider;
 
   if (gatewayMayHaveCharged) {
+    if (compensation && charge?.kind === 'SETTLED') {
+      await compensation.service.execute({
+        attemptId,
+        billId: compensation.billId,
+        restaurantId: compensation.restaurantId,
+        amount: compensation.amount,
+        currency: compensation.currency,
+        charge,
+        error: input.error,
+      });
+
+      return;
+    }
+
     logger.error(
       `El intento de pago ${attemptId} pudo cobrarse en la pasarela pero no se registro. Requiere revision manual.`,
       input.error instanceof Error ? input.error.stack : String(input.error),

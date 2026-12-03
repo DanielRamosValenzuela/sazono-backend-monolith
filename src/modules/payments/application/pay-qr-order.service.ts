@@ -29,6 +29,7 @@ import {
   applyPaymentToBill,
   type BillAfterPayment,
 } from './apply-payment-to-bill';
+import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
@@ -80,6 +81,7 @@ export class PayQrOrderService {
     private readonly finalizePaymentService: FinalizePaymentService,
     private readonly failPaymentService: FailPaymentService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly approvedChargeCompensation: ApprovedChargeCompensationService,
   ) {}
   async execute(
     qrToken: string,
@@ -286,6 +288,13 @@ export class PayQrOrderService {
         charge,
         error,
         logger: this.logger,
+        compensation: {
+          service: this.approvedChargeCompensation,
+          billId: order.billId,
+          restaurantId: order.branch.restaurantId,
+          amount: paidAmount,
+          currency,
+        },
       });
 
       throw mapPaymentTransactionError(error);

@@ -68,9 +68,7 @@ export class GetQrOrderPaymentStatusService {
         paymentStatus: latestAttempt?.payment?.status ?? null,
         providerReference: latestAttempt?.providerReference ?? null,
         failureReason: TABLE_SESSION_CLOSED_MESSAGE,
-        updatedAt: (
-          latestAttempt?.updatedAt ?? order.updatedAt
-        ).toISOString(),
+        updatedAt: (latestAttempt?.updatedAt ?? order.updatedAt).toISOString(),
       };
     }
 

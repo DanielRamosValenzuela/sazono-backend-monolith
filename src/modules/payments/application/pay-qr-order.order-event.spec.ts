@@ -8,6 +8,7 @@ import type { ChargePaymentService } from './charge-payment.service';
 import type { FinalizePaymentService } from './finalize-payment.service';
 import { PayQrOrderService } from './pay-qr-order.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
@@ -48,6 +49,10 @@ jest.mock('./hold-pending-charge', () => ({
 }));
 
 describe('PayQrOrderService order created event', () => {
+  const compensateMock = jest.fn().mockResolvedValue(undefined);
+  const approvedChargeCompensation = {
+    execute: compensateMock,
+  } as unknown as ApprovedChargeCompensationService;
   const order = {
     id: 'order-1',
     billId: 'bill-1',
@@ -109,6 +114,7 @@ describe('PayQrOrderService order created event', () => {
       { execute: finalizeMock } as unknown as FinalizePaymentService,
       { execute: failMock },
       { emit: emitMock } as unknown as EventEmitter2,
+      approvedChargeCompensation,
     );
   });
 

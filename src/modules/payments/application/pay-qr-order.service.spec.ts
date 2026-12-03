@@ -18,6 +18,7 @@ import { reservePaymentAttempt } from './reserve-payment-attempt';
 import type { MercadoPagoConfigService } from '../infrastructure/mercado-pago/mercado-pago-config.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolver.port';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 
 jest.mock('./reserve-payment-attempt', () => ({
   reservePaymentAttempt: jest.fn(
@@ -48,6 +49,10 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
 jest.mock('../../billing/application/enqueue-boleta');
 
 describe('PayQrOrderService', () => {
+  const compensateMock = jest.fn().mockResolvedValue(undefined);
+  const approvedChargeCompensation = {
+    execute: compensateMock,
+  } as unknown as ApprovedChargeCompensationService;
   const tableFindUniqueMock = jest.fn();
   const orderFindUniqueMock = jest.fn();
   const attemptCreateMock = jest.fn();
@@ -110,6 +115,7 @@ describe('PayQrOrderService', () => {
       finalizePaymentService,
       failPaymentService,
       { emit: jest.fn() } as unknown as EventEmitter2,
+      approvedChargeCompensation,
     );
   });
 
@@ -162,6 +168,7 @@ describe('PayQrOrderService', () => {
       finalizePaymentService,
       failPaymentService,
       { emit: jest.fn() } as unknown as EventEmitter2,
+      approvedChargeCompensation,
     );
 
     await expect(
@@ -217,6 +224,7 @@ describe('PayQrOrderService', () => {
       finalizePaymentService,
       failPaymentService,
       { emit: jest.fn() } as unknown as EventEmitter2,
+      approvedChargeCompensation,
     );
 
     await expect(
@@ -361,6 +369,7 @@ describe('PayQrOrderService', () => {
       finalizePaymentService,
       failPaymentService,
       { emit: jest.fn() } as unknown as EventEmitter2,
+      approvedChargeCompensation,
     );
 
     const txAttemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
@@ -497,6 +506,53 @@ describe('PayQrOrderService', () => {
         failureReason: 'La orden ya fue pagada o cancelada.',
       },
     });
+  });
+
+  it('hands the approved gateway charge to the compensation service when the order claim loses the race', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+    attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+    const chargeExecuteMock = jest.fn().mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'ORD01',
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        }),
+    );
+    const gatewayService = new PayQrOrderService(
+      prisma,
+      offlinePaymentRecorder,
+      { execute: chargeExecuteMock } as unknown as ChargePaymentService,
+      finalizePaymentService,
+      failPaymentService,
+      { emit: jest.fn() } as unknown as EventEmitter2,
+      approvedChargeCompensation,
+    );
+
+    await expect(
+      gatewayService.execute('qr-token-1', 'order-1', {
+        cardToken: 't',
+        paymentMethodId: 'visa',
+        installments: 1,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(compensateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: 'attempt-1',
+        billId: 'bill-1',
+        restaurantId: 'restaurant-1',
+        currency: 'CLP',
+        amount: new Prisma.Decimal(11800),
+        charge: expect.objectContaining({ providerName: 'MERCADO_PAGO' }),
+      }),
+    );
+    expect(attemptUpdateMock).not.toHaveBeenCalled();
   });
 
   it('rejects a tip above the order amount before reserving any attempt', async () => {

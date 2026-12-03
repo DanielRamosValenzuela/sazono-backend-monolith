@@ -12,6 +12,7 @@ import { FinalizePaymentService } from './finalize-payment.service';
 import { PayBillSplitParticipantService } from './pay-bill-split-participant.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
@@ -29,6 +30,10 @@ jest.mock('./assert-no-active-terminal-charge', () => ({
 }));
 
 describe('PayBillSplitParticipantService', () => {
+  const compensateMock = jest.fn().mockResolvedValue(undefined);
+  const approvedChargeCompensation = {
+    execute: compensateMock,
+  } as unknown as ApprovedChargeCompensationService;
   const participantFindFirstMock = jest.fn();
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
@@ -83,6 +88,7 @@ describe('PayBillSplitParticipantService', () => {
       chargePaymentService,
       new FinalizePaymentService(),
       new FailPaymentService(),
+      approvedChargeCompensation,
     );
   });
 
@@ -141,6 +147,38 @@ describe('PayBillSplitParticipantService', () => {
 
     expect(chargeExecuteMock).not.toHaveBeenCalled();
     expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('hands the approved gateway charge to the compensation service when the participant claim loses the race', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'ORD01',
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          billSplitParticipant: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+    );
+
+    await expect(service.execute('token', dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(compensateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: 'attempt-1',
+        billId: 'bill-1',
+        restaurantId: 'restaurant-1',
+        currency: 'CLP',
+        charge: expect.objectContaining({ providerReference: 'ORD01' }),
+      }),
+    );
+    expect(attemptUpdateMock).not.toHaveBeenCalled();
   });
 
   it('fails the offline attempt when the participant claim loses the race', async () => {
