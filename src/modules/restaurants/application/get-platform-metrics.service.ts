@@ -1,6 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { PaymentStatus, Prisma, RestaurantStatus } from '@prisma/client';
+import {
+  LeadStatus,
+  PaymentStatus,
+  PlatformFeeStatementStatus,
+  Prisma,
+  RefundStatus,
+  RestaurantStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import {
+  DEFAULT_RESTAURANT_TIMEZONE,
+  zonedDateKey,
+} from '../../../common/time/restaurant-time';
+import { shiftPeriod } from '../../platform-billing/domain/fee-calculation';
 import type {
   MonthlyPaymentsMetricDto,
   PlatformMetricsResponseDto,
@@ -22,17 +34,31 @@ type TopRestaurantRow = {
 
 const MONTHLY_PAYMENTS_MONTHS = 12;
 const TOP_RESTAURANTS_LIMIT = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BILLED_STATUSES = [
+  PlatformFeeStatementStatus.DRAFT,
+  PlatformFeeStatementStatus.ISSUED,
+  PlatformFeeStatementStatus.PAID,
+];
+
+const decimal = (value: Prisma.Decimal | null | undefined): Prisma.Decimal =>
+  value ?? new Prisma.Decimal(0);
 
 @Injectable()
 export class GetPlatformMetricsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute(): Promise<PlatformMetricsResponseDto> {
-    const now = new Date();
+  async execute(now = new Date()): Promise<PlatformMetricsResponseDto> {
+    const currentPeriod = zonedDateKey(now, DEFAULT_RESTAURANT_TIMEZONE).slice(
+      0,
+      7,
+    );
+    const months = Array.from({ length: MONTHLY_PAYMENTS_MONTHS }, (_, index) =>
+      shiftPeriod(currentPeriod, index + 1 - MONTHLY_PAYMENTS_MONTHS),
+    );
+    const lastClosedMonthPeriod = shiftPeriod(currentPeriod, -1);
     const monthlyRangeStart = new Date(
-      now.getFullYear(),
-      now.getMonth() - (MONTHLY_PAYMENTS_MONTHS - 1),
-      1,
+      new Date(`${months[0]}-01T00:00:00.000Z`).getTime() - DAY_MS,
     );
 
     const [
@@ -41,8 +67,12 @@ export class GetPlatformMetricsService {
       branches,
       staffUsers,
       paymentsAggregate,
+      refundsAggregate,
       monthlyRows,
       topRestaurantRows,
+      lastClosedMonthFee,
+      pendingStatementsCount,
+      newLeadsCount,
     ] = await Promise.all([
       this.prisma.restaurant.count(),
       this.prisma.restaurant.count({
@@ -58,37 +88,94 @@ export class GetPlatformMetricsService {
         },
         _sum: {
           amount: true,
+          tipAmount: true,
         },
         _count: {
           _all: true,
         },
       }),
+      this.prisma.refund.aggregate({
+        where: {
+          status: RefundStatus.SUCCEEDED,
+        },
+        _sum: {
+          amount: true,
+          tipAmount: true,
+        },
+      }),
       this.prisma.$queryRaw<MonthlyPaymentsRow[]>`
+        WITH paid AS (
+          SELECT
+            to_char(p.paid_at AT TIME ZONE r.timezone, 'YYYY-MM') AS month,
+            SUM(p.amount - p.tip_amount) AS amount,
+            COUNT(p.id)::int AS count
+          FROM payments p
+          INNER JOIN bills b ON b.id = p.bill_id
+          INNER JOIN branches br ON br.id = b.branch_id
+          INNER JOIN restaurants r ON r.id = br.restaurant_id
+          WHERE p.status = 'PAID'
+            AND p.paid_at >= ${monthlyRangeStart}
+          GROUP BY 1
+        ), refunded AS (
+          SELECT
+            to_char(rf.completed_at AT TIME ZONE r.timezone, 'YYYY-MM') AS month,
+            SUM(rf.amount - rf.tip_amount) AS amount
+          FROM refunds rf
+          INNER JOIN branches br ON br.id = rf.branch_id
+          INNER JOIN restaurants r ON r.id = br.restaurant_id
+          WHERE rf.status = 'SUCCEEDED'
+            AND rf.completed_at >= ${monthlyRangeStart}
+          GROUP BY 1
+        )
         SELECT
-          to_char(date_trunc('month', COALESCE(p.paid_at, p.created_at)), 'YYYY-MM') AS month,
-          SUM(p.amount) AS amount,
-          COUNT(p.id)::int AS count
-        FROM payments p
-        WHERE p.status = 'PAID'
-          AND COALESCE(p.paid_at, p.created_at) >= ${monthlyRangeStart}
-        GROUP BY 1
+          COALESCE(paid.month, refunded.month) AS month,
+          COALESCE(paid.amount, 0) - COALESCE(refunded.amount, 0) AS amount,
+          COALESCE(paid.count, 0) AS count
+        FROM paid
+        FULL JOIN refunded ON refunded.month = paid.month
         ORDER BY 1
       `,
       this.prisma.$queryRaw<TopRestaurantRow[]>`
         SELECT
           r.id AS "restaurantId",
           r.name AS name,
-          SUM(p.amount) AS amount,
-          COUNT(p.id)::int AS count
-        FROM payments p
-        INNER JOIN bills b ON b.id = p.bill_id
-        INNER JOIN branches br ON br.id = b.branch_id
-        INNER JOIN restaurants r ON r.id = br.restaurant_id
-        WHERE p.status = 'PAID'
-        GROUP BY r.id, r.name
-        ORDER BY SUM(p.amount) DESC
+          paid.amount - COALESCE(refunded.amount, 0) AS amount,
+          paid.count AS count
+        FROM restaurants r
+        INNER JOIN (
+          SELECT
+            br.restaurant_id,
+            SUM(p.amount - p.tip_amount) AS amount,
+            COUNT(p.id)::int AS count
+          FROM payments p
+          INNER JOIN bills b ON b.id = p.bill_id
+          INNER JOIN branches br ON br.id = b.branch_id
+          WHERE p.status = 'PAID'
+          GROUP BY br.restaurant_id
+        ) paid ON paid.restaurant_id = r.id
+        LEFT JOIN (
+          SELECT
+            br.restaurant_id,
+            SUM(rf.amount - rf.tip_amount) AS amount
+          FROM refunds rf
+          INNER JOIN branches br ON br.id = rf.branch_id
+          WHERE rf.status = 'SUCCEEDED'
+          GROUP BY br.restaurant_id
+        ) refunded ON refunded.restaurant_id = r.id
+        ORDER BY amount DESC
         LIMIT ${TOP_RESTAURANTS_LIMIT}
       `,
+      this.prisma.platformFeeStatement.aggregate({
+        where: {
+          periodMonth: new Date(`${lastClosedMonthPeriod}-01T00:00:00.000Z`),
+          status: { in: BILLED_STATUSES },
+        },
+        _sum: { feeAmount: true },
+      }),
+      this.prisma.platformFeeStatement.count({
+        where: { status: PlatformFeeStatementStatus.ISSUED },
+      }),
+      this.prisma.lead.count({ where: { status: LeadStatus.NEW } }),
     ]);
 
     return {
@@ -97,50 +184,46 @@ export class GetPlatformMetricsService {
         activeRestaurants,
         branches,
         staffUsers,
-        paymentsAmount: (
-          paymentsAggregate._sum.amount ?? new Prisma.Decimal(0)
-        ).toFixed(2),
+        paymentsAmount: decimal(paymentsAggregate._sum.amount)
+          .minus(decimal(paymentsAggregate._sum.tipAmount))
+          .minus(
+            decimal(refundsAggregate._sum.amount).minus(
+              decimal(refundsAggregate._sum.tipAmount),
+            ),
+          )
+          .toFixed(2),
         paymentsCount: paymentsAggregate._count._all,
+        lastClosedMonthPeriod,
+        lastClosedMonthFee: decimal(lastClosedMonthFee._sum.feeAmount).toFixed(
+          2,
+        ),
+        pendingStatementsCount,
+        newLeadsCount,
       },
-      monthlyPayments: this.buildMonthlyPayments(now, monthlyRows),
+      monthlyPayments: this.buildMonthlyPayments(months, monthlyRows),
       topRestaurants: topRestaurantRows.map((row): TopRestaurantMetricDto => ({
         restaurantId: row.restaurantId,
         name: row.name,
-        amount: (row.amount ?? new Prisma.Decimal(0)).toFixed(2),
+        amount: decimal(row.amount).toFixed(2),
         count: row.count,
       })),
     };
   }
 
   private buildMonthlyPayments(
-    now: Date,
+    months: string[],
     rows: MonthlyPaymentsRow[],
   ): MonthlyPaymentsMetricDto[] {
     const rowsByMonth = new Map(rows.map((row) => [row.month, row]));
-    const monthlyPayments: MonthlyPaymentsMetricDto[] = [];
 
-    for (
-      let monthsAgo = MONTHLY_PAYMENTS_MONTHS - 1;
-      monthsAgo >= 0;
-      monthsAgo -= 1
-    ) {
-      const monthDate = new Date(
-        now.getFullYear(),
-        now.getMonth() - monthsAgo,
-        1,
-      );
-      const month = `${monthDate.getFullYear()}-${String(
-        monthDate.getMonth() + 1,
-      ).padStart(2, '0')}`;
+    return months.map((month) => {
       const row = rowsByMonth.get(month);
 
-      monthlyPayments.push({
+      return {
         month,
-        amount: (row?.amount ?? new Prisma.Decimal(0)).toFixed(2),
+        amount: decimal(row?.amount).toFixed(2),
         count: row?.count ?? 0,
-      });
-    }
-
-    return monthlyPayments;
+      };
+    });
   }
 }

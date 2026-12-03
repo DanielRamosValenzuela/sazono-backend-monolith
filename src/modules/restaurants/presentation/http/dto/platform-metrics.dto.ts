@@ -13,18 +13,47 @@ export class PlatformMetricsTotalsDto {
   @ApiProperty({ example: 80 })
   staffUsers!: number;
 
-  @ApiProperty({ example: '1250000.00' })
+  @ApiProperty({
+    example: '1250000.00',
+    description:
+      'Ventas netas procesadas: pagos PAID sin propinas menos reembolsos exitosos, todo el historial.',
+  })
   paymentsAmount!: string;
 
   @ApiProperty({ example: 342 })
   paymentsCount!: number;
+
+  @ApiProperty({
+    example: '2026-11',
+    description: 'Ultimo mes cerrado (America/Santiago).',
+  })
+  lastClosedMonthPeriod!: string;
+
+  @ApiProperty({
+    example: '10116.00',
+    description:
+      'Comision de Sazono del ultimo mes cerrado: estados en borrador, emitidos o pagados (excluye exonerados y anulados).',
+  })
+  lastClosedMonthFee!: string;
+
+  @ApiProperty({
+    example: 2,
+    description: 'Estados de cuenta emitidos y aun no pagados.',
+  })
+  pendingStatementsCount!: number;
+
+  @ApiProperty({ example: 3, description: 'Leads con estado NEW.' })
+  newLeadsCount!: number;
 }
 
 export class MonthlyPaymentsMetricDto {
   @ApiProperty({ example: '2026-01' })
   month!: string;
 
-  @ApiProperty({ example: '150000.00' })
+  @ApiProperty({
+    example: '150000.00',
+    description: 'Ventas netas del mes (sin propinas, menos reembolsos).',
+  })
   amount!: string;
 
   @ApiProperty({ example: 40 })

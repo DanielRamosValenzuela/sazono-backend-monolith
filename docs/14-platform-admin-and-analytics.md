@@ -12,7 +12,7 @@ No agrega tablas nuevas al esquema Prisma. Todo es lectura/agregacion sobre dato
 
 - `POST /api/v1/restaurants/bootstrap` (ya existia)
 - `GET /api/v1/restaurants` — lista todos los restaurantes, con `branchCount`/`staffCount`
-- `GET /api/v1/restaurants/platform-metrics` — totales de plataforma, pagos por mes (ultimos 12) y top 5 restaurantes por monto pagado
+- `GET /api/v1/restaurants/platform-metrics` — totales de plataforma, ventas netas por mes (ultimos 12) y top 5 restaurantes por ventas netas. Las ventas netas son pagos `PAID` sin propinas menos reembolsos `SUCCEEDED`, con el mes calculado en la zona horaria de cada restaurante (misma base que los estados de cuenta). Los totales incluyen ademas `lastClosedMonthPeriod`, `lastClosedMonthFee` (comision de Sazono del ultimo mes cerrado: estados DRAFT, ISSUED o PAID), `pendingStatementsCount` (estados ISSUED sin cobrar) y `newLeadsCount` (leads NEW)
 - `GET /api/v1/restaurants/:restaurantId` — detalle: datos del restaurante, sus `branches` y su `staff` completo (con email resuelto contra Supabase Auth, igual que `GET /staff`)
 - `PATCH /api/v1/restaurants/:restaurantId` — edita `name`, `legalName`, `defaultLanguage`, `timezone`, `currency`, `status` (`ACTIVE`/`INACTIVE`)
 
@@ -48,7 +48,7 @@ Orden de rutas importante: `platform-metrics` esta declarada antes que `:restaur
 
 - listado/gestion de sucursales inactivas o archivadas con filtros
 - borrado fisico o purga de restaurantes/sucursales
-- monetizacion real de la plataforma: hoy `platform-metrics` agrega pagos comensal→restaurante como proxy de actividad; no existe modelo de suscripcion/cobro de Sazono a los restaurantes
+- monetizacion real de la plataforma: `platform-metrics` muestra las ventas netas de los restaurantes y la comision mensual de Sazono segun los estados de cuenta (`/platform/statements`); el cobro automatico de esa comision sigue pendiente
 
 Ya resuelto en el slice de huecos incrementales (ver doc frontend 09):
 
