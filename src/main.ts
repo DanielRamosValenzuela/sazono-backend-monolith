@@ -8,6 +8,7 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { validationExceptionFactory } from './common/http/validation-exception.factory';
 import { startTelemetry } from './common/observability/tracing';
 
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -59,6 +60,7 @@ async function bootstrap() {
       whitelist: true,
       transform: true,
       forbidNonWhitelisted: true,
+      exceptionFactory: validationExceptionFactory,
       transformOptions: {
         enableImplicitConversion: true,
       },
