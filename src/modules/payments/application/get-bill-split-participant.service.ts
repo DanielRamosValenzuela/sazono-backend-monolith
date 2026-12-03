@@ -32,11 +32,20 @@ export class GetBillSplitParticipantService {
             bill: {
               select: {
                 status: true,
+                totalAmount: true,
                 remainingAmount: true,
+                tableSession: {
+                  select: {
+                    isCounter: true,
+                    table: { select: { code: true } },
+                  },
+                },
                 branch: {
                   select: {
+                    name: true,
                     restaurant: {
                       select: {
+                        name: true,
                         currency: true,
                         paymentAccounts: {
                           ...CONNECTED_PAYMENT_ACCOUNTS,
@@ -81,6 +90,16 @@ export class GetBillSplitParticipantService {
       status: participant.status,
       currency: restaurant.currency,
       billStatus: bill.status,
+      restaurantName: restaurant.name,
+      branchName: bill.branch.name,
+      tableLabel: bill.tableSession.isCounter
+        ? null
+        : bill.tableSession.table.code,
+      billTotal: bill.totalAmount.toString(),
+      groupPaidAmount: Prisma.Decimal.max(
+        bill.totalAmount.sub(bill.remainingAmount),
+        0,
+      ).toString(),
       payableAmount: payableAmount.toString(),
       outOfSync: pending.gt(bill.remainingAmount),
       options: buildPaymentOptions(

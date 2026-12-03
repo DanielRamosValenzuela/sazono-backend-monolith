@@ -362,6 +362,38 @@ export class BillSplitParticipantDetailResponseDto {
   @ApiProperty({ enum: BillStatus, enumName: 'BillStatus' })
   billStatus!: BillStatus;
 
+  @ApiProperty({ type: String, nullable: true, example: 'Bistro Sazono' })
+  restaurantName!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Providencia' })
+  branchName!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'M01',
+    description:
+      'Codigo de la mesa; null cuando la cuenta es de una mesa virtual de mostrador.',
+  })
+  tableLabel!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '35400',
+    description: 'Total de la cuenta que se esta dividiendo.',
+  })
+  billTotal!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '11800',
+    description:
+      'Lo que ya se pago de la cuenta completa (total menos saldo), sin contar propinas.',
+  })
+  groupPaidAmount!: string | null;
+
   @ApiProperty({
     example: '11800',
     description:
