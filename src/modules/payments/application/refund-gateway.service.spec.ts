@@ -285,6 +285,40 @@ describe('RefundGatewayService', () => {
       });
     });
 
+    it('only counts the attempt when nobody else touched the refund since it was read', async () => {
+      const updatedAt = new Date('2026-12-01T10:00:00.000Z');
+      const ctx = build({
+        state: { kind: 'UNKNOWN' },
+        refund: { updatedAt },
+        updateCount: 0,
+      });
+
+      expect(await ctx.service.reconcile(ctx.refund, limits)).toBe('PENDING');
+      expect(ctx.tx.refund.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'refund-1', updatedAt }),
+        }),
+      );
+    });
+
+    it('does not escalate or audit twice when another instance already updated the refund', async () => {
+      const updatedAt = new Date('2026-12-01T10:00:00.000Z');
+      const ctx = build({
+        state: { kind: 'PENDING' },
+        refund: { providerRaw: { reconcileAttempts: 9 }, updatedAt },
+        updateCount: 0,
+      });
+
+      await ctx.service.reconcile(ctx.refund, limits);
+
+      expect(ctx.tx.refund.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ updatedAt }),
+        }),
+      );
+      expect(ctx.audits).toHaveLength(0);
+    });
+
     it('escalates to REQUIRES_MANUAL_REVIEW keeping the reservation after too many attempts', async () => {
       const ctx = build({
         state: { kind: 'PENDING' },

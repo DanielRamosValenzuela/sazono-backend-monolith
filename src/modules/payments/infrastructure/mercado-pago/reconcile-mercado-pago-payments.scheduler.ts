@@ -27,6 +27,7 @@ export class ReconcileMercadoPagoPaymentsScheduler
   onModuleInit(): void {
     if (
       !this.mercadoPagoConfig.isEnabled ||
+      !this.mercadoPagoConfig.reconciliationEnabled ||
       this.mercadoPagoConfig.apiMode !== 'orders'
     ) {
       return;

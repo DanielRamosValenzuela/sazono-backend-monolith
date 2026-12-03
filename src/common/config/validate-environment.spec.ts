@@ -141,3 +141,25 @@ describe('validateEnvironment simulated card terminals', () => {
     ).toBe(false);
   });
 });
+
+describe('validateEnvironment background job flags', () => {
+  const flags = [
+    'MERCADOPAGO_RECONCILIATION_ENABLED',
+    'TRANSBANK_RECONCILIATION_ENABLED',
+    'COUNTER_SESSIONS_SWEEP_ENABLED',
+  ] as const;
+
+  it('enables every job by default', () => {
+    const config = validateEnvironment({});
+
+    for (const flag of flags) {
+      expect(config[flag]).toBe(true);
+    }
+  });
+
+  it('lets a secondary instance switch each job off', () => {
+    for (const flag of flags) {
+      expect(validateEnvironment({ [flag]: 'false' })[flag]).toBe(false);
+    }
+  });
+});

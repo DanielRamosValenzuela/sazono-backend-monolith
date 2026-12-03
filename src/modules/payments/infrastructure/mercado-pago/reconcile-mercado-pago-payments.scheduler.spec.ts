@@ -24,6 +24,7 @@ describe('ReconcileMercadoPagoPaymentsScheduler', () => {
       reconcileService,
       {
         isEnabled: true,
+        reconciliationEnabled: true,
         apiMode: 'orders',
         reconciliationIntervalMs: 60000,
         reconciliationMinAgeMinutes: 5,
@@ -42,6 +43,12 @@ describe('ReconcileMercadoPagoPaymentsScheduler', () => {
 
   it('registers nothing in payments mode', () => {
     build({ apiMode: 'payments' }).onModuleInit();
+
+    expect(addIntervalMock).not.toHaveBeenCalled();
+  });
+
+  it('registers nothing when MERCADOPAGO_RECONCILIATION_ENABLED is false', () => {
+    build({ reconciliationEnabled: false }).onModuleInit();
 
     expect(addIntervalMock).not.toHaveBeenCalled();
   });

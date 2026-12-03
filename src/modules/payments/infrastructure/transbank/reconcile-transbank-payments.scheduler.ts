@@ -25,7 +25,10 @@ export class ReconcileTransbankPaymentsScheduler
   ) {}
 
   onModuleInit(): void {
-    if (!this.transbankConfig.isEnabled) {
+    if (
+      !this.transbankConfig.isEnabled ||
+      !this.transbankConfig.reconciliationEnabled
+    ) {
       return;
     }
 

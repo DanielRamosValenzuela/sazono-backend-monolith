@@ -26,6 +26,7 @@ describe('ReconcileTransbankPaymentsScheduler', () => {
     jest.useFakeTimers();
     transbankConfig = {
       isEnabled: true,
+      reconciliationEnabled: true,
       reconciliationIntervalMs: 60000,
       reconciliationMinAgeMinutes: 10,
     } as unknown as TransbankConfigService;
@@ -38,6 +39,24 @@ describe('ReconcileTransbankPaymentsScheduler', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('does not register any interval when TRANSBANK_RECONCILIATION_ENABLED is false', () => {
+    transbankConfig = {
+      isEnabled: true,
+      reconciliationEnabled: false,
+      reconciliationIntervalMs: 60000,
+      reconciliationMinAgeMinutes: 10,
+    } as unknown as TransbankConfigService;
+    scheduler = new ReconcileTransbankPaymentsScheduler(
+      schedulerRegistry,
+      reconcileTransbankPaymentsService,
+      transbankConfig,
+    );
+
+    scheduler.onModuleInit();
+
+    expect(addIntervalMock).not.toHaveBeenCalled();
   });
 
   it('does not register any interval when TRANSBANK_ENABLED is false', () => {

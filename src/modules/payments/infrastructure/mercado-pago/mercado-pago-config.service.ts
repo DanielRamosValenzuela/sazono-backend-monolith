@@ -92,6 +92,13 @@ export class MercadoPagoConfigService {
     );
   }
 
+  get reconciliationEnabled(): boolean {
+    return (
+      this.configService.get<boolean>('MERCADOPAGO_RECONCILIATION_ENABLED') ??
+      true
+    );
+  }
+
   get reconciliationIntervalMs(): number {
     return (
       this.configService.get<number>(

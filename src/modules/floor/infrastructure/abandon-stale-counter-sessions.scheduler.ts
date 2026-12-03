@@ -4,6 +4,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { AbandonStaleCounterSessionsService } from '../application/abandon-stale-counter-sessions.service';
 import { COUNTER_STALE_SWEEP_INTERVAL_MS } from '../domain/counter-table';
@@ -21,9 +22,16 @@ export class AbandonStaleCounterSessionsScheduler
   constructor(
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly abandonStaleCounterSessionsService: AbandonStaleCounterSessionsService,
+    private readonly configService: ConfigService,
   ) {}
 
   onModuleInit(): void {
+    if (!(
+      this.configService.get<boolean>('COUNTER_SESSIONS_SWEEP_ENABLED') ?? true
+    )) {
+      return;
+    }
+
     const interval = setInterval(() => {
       void this.run();
     }, COUNTER_STALE_SWEEP_INTERVAL_MS);

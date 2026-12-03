@@ -235,6 +235,10 @@ class EnvironmentVariables {
   @IsBoolean()
   PLATFORM_FEE_SCHEDULER_ENABLED = true;
 
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  COUNTER_SESSIONS_SWEEP_ENABLED = true;
+
   @IsIn(['payments', 'orders'])
   MERCADOPAGO_API_MODE: 'payments' | 'orders' = 'payments';
 
@@ -242,6 +246,10 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   MERCADOPAGO_TIMEOUT_MS = 15000;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  MERCADOPAGO_RECONCILIATION_ENABLED = true;
 
   @Transform(({ value }) => toNumber(value, 5 * 60 * 1000))
   @IsInt()
@@ -277,6 +285,10 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   TRANSBANK_TIMEOUT_MS = 15000;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  TRANSBANK_RECONCILIATION_ENABLED = true;
 
   @Transform(({ value }) => toNumber(value, 5 * 60 * 1000))
   @IsInt()
