@@ -1,8 +1,17 @@
 import { PaymentMethod, Prisma } from '@prisma/client';
 import { FinalizePaymentService } from './finalize-payment.service';
 
-function buildTx(options: { sessionId?: string; require?: boolean }) {
+function buildTx(options: {
+  sessionId?: string;
+  require?: boolean;
+  cannotOpen?: boolean;
+}) {
   return {
+    staffUserBranchRole: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(options.cannotOpen ? null : { id: 'role1' }),
+    },
     paymentAttempt: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     payment: { create: jest.fn().mockResolvedValue({ id: 'p1' }) },
     bill: {
@@ -63,6 +72,36 @@ describe('FinalizePaymentService cash session link', () => {
       response: { code: 'CASH_SESSION_REQUIRED' },
     });
     expect(tx.payment.create).not.toHaveBeenCalled();
+  });
+
+  it('tells a role that cannot open a caja to use another method', async () => {
+    const tx = buildTx({ require: true, cannotOpen: true });
+
+    await expect(service.execute(tx as never, input)).rejects.toMatchObject({
+      response: { code: 'CASH_SESSION_ROLE_CANNOT_OPEN' },
+    });
+    expect(tx.staffUserBranchRole.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          staffUserId: 's1',
+          branchId: 'b1',
+          role: { in: ['ADMIN', 'SUPERVISOR', 'CASHIER'] },
+        }),
+      }),
+    );
+    expect(tx.payment.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a supervisor with an open caja collect cash', async () => {
+    const tx = buildTx({ require: true, sessionId: 'cs9' });
+
+    await service.execute(tx as never, input);
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ cashSessionId: 'cs9' }),
+      }),
+    );
   });
 
   it('does not require a session for card payments or web payments', async () => {

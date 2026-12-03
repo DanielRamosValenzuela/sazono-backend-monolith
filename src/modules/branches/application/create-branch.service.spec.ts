@@ -133,6 +133,76 @@ describe('CreateBranchService', () => {
     expect(invalidateStaffMock).toHaveBeenCalledWith('staff-1');
   });
 
+  it.each([
+    [undefined, true],
+    [true, true],
+    [false, false],
+  ])(
+    'stores requireOpenCashSession %s as %s for a new branch',
+    async (requested, stored) => {
+      staffUserFindFirstMock.mockResolvedValue({
+        id: 'staff-1',
+        restaurantId: 'restaurant-1',
+        status: StaffUserStatus.ACTIVE,
+        branchRoles: [],
+      });
+      restaurantFindUniqueOrThrowMock.mockResolvedValue({
+        branchQuota: 5,
+        _count: { branches: 0 },
+      });
+      const createBranchMock = jest
+        .fn<Promise<BranchCreationResult>, [unknown]>()
+        .mockResolvedValue({
+          id: 'branch-1',
+          restaurantId: 'restaurant-1',
+          name: 'Providencia',
+          address: null,
+          settings: {
+            qrOrderingEnabled: true,
+            qrPaymentMode: 'prepaid_order',
+            splitBillEnabled: true,
+            partialDeliveryEnabled: true,
+          },
+        });
+      transactionMock.mockImplementation((callback) =>
+        callback({
+          branch: { create: createBranchMock },
+          staffUserBranchRole: {
+            create: jest.fn().mockResolvedValue({ id: 'role-1' }),
+          },
+        }),
+      );
+
+      await service.execute(
+        {
+          sub: 'auth-1',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-1',
+          restaurantId: 'restaurant-1',
+        },
+        {
+          name: 'Providencia',
+          settings:
+            requested === undefined
+              ? undefined
+              : { requireOpenCashSession: requested },
+        },
+      );
+
+      expect(createBranchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            settings: {
+              create: expect.objectContaining({
+                requireOpenCashSession: stored,
+              }),
+            },
+          }),
+        }),
+      );
+    },
+  );
+
   it('rejects a staff user without admin rights when branch roles already exist', async () => {
     staffUserFindFirstMock.mockResolvedValue({
       id: 'staff-2',

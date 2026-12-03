@@ -7,7 +7,7 @@ Implementa las secciones 1, 7, 8, 9.1 y 9.2 de `docs/38-diseno-m8-descuentos-arq
 - `CashSession`: una sesion OPEN por (sucursal, etiqueta sin distinguir mayusculas) y una por (sucursal, cajero). Los indices unicos parciales viven solo en el SQL de la migracion.
 - `Payment.cashSessionId`: se llena al cobrar con un staff que tiene sesion abierta (cualquier medio, el esperado solo suma `method = CASH` y `status = PAID`). Pagos QR sin staff quedan en NULL.
 - `CashMovement.cashSessionId` e `idempotencyKey` (unico por sucursal, staff y clave).
-- `BranchSettings.requireOpenCashSession` (default false): si es true, cobrar efectivo manual o registrar un movimiento sin sesion abierta responde 409 `CASH_SESSION_REQUIRED`.
+- `BranchSettings.requireOpenCashSession` (columna con default false, pero `create-branch.service.ts` la crea en true para las sucursales nuevas; las existentes conservan su valor): si es true, cobrar efectivo manual o registrar un movimiento sin sesion abierta responde 409 `CASH_SESSION_REQUIRED`; si quien cobra no tiene rol ADMIN, SUPERVISOR ni CASHIER en la sucursal (un mesero en una cuenta de mostrador) responde 409 `CASH_SESSION_ROLE_CANNOT_OPEN` para que use otro medio de pago.
 
 ## Formula
 
@@ -22,13 +22,13 @@ Signos: CASH_IN positivo; CASH_OUT, REFUND_OUT y TIP_PAYOUT negativos; ADJUSTMEN
 
 | Ruta | Roles | Notas |
 |---|---|---|
-| `POST cash-sessions/open` | ADMIN, CASHIER | `{ registerLabel?, openingFloat }`. Reintento identico del mismo cajero devuelve la sesion abierta. 409 `CASH_SESSION_ALREADY_OPEN`, `CASHIER_HAS_OPEN_SESSION`. |
+| `POST cash-sessions/open` | ADMIN, SUPERVISOR, CASHIER | `{ registerLabel?, openingFloat }`. Reintento identico del mismo cajero devuelve la sesion abierta. 409 `CASH_SESSION_ALREADY_OPEN`, `CASHIER_HAS_OPEN_SESSION`. |
 | `GET cash-sessions/current` | ADMIN, SUPERVISOR, CASHIER | `{ session | null }` con esperado en vivo. |
-| `GET cash-sessions` | ADMIN, SUPERVISOR (todas); CASHIER (propias) | filtros `status`, `limit`. |
+| `GET cash-sessions` | ADMIN, SUPERVISOR (todas); CASHIER (propias) | filtros `status`, `limit`. Las cifras en vivo salen de dos consultas agrupadas para todas las sesiones devueltas (`cash-figures.ts`), no de dos por sesion. |
 | `GET cash-sessions/:id` | idem | sesion + pagos + movimientos. |
 | `POST cash-sessions/:id/close` | CASHIER (propia), ADMIN, SUPERVISOR | `{ countedCash, closingNote?, denominations? }`. Nota obligatoria si hay diferencia (400 `CASH_SESSION_NOT_OWNER` para sesion ajena sin ser ADMIN). Devuelve `{ session, warnings: { openBills, partialBillsCollectedInSession } }`. |
 | `POST cash-sessions/:id/force-close` | ADMIN, SUPERVISOR | igual, nota siempre obligatoria; marca `forced`. |
-| `POST cash-movements` | ADMIN, CASHIER | `{ type: CASH_IN|CASH_OUT, amount > 0, reason >= 3 }` + header `Idempotency-Key`. |
+| `POST cash-movements` | ADMIN, SUPERVISOR, CASHIER | `{ type: CASH_IN|CASH_OUT, amount > 0, reason >= 3 }` + header `Idempotency-Key`. Un CASH_OUT mayor al efectivo esperado de la sesion responde 409 `CASH_OUT_EXCEEDS_DRAWER` con `available` (se toma `FOR UPDATE` de la sesion para serializar retiros; REFUND_OUT y ajustes no se limitan; sin sesion no hay tope). |
 | `POST cash-movements/adjustments` | ADMIN | `{ amount != 0 con signo, reason, cashSessionId? }` + `Idempotency-Key`. |
 | `GET cash-movements` | ADMIN, SUPERVISOR (todos); CASHIER (propios) | filtros `type`, `cashSessionId`, `from`, `to`, `limit`. |
 | `GET /v1/reports/branches/:branchId/cash-sessions` | ADMIN, SUPERVISOR; CASHIER solo hoy y propias | rango por fecha de apertura, totales, diferencia por cajero, `format=csv`. |
