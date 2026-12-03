@@ -27,6 +27,7 @@ export class UpdateMenuItemService {
     dto: UpdateMenuItemDto,
   ): Promise<MenuItemResponseDto> {
     const item = await this.prisma.menuItem.findUnique({
+      relationLoadStrategy: 'join',
       where: {
         id: menuItemId,
       },
@@ -55,7 +56,10 @@ export class UpdateMenuItemService {
       );
     }
 
-    if (dto.preparationStationId !== undefined) {
+    if (
+      dto.preparationStationId !== undefined &&
+      dto.preparationStationId !== item.preparationStationId
+    ) {
       const station = await this.prisma.preparationStation.findUnique({
         where: {
           id: dto.preparationStationId,
@@ -76,6 +80,7 @@ export class UpdateMenuItemService {
     }
 
     const updated = await this.prisma.menuItem.update({
+      relationLoadStrategy: 'join',
       where: {
         id: menuItemId,
       },
