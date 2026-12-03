@@ -175,10 +175,12 @@ conciliacion manual, en vez de dejar un estado ambiguo.
 ## Webhook de confirmacion
 
 `PaymentWebhooksController` expone
-`POST /api/v1/webhooks/payments/mercado-pago`, publico, con `@SkipThrottle()`
-(la ruta esta protegida por firma HMAC, no por el throttling global — el
-verificador ya descarta cualquier request sin firma valida antes de llegar a
-logica de negocio).
+`POST /api/v1/webhooks/payments/mercado-pago`, publico, con un tope propio de
+600 solicitudes por minuto por IP (`@Throttle`, no exento: Mercado Pago envia
+muy por debajo de eso, y la ruta ademas esta protegida por firma HMAC — el
+verificador descarta cualquier request sin firma valida antes de llegar a
+logica de negocio). Un `429` se reintenta del lado de Mercado Pago como
+cualquier respuesta no 2xx.
 
 ### 1. Verificacion de firma, antes de tocar la base de datos
 
@@ -206,8 +208,20 @@ tabla.
 
 `HandleMercadoPagoWebhookService` corta por `PaymentWebhookEvent.eventId` =
 `id` del body (no `x-request-id`, que Mercado Pago no garantiza estable entre
-reintentos de la misma notificacion). Un `eventId` repetido corta antes de
-tocar cualquier otra tabla o red.
+reintentos de la misma notificacion). El evento se reclama con un `INSERT`
+directo sobre `@@unique([provider, eventId])`: si dos entregas simultaneas del
+mismo `eventId` compiten, la segunda recibe el `P2002` y responde `DUPLICATE`
+(200) en vez de un 500. Un `eventId` repetido corta antes de tocar cualquier
+otra tabla o red.
+
+Excepcion: un evento que quedo `DEFERRED` (fila con `process_error` y
+`processed_at`) se vuelve a procesar si Mercado Pago lo reenvia pasado 1
+minuto. La fila se reclama con un `updateMany` condicionado al `processed_at`
+leido, asi que solo un worker lo reprocesa; si vuelve a fallar queda
+`DEFERRED` con el error nuevo, y si correlaciona queda con `process_error` en
+`NULL`. Los eventos ya procesados o ignorados, y los que estan en curso
+(`processed_at` nulo), siguen respondiendo `DUPLICATE`. El controller registra
+cada `DEFERRED` con el marcador `webhook_deferred` para poder armar una alerta.
 
 ### 3. Correlacion
 
@@ -242,7 +256,17 @@ tocar cualquier otra tabla o red.
   el evento igual queda `processedAt`; la respuesta HTTP sigue siendo `200`
   (reintentar la misma notificacion no ayuda si el fallo es de correlacion,
   y Mercado Pago reintenta cada ~15 min indefinidamente si no responde
-  200/201).
+  200/201). Si la notificacion se reenvia despues de 1 minuto, se reintenta
+  (ver "Idempotencia").
+
+### 5. Retencion
+
+`PaymentsMaintenanceScheduler` (cada 6 h) llama a
+`PurgePaymentWebhookEventsService`, que borra por lotes de 1000 (maximo 50
+lotes por corrida) los `payment_webhook_events` procesados sin error con mas de
+90 dias, y cualquier evento (con error o sin terminar) con mas de 180 dias. La
+purga recorre la tabla por `created_at`; si crece mucho conviene el indice
+`payment_webhook_events_created_at_idx` (ver migraciones pendientes).
 
 `ChargePaymentService` envia `notificationUrl` (= `MERCADOPAGO_WEBHOOK_URL`)
 en cada `charge()` real, ademas de la URL configurada en el panel de la app.

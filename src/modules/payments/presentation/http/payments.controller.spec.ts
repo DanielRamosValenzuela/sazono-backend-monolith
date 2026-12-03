@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import type { CancelBillSplitService } from '../../application/cancel-bill-split.service';
+import type { CheckPaymentIntegrityService } from '../../application/check-payment-integrity.service';
 import type { CreateBillSplitService } from '../../application/create-bill-split.service';
 import type { GetCurrentBillSplitService } from '../../application/get-current-bill-split.service';
 import type { ListBillPaymentsService } from '../../application/list-bill-payments.service';
@@ -25,6 +26,7 @@ describe('PaymentsController payBill', () => {
     {} as CreateBillSplitService,
     {} as GetCurrentBillSplitService,
     {} as CancelBillSplitService,
+    {} as CheckPaymentIntegrityService,
   );
   const dto = { amount: '1000' } as PayStaffBillDto;
 

@@ -1,4 +1,9 @@
 import { UnauthorizedException } from '@nestjs/common';
+import {
+  THROTTLER_LIMIT,
+  THROTTLER_SKIP,
+  THROTTLER_TTL,
+} from '@nestjs/throttler/dist/throttler.constants';
 import { PaymentWebhooksController } from './payment-webhooks.controller';
 import type { HandleMercadoPagoWebhookService } from '../../application/handle-mercado-pago-webhook.service';
 import type { MercadoPagoSignatureVerifier } from '../../infrastructure/mercado-pago/mercado-pago-signature.verifier';
@@ -84,5 +89,23 @@ describe('PaymentWebhooksController', () => {
     );
 
     expect(result).toEqual({ received: true });
+  });
+
+  it('is capped at 600 requests per minute instead of being exempt from throttling', () => {
+    expect(
+      Reflect.getMetadata(
+        THROTTLER_LIMIT + 'default',
+        PaymentWebhooksController,
+      ),
+    ).toBe(600);
+    expect(
+      Reflect.getMetadata(THROTTLER_TTL + 'default', PaymentWebhooksController),
+    ).toBe(60_000);
+    expect(
+      Reflect.getMetadata(
+        THROTTLER_SKIP + 'default',
+        PaymentWebhooksController,
+      ),
+    ).toBeUndefined();
   });
 });

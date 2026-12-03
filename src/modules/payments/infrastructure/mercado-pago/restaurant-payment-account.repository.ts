@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
-import type { Prisma, RestaurantPaymentAccount } from '@prisma/client';
+import {
+  PaymentAccountStatus,
+  PaymentGatewayProvider,
+  Prisma,
+} from '@prisma/client';
+import type { RestaurantPaymentAccount } from '@prisma/client';
 import { PrismaService } from '../../../../common/prisma/prisma.service';
 import { SecretCipherService } from '../../../../common/crypto/secret-cipher.service';
 import { MercadoPagoConfigService } from './mercado-pago-config.service';
@@ -188,27 +192,21 @@ export class RestaurantPaymentAccountRepository {
     restaurantId: string,
     provider: PaymentGatewayProvider,
   ): Promise<number> {
-    const aggregate = await this.prisma.restaurantPaymentAccount.aggregate({
-      where: {
-        restaurantId,
-      },
-      _max: {
-        displayPriority: true,
-      },
-    });
-    const nextPriority = (aggregate._max.displayPriority ?? 0) + 1;
-
-    const result = await this.prisma.restaurantPaymentAccount.updateMany({
-      where: {
-        restaurantId,
-        provider,
-      },
-      data: {
-        displayPriority: nextPriority,
-      },
-    });
-
-    return result.count;
+    return this.prisma.$executeRaw(Prisma.sql`
+      UPDATE restaurant_payment_accounts
+      SET display_priority = CASE
+            WHEN provider = ${provider}::"PaymentGatewayProvider" THEN 1
+            ELSE 0
+          END,
+          updated_at = now()
+      WHERE restaurant_id = ${restaurantId}::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM restaurant_payment_accounts
+          WHERE restaurant_id = ${restaurantId}::uuid
+            AND provider = ${provider}::"PaymentGatewayProvider"
+        )
+    `);
   }
 
   async upsertManualConnection(
