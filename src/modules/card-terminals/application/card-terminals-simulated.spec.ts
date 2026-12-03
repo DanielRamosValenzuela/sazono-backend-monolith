@@ -176,6 +176,7 @@ describe('TerminalChargesService simulated gate', () => {
       registry as never,
       {} as never,
       configWith(false),
+      {} as never,
     );
 
     await expect(

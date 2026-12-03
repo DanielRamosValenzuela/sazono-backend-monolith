@@ -54,7 +54,10 @@ describe('TerminalChargesService.create', () => {
     { record: jest.fn() } as unknown as AuditService,
     { get: jest.fn() } as unknown as CardTerminalRegistry,
     { load: advanceLoadMock } as unknown as AdvanceTerminalChargeService,
-    { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {
+      chargeTimeoutMs: 60000,
+      assertAdapterAllowed: jest.fn(),
+    } as unknown as CardTerminalsConfigService,
     {} as unknown as ApprovalPinService,
   );
 
@@ -230,7 +233,10 @@ describe('TerminalChargesService.cancel', () => {
       advance: advanceAdvanceMock,
       transition: advanceTransitionMock,
     } as unknown as AdvanceTerminalChargeService,
-    { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {
+      chargeTimeoutMs: 60000,
+      assertAdapterAllowed: jest.fn(),
+    } as unknown as CardTerminalsConfigService,
     {} as unknown as ApprovalPinService,
   );
 
@@ -335,7 +341,10 @@ describe('TerminalChargesService.resolve', () => {
       approve: advanceApproveMock,
       transition: advanceTransitionMock,
     } as unknown as AdvanceTerminalChargeService,
-    { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {
+      chargeTimeoutMs: 60000,
+      assertAdapterAllowed: jest.fn(),
+    } as unknown as CardTerminalsConfigService,
     {
       listApprovers: listApproversMock,
       verify: verifyMock,
