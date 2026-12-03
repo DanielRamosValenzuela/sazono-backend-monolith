@@ -9,6 +9,7 @@ import {
   buildDailyZRefunds,
   buildDailyZSales,
   buildCollectedHierarchyLines,
+  reconcileRefundVat,
   withUnallocatedRemainder,
 } from './get-daily-z.service';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
@@ -91,6 +92,35 @@ describe('daily Z builders', () => {
     expect(after.netAmount).toBe('25000');
     expect(after.vatAmount).toBe('4750');
     expect(refunds.pendingCreditNotes).toBe(1);
+  });
+
+  it('derives net and vat after refunds from the integer total so the Z matches the sales report', () => {
+    const sales = buildDailyZSales(methods, range);
+    const refunds = buildDailyZRefunds({
+      refunds: 2,
+      amount: 2000,
+      tip: 0,
+      net: 1680,
+      vat: 320,
+      pending_credit_notes: 0,
+    });
+    const after = buildDailyZAfterRefunds(sales, refunds);
+    const reconciled = reconcileRefundVat(sales, refunds, after);
+
+    expect(after.netAmount).toBe('28319');
+    expect(after.vatAmount).toBe('5381');
+    expect(
+      new Prisma.Decimal(after.netAmount).add(after.vatAmount).toString(),
+    ).toBe('33700');
+    expect(reconciled.netAmount).toBe('1681');
+    expect(reconciled.vatAmount).toBe('319');
+    expect(
+      new Prisma.Decimal(sales.netAmount).sub(reconciled.netAmount).toString(),
+    ).toBe(after.netAmount);
+    expect(
+      new Prisma.Decimal(sales.vatAmount).sub(reconciled.vatAmount).toString(),
+    ).toBe(after.vatAmount);
+    expect(reconciled.consumption).toBe('2000');
   });
 
   it('groups categories by their top level', () => {

@@ -182,17 +182,29 @@ export function buildDailyZAfterRefunds(
   sales: DailyZSales,
   refunds: DailyZRefunds,
 ): DailyZAfterRefunds {
+  const vat = computeVatBreakdown(
+    new Prisma.Decimal(sales.total).sub(refunds.consumption),
+  );
+
   return {
-    netAmount: money(
-      new Prisma.Decimal(sales.netAmount).sub(refunds.netAmount),
-    ),
-    exemptAmount: sales.exemptAmount,
-    vatAmount: money(
-      new Prisma.Decimal(sales.vatAmount).sub(refunds.vatAmount),
-    ),
+    netAmount: money(vat.netAmount),
+    exemptAmount: money(vat.exemptAmount),
+    vatAmount: money(vat.vatAmount),
     tipAmount: money(
       new Prisma.Decimal(sales.tipAmount).sub(refunds.tipAmount),
     ),
+  };
+}
+
+export function reconcileRefundVat(
+  sales: DailyZSales,
+  refunds: DailyZRefunds,
+  after: DailyZAfterRefunds,
+): DailyZRefunds {
+  return {
+    ...refunds,
+    netAmount: money(new Prisma.Decimal(sales.netAmount).sub(after.netAmount)),
+    vatAmount: money(new Prisma.Decimal(sales.vatAmount).sub(after.vatAmount)),
   };
 }
 
@@ -524,13 +536,14 @@ export class GetDailyZService {
 
     const { methods, range, refundRecord, lines, discountRecord } = collected;
     const sales = buildDailyZSales(methods, range, discountRecord);
-    const refunds = buildDailyZRefunds(refundRecord);
+    const storedRefunds = buildDailyZRefunds(refundRecord);
+    const afterRefunds = buildDailyZAfterRefunds(sales, storedRefunds);
 
     return {
       ...base,
       sales,
-      refunds,
-      afterRefunds: buildDailyZAfterRefunds(sales, refunds),
+      refunds: reconcileRefundVat(sales, storedRefunds, afterRefunds),
+      afterRefunds,
       byMethod: buildDailyZMethods(methods),
       byCategory: buildDailyZCategories(
         withUnallocatedRemainder(allocateCollectedLines(lines), sales.total),
