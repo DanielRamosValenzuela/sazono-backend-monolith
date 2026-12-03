@@ -119,8 +119,8 @@ Solo ADMIN y SUPERVISOR (CASHIER recibe 403: una cuenta abierta no tiene cobros 
 }
 ```
 
-- `alert` es true solo en `kind=open` con `ageMinutes > 180`. Máximo 500 filas; si hay más, `truncated: true`.
-- `orderNumber`: `ticketNumber` de la sesión o los últimos 6 caracteres del id de la cuenta (o de la sesión).
+- `alert` es true solo en `kind=open` con `ageMinutes > 180`. El JSON devuelve como máximo 500 filas y el CSV hasta 10000; si hay más, `truncated: true` y el CSV termina con la fila `RESULTADO TRUNCADO: refina el rango o los filtros`. `totals` (`count`, `pending`, `alerts`) cubre todo el filtro, no solo las filas devueltas: salen de funciones de ventana (`COUNT(*) OVER ()`, `SUM(...) OVER ()`) en la misma consulta que aplica el `LIMIT`.
+- `orderNumber`: `ticketNumber` de la sesión o los últimos 6 caracteres del id de la cuenta (o de la sesión). En los CSV los textos que una hoja de cálculo leería como número (ceros a la izquierda, `1E5321`) se escriben como `="valor"` para que Excel los conserve.
 - CSV: `Comanda;Mesa;Zona;Mesero;Cliente;Comensales;Estado;Apertura;Cierre;Minutos;Total;Pagado;Pendiente;Alerta;Motivo;Ordenes anuladas;Monto anulado`.
 
 ## 6. `summary-kpis?compare=previous`
