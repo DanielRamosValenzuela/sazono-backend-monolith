@@ -551,6 +551,11 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
           AND pa.provider_reference IS NOT NULL
           AND pa.provider_reference = a.provider_reference
       )
+      AND NOT (
+        a.provider = 'MANUAL'
+        AND a.status = 'PENDING'
+        AND a.created_at < NOW() - INTERVAL '10 minutes'
+      )
   `;
 
   const selects: Prisma.Sql[] = [];

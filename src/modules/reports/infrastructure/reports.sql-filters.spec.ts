@@ -471,6 +471,22 @@ describe('ReportsPrismaRepository filters', () => {
       },
     );
 
+    it.each([
+      ['page', () => repository.findPaymentsPage(paymentsFilter, null, 10)],
+      ['totals', () => repository.findPaymentStatusTotals(paymentsFilter)],
+    ])(
+      'hides MANUAL attempts left PENDING for more than 10 minutes in the %s query without hiding gateway attempts',
+      async (_name, run) => {
+        const query = await last(run);
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(
+          "AND NOT ( a.provider = 'MANUAL' AND a.status = 'PENDING' AND a.created_at < NOW() - INTERVAL '10 minutes' )",
+        );
+        expect(flat).not.toContain("a.provider <> 'MANUAL'");
+      },
+    );
+
     it('applies amount, tip, time, weekday, place and search filters to rows and totals alike', async () => {
       const filter = {
         ...paymentsFilter,

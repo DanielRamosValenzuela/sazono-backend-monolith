@@ -109,4 +109,42 @@ describe('PayBillSplitParticipantService', () => {
     expect(attemptCreateMock).not.toHaveBeenCalled();
     expect(chargeExecuteMock).not.toHaveBeenCalled();
   });
+
+  it('marks the attempt FAILED and rethrows the original error when the settling transaction throws on an offline charge', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MANUAL',
+      providerReference: 'manual-ref-1',
+    });
+    const original = new ConflictException(
+      'Este participante ya completo su pago o fue cancelado.',
+    );
+    transactionMock.mockRejectedValue(original);
+
+    await expect(service.execute('token', dto)).rejects.toBe(original);
+
+    expect(attemptUpdateMock).toHaveBeenCalledWith({
+      where: { id: 'attempt-1', status: PaymentAttemptStatus.PENDING },
+      data: {
+        status: PaymentAttemptStatus.FAILED,
+        failureReason: 'No se pudo registrar el pago.',
+      },
+    });
+  });
+
+  it('leaves the attempt untouched when the settling transaction throws after a gateway approved the charge', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'pay-1',
+    });
+    const original = new Error('tx failed');
+    transactionMock.mockRejectedValue(original);
+
+    await expect(service.execute('token', dto)).rejects.toBe(original);
+
+    expect(attemptUpdateMock).not.toHaveBeenCalled();
+  });
 });

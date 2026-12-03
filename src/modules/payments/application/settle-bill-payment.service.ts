@@ -16,6 +16,7 @@ import {
   ChargePaymentService,
   type ChargePaymentCheckout,
 } from './charge-payment.service';
+import { failOfflineAttemptAndRethrow } from './fail-offline-attempt';
 import { FailPaymentService } from './fail-payment.service';
 import {
   FinalizePaymentService,
@@ -135,7 +136,7 @@ export class SettleBillPaymentService {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const settling = this.prisma.$transaction(async (tx) => {
       const payment = await this.finalizePaymentService.execute(tx, {
         attemptId: attempt.id,
         billId: bill.id,
@@ -159,6 +160,15 @@ export class SettleBillPaymentService {
 
       return { payment, billAfterPayment };
     });
+
+    const result = await settling.catch((error: unknown) =>
+      failOfflineAttemptAndRethrow(
+        this.prisma,
+        attempt.id,
+        chargeResult.providerName === this.offlinePaymentRecorder.providerName,
+        error,
+      ),
+    );
 
     return mapPaymentResult(result.payment, result.billAfterPayment, null);
   }

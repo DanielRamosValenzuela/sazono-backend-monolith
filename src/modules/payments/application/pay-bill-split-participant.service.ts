@@ -16,6 +16,7 @@ import { applyPaymentToBill } from './apply-payment-to-bill';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import { ChargePaymentService } from './charge-payment.service';
 import { PaymentChannel } from '../domain/payment-channel';
+import { failOfflineAttemptAndRethrow } from './fail-offline-attempt';
 import { FailPaymentService } from './fail-payment.service';
 import {
   FinalizePaymentService,
@@ -175,7 +176,7 @@ export class PayBillSplitParticipantService {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const settling = this.prisma.$transaction(async (tx) => {
       const newPaidAmount = participant.paidAmount.add(allocationRemaining);
       const participantStatus = newPaidAmount.gte(participant.allocatedAmount)
         ? BillSplitParticipantStatus.PAID
@@ -224,6 +225,15 @@ export class PayBillSplitParticipantService {
 
       return { payment, billAfterPayment };
     });
+
+    const result = await settling.catch((error: unknown) =>
+      failOfflineAttemptAndRethrow(
+        this.prisma,
+        attempt.id,
+        chargeResult.providerName === this.offlinePaymentRecorder.providerName,
+        error,
+      ),
+    );
 
     return mapPaymentResult(result.payment, result.billAfterPayment, null);
   }

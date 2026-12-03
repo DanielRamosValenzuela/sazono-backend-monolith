@@ -319,6 +319,82 @@ describe('SettleBillPaymentService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('marks the attempt FAILED and rethrows the original error when the settling transaction throws on an offline charge', async () => {
+    attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+    attemptUpdateManyMock.mockResolvedValue({ count: 1 });
+    recordMock.mockResolvedValue({ providerReference: 'manual-ref-1' });
+    const original = new BadRequestException('supera el saldo pendiente');
+    transactionMock.mockRejectedValue(original);
+
+    await expect(
+      service.execute(
+        PaymentChannel.STAFF_OFFLINE,
+        openBill,
+        new Prisma.Decimal(10000),
+        new Prisma.Decimal(0),
+      ),
+    ).rejects.toBe(original);
+
+    expect(attemptUpdateManyMock).toHaveBeenCalledWith({
+      where: { id: 'attempt-1', status: PaymentAttemptStatus.PENDING },
+      data: {
+        status: PaymentAttemptStatus.FAILED,
+        failureReason: 'No se pudo registrar el pago.',
+      },
+    });
+  });
+
+  it('still rethrows the original error when marking the offline attempt fails too', async () => {
+    attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+    attemptUpdateManyMock.mockRejectedValue(new Error('db down'));
+    recordMock.mockResolvedValue({ providerReference: 'manual-ref-1' });
+    const original = new ConflictException(
+      'El intento de pago ya fue resuelto.',
+    );
+    transactionMock.mockRejectedValue(original);
+
+    await expect(
+      service.execute(
+        PaymentChannel.STAFF_OFFLINE,
+        openBill,
+        new Prisma.Decimal(10000),
+        new Prisma.Decimal(0),
+      ),
+    ).rejects.toBe(original);
+  });
+
+  it('leaves the attempt untouched when the settling transaction throws after a gateway approved the charge', async () => {
+    attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+    const original = new Error('tx failed');
+    transactionMock.mockRejectedValue(original);
+    const gatewayService = new SettleBillPaymentService(
+      prisma,
+      offlinePaymentRecorder,
+      {
+        execute: jest.fn().mockResolvedValue({
+          kind: 'SETTLED',
+          approved: true,
+          providerName: 'MERCADO_PAGO',
+          providerReference: 'pay-1',
+          paymentMethod: PaymentMethod.CREDIT_CARD,
+        }),
+      } as unknown as ChargePaymentService,
+      finalizePaymentService,
+      failPaymentService,
+    );
+
+    await expect(
+      gatewayService.execute(
+        PaymentChannel.QR_ONLINE,
+        openBill,
+        new Prisma.Decimal(10000),
+        new Prisma.Decimal(0),
+      ),
+    ).rejects.toBe(original);
+
+    expect(attemptUpdateManyMock).not.toHaveBeenCalled();
+  });
+
   it('records the failed attempt and rejects when the charge is not approved', async () => {
     attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
     attemptUpdateManyMock.mockResolvedValue({ count: 1 });
