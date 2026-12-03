@@ -38,6 +38,7 @@
 43. [43 Integración OpenFactura (investigación)](43-openfactura-integracion.md)
 44. [44 Servicio DTE propio vs proveedor](44-servicio-dte-propio.md)
 45. [45 Documentos tributarios con OpenFactura: contrato y runbook](45-openfactura.md)
+56. [56 Migración de endurecimiento de la auditoría](56-migracion-endurecimiento-auditoria.md)
 
 Nota: dentro del bloque de pagos (12, 13, 21, 22, 23), lee primero el doc 24
 aunque quede numerado al final — es el mapa completo (flujos de dinero, por
