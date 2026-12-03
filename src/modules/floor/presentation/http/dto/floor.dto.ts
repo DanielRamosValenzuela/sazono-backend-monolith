@@ -441,6 +441,14 @@ export class CounterSessionListItemDto {
   @ApiProperty({ format: 'uuid' })
   billId!: string;
 
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description:
+      'Cobro con terminal de tarjeta en curso (PENDING, SENT o UNKNOWN) sobre la cuenta, o null si no hay ninguno.',
+  })
+  activeTerminalChargeId!: string | null;
+
   @ApiProperty({ example: 12 })
   ticketNumber!: number;
 

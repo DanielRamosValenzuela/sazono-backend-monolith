@@ -213,6 +213,7 @@ describe('ListCounterSessionsService', () => {
           discountAmount: decimal('0'),
           totalAmount: decimal('4500'),
           remainingAmount: decimal('1000'),
+          terminalCharges: [{ id: 'charge-9' }, { id: 'charge-8' }],
         },
         orders: [
           {
@@ -243,12 +244,50 @@ describe('ListCounterSessionsService', () => {
     expect(result[0]).toMatchObject({
       tableSessionId: 's1',
       billId: 'b1',
+      activeTerminalChargeId: 'charge-9',
       ticketNumber: 3,
       bill: { total: '4500', paid: '3500', remaining: '1000' },
       readiness: 'READY',
       readyAt: '2026-08-01T10:05:00.000Z',
     });
     expect(result[0].orders).toHaveLength(2);
+  });
+
+  it('loads the active terminal charges of every bill in the same query and returns null when there is none', async () => {
+    findMany.mockResolvedValue([
+      {
+        id: 's2',
+        ticketNumber: 4,
+        customerLabel: null,
+        status: TableSessionStatus.OPEN,
+        openedByStaffUserId: 'staff-1',
+        openedAt: new Date('2026-08-01T10:00:00.000Z'),
+        bill: {
+          id: 'b2',
+          status: 'OPEN',
+          discountAmount: decimal('0'),
+          totalAmount: decimal('1000'),
+          remainingAmount: decimal('1000'),
+          terminalCharges: [],
+        },
+        orders: [],
+      },
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    const args = (
+      findMany.mock.calls[0] as [{ include: { bill: { include: unknown } } }]
+    )[0];
+    expect(args.include.bill.include).toEqual({
+      terminalCharges: {
+        where: { status: { in: ['PENDING', 'SENT', 'UNKNOWN'] } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      },
+    });
+    expect(result[0].activeTerminalChargeId).toBeNull();
   });
 
   it('does not filter by opener without mine', async () => {
