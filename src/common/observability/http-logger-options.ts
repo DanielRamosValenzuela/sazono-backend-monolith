@@ -1,0 +1,67 @@
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+import type { Options } from 'pino-http';
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+type SerializedRequest = {
+  id?: unknown;
+  method?: unknown;
+  url?: string;
+  remoteAddress?: unknown;
+};
+
+export function resolveRequestId(
+  req: IncomingMessage,
+  res: ServerResponse,
+): string {
+  const incoming = req.headers['x-request-id'];
+  const requestId =
+    typeof incoming === 'string' && REQUEST_ID_PATTERN.test(incoming)
+      ? incoming
+      : randomUUID();
+
+  res.setHeader('x-request-id', requestId);
+
+  return requestId;
+}
+
+export function resolveHttpLogLevel(
+  req: IncomingMessage,
+  res: ServerResponse,
+  error?: Error,
+): 'error' | 'warn' | 'info' | 'debug' {
+  if (error || res.statusCode >= 500) {
+    return 'error';
+  }
+
+  if (res.statusCode >= 400) {
+    return 'warn';
+  }
+
+  return req.method === 'GET' || req.method === 'HEAD' ? 'debug' : 'info';
+}
+
+export function serializeLoggedRequest(req: SerializedRequest) {
+  return {
+    id: req.id,
+    method: req.method,
+    url: (req.url ?? '').split('?')[0],
+    remoteAddress: req.remoteAddress,
+  };
+}
+
+export function buildHttpLoggerOptions(level: string): Options {
+  return {
+    level,
+    genReqId: resolveRequestId,
+    customLogLevel: resolveHttpLogLevel,
+    autoLogging: { ignore: (req) => req.url === '/' },
+    serializers: { req: serializeLoggedRequest },
+    redact: {
+      paths: ['req.headers.authorization', 'req.headers.cookie'],
+      remove: true,
+    },
+  };
+}

@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -14,6 +12,7 @@ import { validateEnvironment } from './common/config/validate-environment';
 import { BranchAccessModule } from './common/branch-access/branch-access.module';
 import { CryptoModule } from './common/crypto/crypto.module';
 import { FirebaseModule } from './common/firebase/firebase.module';
+import { buildHttpLoggerOptions } from './common/observability/http-logger-options';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { SupabaseModule } from './common/supabase/supabase.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -47,22 +46,10 @@ import { StaffModule } from './modules/staff/staff.module';
     LoggerModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        pinoHttp: {
-          level: configService.get<string>('LOG_LEVEL') ?? 'info',
-          genReqId: (req) => {
-            const requestId = req.headers['x-request-id'];
-
-            if (typeof requestId === 'string' && requestId.length > 0) {
-              return requestId;
-            }
-
-            return randomUUID();
-          },
-          redact: {
-            paths: ['req.headers.authorization', 'req.headers.cookie'],
-            remove: true,
-          },
-        },
+        forRoutes: ['*'],
+        pinoHttp: buildHttpLoggerOptions(
+          configService.get<string>('LOG_LEVEL') ?? 'info',
+        ),
       }),
     }),
     EventEmitterModule.forRoot(),
