@@ -140,7 +140,9 @@ describe('recursos inexistentes responden 404 con codigo estable', () => {
     const args = Array.from({ length: Service.length }, () => universalMock());
     const service = new Service(...(args as never[])) as unknown as Subject;
 
-    const failure = await service[method](authUser, 'missing-id', IMAGE, {
+    const thirdArg = Service.name.startsWith('Upsert') ? 'en' : IMAGE;
+
+    const failure = await service[method](authUser, 'missing-id', thirdArg, {
       tableSessionId: 'missing-id',
       tableId: 'missing-id',
     }).catch((error: unknown) => error);

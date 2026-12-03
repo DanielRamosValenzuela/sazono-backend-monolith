@@ -7,8 +7,12 @@ import { MenuStatus } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { SupabaseService } from '../../../common/supabase/supabase.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { DeleteMenuService } from './delete-menu.service';
+
+const MEDIA_BASE =
+  'https://cdn.example.com/storage/v1/object/public/menu-media';
 
 describe('DeleteMenuService', () => {
   const authUser = {
@@ -20,10 +24,17 @@ describe('DeleteMenuService', () => {
 
   const findUniqueMock = jest.fn();
   const transactionMock = jest.fn();
+  const mediaFindManyMock = jest.fn();
   const prisma = {
     menu: { findUnique: findUniqueMock },
+    menuItemMedia: { findMany: mediaFindManyMock },
     $transaction: transactionMock,
   } as unknown as PrismaService;
+
+  const removeMock = jest.fn();
+  const supabaseService = {
+    adminClient: { storage: { from: jest.fn(() => ({ remove: removeMock })) } },
+  } as unknown as SupabaseService;
 
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
@@ -44,8 +55,21 @@ describe('DeleteMenuService', () => {
     name: 'Carta borrador',
     status,
     categories: [
-      { id: 'grandchild', parentId: 'child', items: [{ id: 'item-2' }] },
-      { id: 'root', parentId: null, items: [{ id: 'item-1' }] },
+      {
+        id: 'grandchild',
+        parentId: 'child',
+        items: [
+          {
+            id: 'item-2',
+            media: [{ url: `${MEDIA_BASE}/menu-items/item-2/abc123.png` }],
+          },
+        ],
+      },
+      {
+        id: 'root',
+        parentId: null,
+        items: [{ id: 'item-1', media: [] }],
+      },
       { id: 'child', parentId: 'root', items: [] },
       { id: 'root-2', parentId: null, items: [] },
     ],
@@ -56,7 +80,14 @@ describe('DeleteMenuService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     calls.length = 0;
-    service = new DeleteMenuService(prisma, branchAccessService, auditService);
+    service = new DeleteMenuService(
+      prisma,
+      branchAccessService,
+      auditService,
+      supabaseService,
+    );
+    removeMock.mockResolvedValue({ error: null });
+    mediaFindManyMock.mockResolvedValue([]);
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       restaurantId: 'restaurant-1',
@@ -125,6 +156,36 @@ describe('DeleteMenuService', () => {
         ],
       },
     });
+  });
+
+  it('removes the stored image of every item that has one after the transaction commits', async () => {
+    findUniqueMock.mockResolvedValue(menuWith(MenuStatus.DRAFT));
+
+    await service.execute(authUser, 'menu-1');
+
+    expect(removeMock).toHaveBeenCalledTimes(1);
+    expect(removeMock).toHaveBeenCalledWith(['menu-items/item-2/abc123.png']);
+    expect(removeMock.mock.invocationCallOrder[0]).toBeGreaterThan(
+      transactionMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('keeps a stored image that another item (a duplicated menu) still references', async () => {
+    findUniqueMock.mockResolvedValue(menuWith(MenuStatus.DRAFT));
+    mediaFindManyMock.mockResolvedValue([
+      { url: `${MEDIA_BASE}/menu-items/item-2/abc123.png` },
+    ]);
+
+    await service.execute(authUser, 'menu-1');
+
+    expect(removeMock).not.toHaveBeenCalled();
+  });
+
+  it('still succeeds when the storage cleanup fails', async () => {
+    findUniqueMock.mockResolvedValue(menuWith(MenuStatus.DRAFT));
+    removeMock.mockRejectedValue(new Error('storage down'));
+
+    await expect(service.execute(authUser, 'menu-1')).resolves.toBeUndefined();
   });
 
   it.each([MenuStatus.PUBLISHED, MenuStatus.ARCHIVED])(

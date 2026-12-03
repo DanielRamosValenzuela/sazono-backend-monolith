@@ -1,4 +1,5 @@
-import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
+import { applyDecorators } from '@nestjs/common';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   MenuCategoryStatus,
   MenuItemType,
@@ -14,15 +15,40 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
-  IsNumberString,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
+
+const PRICE_PATTERN = /^[0-9]{1,9}$/;
+const PRICE_DELTA_PATTERN = /^-?[0-9]{1,9}$/;
+const PRICE_MESSAGE =
+  'El precio debe ser un número entero en pesos (CLP), sin decimales ni signo, de hasta 9 dígitos.';
+const PRICE_DELTA_MESSAGE =
+  'El costo adicional debe ser un número entero en pesos (CLP), sin decimales, de hasta 9 dígitos.';
+const NAME_EMPTY_MESSAGE = 'El nombre no puede estar vacío.';
+const MAX_SORT_ORDER = 100_000;
+const MAX_SELECT = 50;
+
+function trimString({ value }: { value: unknown }): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+function TrimmedName(maxLength: number): PropertyDecorator {
+  return applyDecorators(
+    Transform(trimString),
+    IsString(),
+    IsNotEmpty({ message: NAME_EMPTY_MESSAGE }),
+    MaxLength(maxLength),
+  );
+}
 
 export class ModifierOptionResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -108,8 +134,7 @@ export class CreateModifierGroupDto {
   parentOptionId?: string;
 
   @ApiProperty({ example: 'Elige tu acompañamiento' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiProperty({
@@ -124,6 +149,7 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   minSelect?: number;
 
   @ApiPropertyOptional({ example: 1 })
@@ -131,6 +157,7 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   maxSelect?: number;
 
   @ApiPropertyOptional({ default: false })
@@ -143,14 +170,14 @@ export class CreateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class UpdateModifierGroupDto {
   @ApiPropertyOptional({ example: 'Elige tu acompañamiento' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
   @ApiPropertyOptional({
@@ -166,6 +193,7 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   minSelect?: number;
 
   @ApiPropertyOptional({ example: 1 })
@@ -173,6 +201,7 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SELECT)
   maxSelect?: number;
 
   @ApiPropertyOptional()
@@ -185,18 +214,18 @@ export class UpdateModifierGroupDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class CreateModifierOptionDto {
   @ApiProperty({ example: 'Papas fritas' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: '0' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_DELTA_PATTERN, { message: PRICE_DELTA_MESSAGE })
   priceDelta?: string;
 
   @ApiPropertyOptional({ default: true })
@@ -209,19 +238,19 @@ export class CreateModifierOptionDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
 export class UpdateModifierOptionDto {
   @ApiPropertyOptional({ example: 'Papas fritas' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
   @ApiPropertyOptional({ example: '0' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_DELTA_PATTERN, { message: PRICE_DELTA_MESSAGE })
   priceDelta?: string;
 
   @ApiPropertyOptional()
@@ -234,6 +263,7 @@ export class UpdateModifierOptionDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -513,22 +543,135 @@ export class MenuPublishWarningDto {
   groupName!: string;
 }
 
+export class MenuPublishIssueDto {
+  @ApiProperty({ example: 'NO_ORDERABLE_ITEMS' })
+  code!: string;
+
+  @ApiProperty()
+  message!: string;
+
+  @ApiPropertyOptional()
+  itemName?: string;
+
+  @ApiPropertyOptional()
+  groupName?: string;
+
+  @ApiPropertyOptional()
+  optionName?: string;
+}
+
+export class MenuPublishCheckResponseDto {
+  @ApiProperty({ type: [MenuPublishIssueDto] })
+  errors!: MenuPublishIssueDto[];
+
+  @ApiProperty({ type: [MenuPublishIssueDto] })
+  warnings!: MenuPublishIssueDto[];
+}
+
 export class PublishMenuResponseDto extends MenuDetailResponseDto {
   @ApiProperty({ type: [MenuPublishWarningDto] })
   warnings!: MenuPublishWarningDto[];
 }
 
-class QrMenuItemResponseDto extends OmitType(MenuItemSummaryResponseDto, [
-  'sku',
-  'preparationStation',
-] as const) {}
+export class QrModifierOptionDto {
+  @ApiProperty({ format: 'uuid' })
+  modifierOptionId!: string;
 
-class QrMenuCategoryResponseDto extends OmitType(
-  MenuCategoryDetailResponseDto,
-  ['items'] as const,
-) {
-  @ApiProperty({ type: [QrMenuItemResponseDto] })
-  items!: QrMenuItemResponseDto[];
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({ example: '1500' })
+  priceDelta!: string;
+
+  @ApiProperty()
+  isAvailable!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: String, nullable: true })
+  imageUrl!: string | null;
+
+  @ApiProperty({ type: () => [QrModifierGroupDto] })
+  childGroups!: QrModifierGroupDto[];
+}
+
+export class QrModifierGroupDto {
+  @ApiProperty({ format: 'uuid' })
+  modifierGroupId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({
+    enum: ModifierSelectionType,
+    enumName: 'ModifierSelectionType',
+  })
+  selectionType!: ModifierSelectionType;
+
+  @ApiProperty()
+  minSelect!: number;
+
+  @ApiProperty({ type: Number, nullable: true })
+  maxSelect!: number | null;
+
+  @ApiProperty()
+  isRequired!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: [QrModifierOptionDto] })
+  options!: QrModifierOptionDto[];
+}
+
+export class QrMenuItemDto {
+  @ApiProperty({ format: 'uuid' })
+  menuItemId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  description!: string | null;
+
+  @ApiProperty({ example: '5900' })
+  price!: string;
+
+  @ApiProperty({ enum: MenuItemType, enumName: 'MenuItemType' })
+  itemType!: MenuItemType;
+
+  @ApiProperty()
+  isAvailable!: boolean;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ type: String, nullable: true })
+  imageUrl!: string | null;
+
+  @ApiProperty({ type: [QrModifierGroupDto] })
+  modifierGroups!: QrModifierGroupDto[];
+}
+
+export class QrMenuCategoryDto {
+  @ApiProperty({ format: 'uuid' })
+  menuCategoryId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  sortOrder!: number;
+
+  @ApiProperty({ enum: MenuCategoryStatus, enumName: 'MenuCategoryStatus' })
+  status!: MenuCategoryStatus;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  parentId!: string | null;
+
+  @ApiProperty({ type: [QrMenuItemDto] })
+  items!: QrMenuItemDto[];
 }
 
 export class QrMenuTableDto {
@@ -539,14 +682,21 @@ export class QrMenuTableDto {
   name!: string;
 }
 
-export class QrMenuResponseDto extends OmitType(MenuDetailResponseDto, [
-  'categories',
-] as const) {
-  @ApiProperty({ type: [QrMenuCategoryResponseDto] })
-  categories!: QrMenuCategoryResponseDto[];
+export class QrMenuResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  menuId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  defaultLanguage!: string;
 
   @ApiProperty()
   qrOrderingEnabled!: boolean;
+
+  @ApiProperty({ type: [QrMenuCategoryDto] })
+  categories!: QrMenuCategoryDto[];
 
   @ApiProperty({ type: QrMenuTableDto })
   table!: QrMenuTableDto;
@@ -564,8 +714,7 @@ export class CreatePreparationStationDto {
   branchId!: string;
 
   @ApiProperty({ example: 'Cocina caliente' })
-  @IsString()
-  @MaxLength(80)
+  @TrimmedName(80)
   name!: string;
 
   @ApiProperty({
@@ -585,8 +734,7 @@ export class ListPreparationStationsQueryDto {
 export class UpdatePreparationStationDto {
   @ApiPropertyOptional({ example: 'Cocina caliente' })
   @IsOptional()
-  @IsString()
-  @MaxLength(80)
+  @TrimmedName(80)
   name?: string;
 
   @ApiPropertyOptional({
@@ -604,6 +752,14 @@ export class UpdatePreparationStationDto {
   @IsOptional()
   @IsEnum(PreparationStationStatus)
   status?: PreparationStationStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'true confirma desactivar una estacion que usan items de la carta publicada (si no, responde 409 STATION_IN_USE).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirm?: boolean;
 }
 
 export class CreateMenuDto {
@@ -612,13 +768,11 @@ export class CreateMenuDto {
   branchId!: string;
 
   @ApiProperty({ example: 'Carta invierno 2026' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiProperty({ example: 'es' })
-  @IsString()
-  @MaxLength(10)
+  @IsIn(['es', 'en'])
   defaultLanguage!: string;
 }
 
@@ -651,6 +805,28 @@ export class ListMenusQueryDto {
   branchId!: string;
 }
 
+export class DeleteMenuCategoryQueryDto {
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description:
+      'true elimina tambien los productos de la categoria. Sin esto, una categoria con productos responde 409 CATEGORY_HAS_ITEMS.',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  cascade?: 'true' | 'false';
+}
+
+export class DeleteModifierGroupQueryDto {
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description:
+      'true quita el grupo de los productos de cartas en borrador o archivadas antes de eliminarlo. Una carta publicada siempre bloquea (409 MODIFIER_GROUP_IN_USE).',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  detach?: 'true' | 'false';
+}
+
 export class CreateMenuCategoryDto {
   @ApiProperty({ example: 'Fondos' })
   @Transform(({ value }: { value: unknown }): unknown =>
@@ -666,6 +842,7 @@ export class CreateMenuCategoryDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 
   @ApiPropertyOptional({
@@ -680,8 +857,7 @@ export class CreateMenuCategoryDto {
 
 export class CreateMenuItemDto {
   @ApiProperty({ example: 'Pisco Sour' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: 'Pisco, limon, goma y clara.' })
@@ -691,7 +867,7 @@ export class CreateMenuItemDto {
   description?: string;
 
   @ApiProperty({ example: '5900' })
-  @IsNumberString()
+  @Matches(PRICE_PATTERN, { message: PRICE_MESSAGE })
   price!: string;
 
   @ApiPropertyOptional({ example: 'TRG-001' })
@@ -718,6 +894,7 @@ export class CreateMenuItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -737,6 +914,7 @@ export class UpdateMenuCategoryDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 
   @ApiPropertyOptional({
@@ -760,28 +938,46 @@ export class UpdateMenuCategoryDto {
 }
 
 export class UpdateMenuItemDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Mueve el item a otra categoria de la misma carta draft. Sin sortOrder queda al final de la categoria destino.',
+  })
+  @IsOptional()
+  @IsUUID()
+  menuCategoryId?: string;
+
   @ApiPropertyOptional({ example: 'Pisco Sour' })
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name?: string;
 
-  @ApiPropertyOptional({ example: 'Pisco, limon, goma y clara.' })
+  @ApiPropertyOptional({
+    example: 'Pisco, limon, goma y clara.',
+    type: String,
+    nullable: true,
+    description: 'Cadena vacia o null borra la descripcion.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(1000)
-  description?: string;
+  description?: string | null;
 
   @ApiPropertyOptional({ example: '5900' })
   @IsOptional()
-  @IsNumberString()
+  @Matches(PRICE_PATTERN, { message: PRICE_MESSAGE })
   price?: string;
 
-  @ApiPropertyOptional({ example: 'TRG-001' })
+  @ApiPropertyOptional({
+    example: 'TRG-001',
+    type: String,
+    nullable: true,
+    description: 'Cadena vacia o null borra el SKU.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(60)
-  sku?: string;
+  sku?: string | null;
 
   @ApiPropertyOptional({ enum: MenuItemType, enumName: 'MenuItemType' })
   @IsOptional()
@@ -803,6 +999,7 @@ export class UpdateMenuItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(MAX_SORT_ORDER)
   sortOrder?: number;
 }
 
@@ -826,15 +1023,13 @@ export class ReorderMenuItemsDto {
 
 export class UpsertCategoryTranslationDto {
   @ApiProperty({ example: 'Mains' })
-  @IsString()
-  @MaxLength(100)
+  @TrimmedName(100)
   name!: string;
 }
 
 export class UpsertItemTranslationDto {
   @ApiProperty({ example: 'Pisco Sour' })
-  @IsString()
-  @MaxLength(120)
+  @TrimmedName(120)
   name!: string;
 
   @ApiPropertyOptional({ example: 'Pisco, lime and simple syrup.' })
@@ -842,4 +1037,21 @@ export class UpsertItemTranslationDto {
   @IsString()
   @MaxLength(1000)
   description?: string;
+}
+
+export class UpdateAvailabilityDto {
+  @ApiProperty({
+    description:
+      'false marca el item o la opcion como agotado; true la reactiva.',
+  })
+  @IsBoolean()
+  isAvailable!: boolean;
+}
+
+export class MenuItemAvailabilityResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  menuItemId!: string;
+
+  @ApiProperty()
+  isAvailable!: boolean;
 }

@@ -2,6 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
+  PreparationStationStatus,
   TableStatus,
   TranslationEntityType,
 } from '@prisma/client';
@@ -12,19 +13,14 @@ import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
 import { keepReachableCategories } from './menu-category-tree';
 import {
   groupTranslationsByEntity,
-  mapMenuDetail,
-  toQrMenuContent,
+  mapQrMenu,
+  type QrMenuContent,
 } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
 
 const QR_MENU_CACHE_TTL_MS = 30_000;
 const SUPPORTED_LOCALE_PATTERN = /^[a-z]{2}$/;
-
-type QrMenuContent = Omit<
-  QrMenuResponseDto,
-  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
->;
 
 @Injectable()
 export class GetPublishedMenuByQrService {
@@ -127,10 +123,12 @@ export class GetPublishedMenuByQrService {
             items: {
               where: {
                 isAvailable: true,
+                preparationStation: {
+                  status: PreparationStationStatus.ACTIVE,
+                },
               },
               orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
               include: {
-                preparationStation: true,
                 media: {
                   orderBy: { sortOrder: 'asc' },
                 },
@@ -153,7 +151,7 @@ export class GetPublishedMenuByQrService {
     };
 
     if (!locale) {
-      return toQrMenuContent(mapMenuDetail(menu, true, undefined, true));
+      return mapQrMenu(menu);
     }
 
     const categoryIds = menu.categories.map((category) => category.id);
@@ -177,34 +175,6 @@ export class GetPublishedMenuByQrService {
       },
     });
 
-    const translationsByEntity = groupTranslationsByEntity(translations);
-    const detail = mapMenuDetail(menu, true, translationsByEntity, true);
-
-    return toQrMenuContent({
-      ...detail,
-      categories: detail.categories.map((category) => {
-        const categoryTranslation = translationsByEntity
-          .get(category.menuCategoryId)
-          ?.find((entry) => entry.locale === locale);
-
-        return {
-          ...category,
-          name: categoryTranslation?.name || category.name,
-          translations: [],
-          items: category.items.map((item) => {
-            const itemTranslation = translationsByEntity
-              .get(item.menuItemId)
-              ?.find((entry) => entry.locale === locale);
-
-            return {
-              ...item,
-              name: itemTranslation?.name || item.name,
-              description: itemTranslation?.description || item.description,
-              translations: [],
-            };
-          }),
-        };
-      }),
-    });
+    return mapQrMenu(menu, groupTranslationsByEntity(translations), locale);
   }
 }

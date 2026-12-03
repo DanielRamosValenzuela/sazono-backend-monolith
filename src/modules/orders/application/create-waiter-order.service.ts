@@ -10,7 +10,6 @@ import {
   OrderSource,
   OrderStatus,
   PaymentPolicy,
-  Role,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -22,6 +21,7 @@ import type { OrderCreatedEvent } from '../domain/order-events';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { insertOrderItems } from './insert-order-items';
+import { ORDER_TAKING_ROLES } from '../../menus/application/menu-access-roles';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { routeOrderToStations } from './route-order-to-stations';
 import type {
@@ -75,13 +75,11 @@ export class CreateWaiterOrderService {
     }
 
     const [accessResult, resolveResult] = await Promise.allSettled([
-      this.branchAccessService.ensureAccess(authUser, tableSession.branchId, [
-        Role.ADMIN,
-        Role.SUPERVISOR,
-        Role.WAITER,
-        Role.CASHIER,
-        Role.KITCHEN,
-      ]),
+      this.branchAccessService.ensureAccess(
+        authUser,
+        tableSession.branchId,
+        ORDER_TAKING_ROLES,
+      ),
       this.orderableMenuItemResolverService.resolve(
         tableSession.branchId,
         dto.items,

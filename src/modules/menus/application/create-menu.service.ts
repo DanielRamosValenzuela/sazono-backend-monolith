@@ -1,8 +1,9 @@
-﻿import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Role, MenuStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { mapMenuListItem } from './menu-mapper';
+import { MENU_COUNTS_INCLUDE, mapMenuListItem } from './menu-mapper';
+import { menuVersionConflict, nextMenuVersion } from './menu-version';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   CreateMenuDto,
@@ -24,33 +25,24 @@ export class CreateMenuService {
       Role.ADMIN,
     ]);
 
-    const createdMenu = await this.prisma.$transaction(async (tx) => {
-      const latestMenu = await tx.menu.findFirst({
-        where: {
-          branchId: dto.branchId,
-        },
-        orderBy: {
-          version: 'desc',
-        },
-      });
+    const createdMenu = await this.prisma
+      .$transaction(async (tx) => {
+        const version = await nextMenuVersion(tx, dto.branchId);
 
-      return tx.menu.create({
-        data: {
-          branchId: dto.branchId,
-          name: dto.name.trim(),
-          defaultLanguage: dto.defaultLanguage.trim().toLowerCase(),
-          status: MenuStatus.DRAFT,
-          version: (latestMenu?.version ?? 0) + 1,
-        },
-        include: {
-          categories: {
-            include: {
-              items: true,
-            },
+        return tx.menu.create({
+          data: {
+            branchId: dto.branchId,
+            name: dto.name.trim(),
+            defaultLanguage: dto.defaultLanguage.trim().toLowerCase(),
+            status: MenuStatus.DRAFT,
+            version,
           },
-        },
+          include: MENU_COUNTS_INCLUDE,
+        });
+      })
+      .catch((error: unknown) => {
+        throw menuVersionConflict(error);
       });
-    });
 
     return mapMenuListItem(createdMenu, false);
   }

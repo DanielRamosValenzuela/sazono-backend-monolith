@@ -8,6 +8,8 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { UpsertItemTranslationDto } from '../presentation/http/dto/menus.dto';
+import { acquireMenuLock } from './acquire-menu-lock';
+import { parseTranslationLocale } from './translation-locale';
 
 @Injectable()
 export class UpsertMenuItemTranslationService {
@@ -19,9 +21,11 @@ export class UpsertMenuItemTranslationService {
   async execute(
     authUser: JwtPayload,
     menuItemId: string,
-    locale: string,
+    rawLocale: string,
     dto: UpsertItemTranslationDto,
   ): Promise<{ locale: string; name: string; description: string | null }> {
+    const locale = parseTranslationLocale(rawLocale);
+
     const item = await this.prisma.menuItem.findUnique({
       where: {
         id: menuItemId,
@@ -56,8 +60,13 @@ export class UpsertMenuItemTranslationService {
 
     const description = dto.description?.trim() || null;
 
-    await this.prisma.$transaction([
-      this.prisma.translation.deleteMany({
+    await this.prisma.$transaction(async (tx) => {
+      await acquireMenuLock(
+        tx,
+        `translation:${TranslationEntityType.MENU_ITEM}:${menuItemId}:${locale}`,
+      );
+
+      await tx.translation.deleteMany({
         where: {
           entityType: TranslationEntityType.MENU_ITEM,
           entityId: menuItemId,
@@ -66,8 +75,9 @@ export class UpsertMenuItemTranslationService {
             in: ['name', 'description'],
           },
         },
-      }),
-      this.prisma.translation.create({
+      });
+
+      await tx.translation.create({
         data: {
           entityType: TranslationEntityType.MENU_ITEM,
           entityId: menuItemId,
@@ -75,21 +85,20 @@ export class UpsertMenuItemTranslationService {
           fieldName: 'name',
           translatedValue: dto.name.trim(),
         },
-      }),
-      ...(description
-        ? [
-            this.prisma.translation.create({
-              data: {
-                entityType: TranslationEntityType.MENU_ITEM,
-                entityId: menuItemId,
-                locale,
-                fieldName: 'description',
-                translatedValue: description,
-              },
-            }),
-          ]
-        : []),
-    ]);
+      });
+
+      if (description) {
+        await tx.translation.create({
+          data: {
+            entityType: TranslationEntityType.MENU_ITEM,
+            entityId: menuItemId,
+            locale,
+            fieldName: 'description',
+            translatedValue: description,
+          },
+        });
+      }
+    });
 
     return { locale, name: dto.name.trim(), description };
   }

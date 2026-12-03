@@ -83,3 +83,28 @@ export async function removeUnsharedMenuItemMedia(
     urls.filter((url) => !sharedUrls.has(url)),
   );
 }
+
+export async function removeUnreferencedMenuItemMedia(
+  prisma: PrismaService,
+  supabaseService: SupabaseService,
+  urls: Array<string | null | undefined>,
+): Promise<void> {
+  const candidates = [
+    ...new Set(urls.filter((url): url is string => Boolean(url))),
+  ];
+
+  if (candidates.length === 0) {
+    return;
+  }
+
+  const referenced = await prisma.menuItemMedia.findMany({
+    where: { url: { in: candidates } },
+    select: { url: true },
+  });
+  const referencedUrls = new Set(referenced.map((row) => row.url));
+
+  await removeStoredMedia(
+    supabaseService,
+    candidates.filter((url) => !referencedUrls.has(url)),
+  );
+}

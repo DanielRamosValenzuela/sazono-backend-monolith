@@ -19,6 +19,7 @@ import type {
   ModifierOptionResponseDto,
   PreparationStationResponseDto,
   QrMenuResponseDto,
+  QrModifierGroupDto,
 } from '../presentation/http/dto/menus.dto';
 
 type ModifierOptionRecord = {
@@ -31,7 +32,7 @@ type ModifierOptionRecord = {
   childGroups?: ModifierGroupRecord[];
 };
 
-type ModifierGroupRecord = {
+export type ModifierGroupRecord = {
   id: string;
   branchId: string;
   parentOptionId?: string | null;
@@ -194,6 +195,10 @@ export const groupTranslationsByEntity = (
   return result;
 };
 
+export const MENU_COUNTS_INCLUDE = {
+  categories: { select: { _count: { select: { items: true } } } },
+} as const;
+
 type MenuSummaryWithRelations = {
   id: string;
   branchId: string;
@@ -202,22 +207,7 @@ type MenuSummaryWithRelations = {
   version: number;
   publishedAt: Date | null;
   defaultLanguage: string;
-  categories: Array<{
-    id: string;
-    name: string;
-    sortOrder: number;
-    status: MenuCategoryStatus;
-    items: Array<{
-      id: string;
-      name: string;
-      description: string | null;
-      price: { toString(): string };
-      sku: string | null;
-      itemType: MenuItemType;
-      isAvailable: boolean;
-      sortOrder: number;
-    }>;
-  }>;
+  categories: Array<{ _count: { items: number } }>;
 };
 
 type MenuDetailWithRelations = {
@@ -290,7 +280,7 @@ export const mapMenuListItem = (
   isDefaultMenu,
   categoryCount: menu.categories.length,
   itemCount: menu.categories.reduce(
-    (total, category) => total + category.items.length,
+    (total, category) => total + category._count.items,
     0,
   ),
 });
@@ -341,26 +331,99 @@ export const mapMenuDetail = (
   })),
 });
 
-export const toQrMenuContent = (
-  detail: MenuDetailResponseDto,
-): Omit<
-  QrMenuResponseDto,
-  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
-> => ({
-  ...detail,
-  categories: detail.categories.map((category) => ({
-    ...category,
-    items: category.items.map((item) => ({
-      menuItemId: item.menuItemId,
-      name: item.name,
-      description: item.description,
-      price: item.price,
-      itemType: item.itemType,
-      isAvailable: item.isAvailable,
-      sortOrder: item.sortOrder,
-      imageUrl: item.imageUrl,
-      translations: item.translations,
-      modifierGroups: item.modifierGroups,
-    })),
+type QrMenuSource = {
+  id: string;
+  name: string;
+  defaultLanguage: string;
+  categories: Array<{
+    id: string;
+    name: string;
+    sortOrder: number;
+    status: MenuCategoryStatus;
+    parentId: string | null;
+    items: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      price: { toString(): string };
+      itemType: MenuItemType;
+      isAvailable: boolean;
+      sortOrder: number;
+      media: Array<{ url: string }>;
+      modifierGroups: Array<{
+        sortOrder: number;
+        modifierGroup: ModifierGroupRecord;
+      }>;
+    }>;
+  }>;
+};
+
+const toQrModifierGroup = (
+  group: ModifierGroupResponseDto,
+): QrModifierGroupDto => ({
+  modifierGroupId: group.modifierGroupId,
+  name: group.name,
+  selectionType: group.selectionType,
+  minSelect: group.minSelect,
+  maxSelect: group.maxSelect,
+  isRequired: group.isRequired,
+  sortOrder: group.sortOrder,
+  options: group.options.map((option) => ({
+    modifierOptionId: option.modifierOptionId,
+    name: option.name,
+    priceDelta: option.priceDelta,
+    isAvailable: option.isAvailable,
+    sortOrder: option.sortOrder,
+    imageUrl: option.imageUrl,
+    childGroups: option.childGroups.map(toQrModifierGroup),
   })),
 });
+
+export type QrMenuContent = Omit<
+  QrMenuResponseDto,
+  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
+>;
+
+export const mapQrMenu = (
+  menu: QrMenuSource,
+  translationsByEntity: Map<string, TranslationEntry[]> = new Map(),
+  locale?: string,
+): QrMenuContent => {
+  const translationOf = (entityId: string): TranslationEntry | undefined =>
+    locale
+      ? translationsByEntity
+          .get(entityId)
+          ?.find((entry) => entry.locale === locale)
+      : undefined;
+
+  return {
+    menuId: menu.id,
+    name: menu.name,
+    defaultLanguage: menu.defaultLanguage,
+    categories: menu.categories.map((category) => ({
+      menuCategoryId: category.id,
+      name: translationOf(category.id)?.name || category.name,
+      sortOrder: category.sortOrder,
+      status: category.status,
+      parentId: category.parentId,
+      items: category.items.map((item) => {
+        const translation = translationOf(item.id);
+
+        return {
+          menuItemId: item.id,
+          name: translation?.name || item.name,
+          description: translation?.description || item.description,
+          price: item.price.toString(),
+          itemType: item.itemType,
+          isAvailable: item.isAvailable,
+          sortOrder: item.sortOrder,
+          imageUrl: item.media[0]?.url ?? null,
+          modifierGroups: mapMenuItemModifierGroups(
+            item.modifierGroups,
+            true,
+          ).map(toQrModifierGroup),
+        };
+      }),
+    })),
+  };
+};

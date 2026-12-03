@@ -8,6 +8,8 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { UpsertCategoryTranslationDto } from '../presentation/http/dto/menus.dto';
+import { acquireMenuLock } from './acquire-menu-lock';
+import { parseTranslationLocale } from './translation-locale';
 
 @Injectable()
 export class UpsertMenuCategoryTranslationService {
@@ -19,9 +21,11 @@ export class UpsertMenuCategoryTranslationService {
   async execute(
     authUser: JwtPayload,
     menuCategoryId: string,
-    locale: string,
+    rawLocale: string,
     dto: UpsertCategoryTranslationDto,
   ): Promise<{ locale: string; name: string; description: string | null }> {
+    const locale = parseTranslationLocale(rawLocale);
+
     const category = await this.prisma.menuCategory.findUnique({
       where: {
         id: menuCategoryId,
@@ -50,16 +54,22 @@ export class UpsertMenuCategoryTranslationService {
       );
     }
 
-    await this.prisma.$transaction([
-      this.prisma.translation.deleteMany({
+    await this.prisma.$transaction(async (tx) => {
+      await acquireMenuLock(
+        tx,
+        `translation:${TranslationEntityType.MENU_CATEGORY}:${menuCategoryId}:${locale}`,
+      );
+
+      await tx.translation.deleteMany({
         where: {
           entityType: TranslationEntityType.MENU_CATEGORY,
           entityId: menuCategoryId,
           locale,
           fieldName: 'name',
         },
-      }),
-      this.prisma.translation.create({
+      });
+
+      await tx.translation.create({
         data: {
           entityType: TranslationEntityType.MENU_CATEGORY,
           entityId: menuCategoryId,
@@ -67,8 +77,8 @@ export class UpsertMenuCategoryTranslationService {
           fieldName: 'name',
           translatedValue: dto.name.trim(),
         },
-      }),
-    ]);
+      });
+    });
 
     return { locale, name: dto.name.trim(), description: null };
   }

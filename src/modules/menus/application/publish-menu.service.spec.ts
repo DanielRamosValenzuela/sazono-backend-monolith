@@ -1,7 +1,8 @@
-﻿import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
+  Prisma,
   PreparationStationStatus,
   PreparationStationType,
 } from '@prisma/client';
@@ -12,9 +13,9 @@ import { PublishMenuService } from './publish-menu.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 
 type TransactionClient = {
+  $executeRaw: jest.Mock;
   menu: {
     updateMany: jest.Mock<Promise<unknown>, [unknown]>;
-    update: jest.Mock<Promise<unknown>, [unknown]>;
     findUniqueOrThrow: jest.Mock<Promise<unknown>, [unknown]>;
   };
   branchSettings: {
@@ -81,6 +82,7 @@ describe('PublishMenuService', () => {
                 stationType: PreparationStationType.KITCHEN,
                 status: PreparationStationStatus.ACTIVE,
               },
+              modifierGroups: [],
             },
           ],
         },
@@ -94,10 +96,7 @@ describe('PublishMenuService', () => {
 
     const updateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
-    const updateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
+      .mockResolvedValue({ count: 1 });
     const updateBranchSettingsMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({});
@@ -146,9 +145,9 @@ describe('PublishMenuService', () => {
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
+          $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
             updateMany: updateManyMock,
-            update: updateMock,
             findUniqueOrThrow: findUniqueOrThrowMock,
           },
           branchSettings: {
@@ -171,6 +170,21 @@ describe('PublishMenuService', () => {
     expect(result.isDefaultMenu).toBe(true);
     expect(result.warnings).toEqual([]);
     expect(updateBranchSettingsMock).toHaveBeenCalled();
+    expect(updateManyMock).toHaveBeenNthCalledWith(1, {
+      where: {
+        branchId: 'branch-1',
+        status: MenuStatus.PUBLISHED,
+        id: { not: 'menu-1' },
+      },
+      data: { status: MenuStatus.ARCHIVED },
+    });
+    expect(updateManyMock).toHaveBeenNthCalledWith(2, {
+      where: { id: 'menu-1', status: MenuStatus.DRAFT },
+      data: {
+        status: MenuStatus.PUBLISHED,
+        publishedAt: expect.any(Date) as Date,
+      },
+    });
     expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
       restaurantId: 'restaurant-1',
       branchId: 'branch-1',
@@ -237,9 +251,9 @@ describe('PublishMenuService', () => {
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
+          $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
-            updateMany: jest.fn().mockResolvedValue({}),
-            update: jest.fn().mockResolvedValue({}),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             findUniqueOrThrow: jest.fn().mockResolvedValue({
               id: 'menu-1',
               branchId: 'branch-1',
@@ -348,9 +362,9 @@ describe('PublishMenuService', () => {
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
+          $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
-            updateMany: jest.fn().mockResolvedValue({}),
-            update: jest.fn().mockResolvedValue({}),
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             findUniqueOrThrow: jest.fn().mockResolvedValue({
               id: 'menu-1',
               branchId: 'branch-1',
@@ -415,5 +429,227 @@ describe('PublishMenuService', () => {
         'menu-1',
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('concurrent publishes', () => {
+    const authUser = {
+      sub: 'auth-1',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-1',
+      restaurantId: 'restaurant-1',
+    };
+    const draft = {
+      id: 'menu-1',
+      branchId: 'branch-1',
+      status: MenuStatus.DRAFT,
+      categories: [
+        {
+          id: 'category-1',
+          name: 'Fondos',
+          status: MenuCategoryStatus.ACTIVE,
+          parentId: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo saltado',
+              description: null,
+              price: { toString: () => '11900' },
+              sku: null,
+              itemType: 'FOOD',
+              isAvailable: true,
+              sortOrder: 0,
+              media: [],
+              preparationStation: {
+                id: 'station-1',
+                name: 'Cocina',
+                stationType: PreparationStationType.KITCHEN,
+                status: PreparationStationStatus.ACTIVE,
+              },
+              modifierGroups: [],
+            },
+          ],
+        },
+      ],
+    };
+    const calls: string[] = [];
+
+    beforeEach(() => {
+      calls.length = 0;
+      ensureAccessMock.mockResolvedValue({});
+      findUniqueMock.mockResolvedValue(draft);
+    });
+
+    it('takes the branch publish lock before archiving or publishing', async () => {
+      const updateManyMock = jest.fn().mockImplementation(() => {
+        calls.push('updateMany');
+        return Promise.resolve({ count: 1 });
+      });
+      transactionMock.mockImplementation(
+        (callback: (transactionClient: unknown) => Promise<unknown>) =>
+          callback({
+            $executeRaw: jest.fn().mockImplementation(() => {
+              calls.push('lock');
+              return Promise.resolve(1);
+            }),
+            menu: {
+              updateMany: updateManyMock,
+              findUniqueOrThrow: jest
+                .fn()
+                .mockResolvedValue({ ...draft, status: MenuStatus.PUBLISHED }),
+            },
+            branchSettings: { update: jest.fn().mockResolvedValue({}) },
+          }),
+      );
+
+      await service.execute(authUser, 'menu-1');
+
+      expect(calls).toEqual(['lock', 'updateMany', 'updateMany']);
+    });
+
+    it('answers 409 when the draft was published by someone else meanwhile', async () => {
+      const branchSettingsUpdate = jest.fn();
+      transactionMock.mockImplementation(
+        (callback: (transactionClient: unknown) => Promise<unknown>) =>
+          callback({
+            $executeRaw: jest.fn().mockResolvedValue(1),
+            menu: {
+              updateMany: jest
+                .fn()
+                .mockResolvedValueOnce({ count: 0 })
+                .mockResolvedValueOnce({ count: 0 }),
+            },
+            branchSettings: { update: branchSettingsUpdate },
+          }),
+      );
+
+      await expect(service.execute(authUser, 'menu-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(branchSettingsUpdate).not.toHaveBeenCalled();
+    });
+
+    it('maps a unique violation on the one-published-per-branch index to 409', async () => {
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.execute(authUser, 'menu-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+  });
+
+  describe('pre-flight check', () => {
+    const authUser = {
+      sub: 'auth-1',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-1',
+      restaurantId: 'restaurant-1',
+    };
+    const draftWith = (item: Record<string, unknown>) => ({
+      id: 'menu-1',
+      branchId: 'branch-1',
+      status: MenuStatus.DRAFT,
+      categories: [
+        {
+          id: 'category-1',
+          name: 'Fondos',
+          status: MenuCategoryStatus.ACTIVE,
+          parentId: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo saltado',
+              price: { toString: () => '11900' },
+              isAvailable: true,
+              preparationStation: { status: PreparationStationStatus.ACTIVE },
+              modifierGroups: [],
+              ...item,
+            },
+          ],
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({});
+    });
+
+    it('refuses to publish when nothing can be ordered and opens no transaction', async () => {
+      findUniqueMock.mockResolvedValue(draftWith({ isAvailable: false }));
+
+      const error = await service
+        .execute(authUser, 'menu-1')
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'MENU_NOT_PUBLISHABLE',
+        details: [{ code: 'NO_ORDERABLE_ITEMS' }],
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses to publish an item with a negative or fractional price', async () => {
+      findUniqueMock.mockResolvedValue(
+        draftWith({ price: { toString: () => '-5' } }),
+      );
+
+      await expect(service.execute(authUser, 'menu-1')).rejects.toMatchObject({
+        response: {
+          details: expect.arrayContaining([
+            expect.objectContaining({
+              code: 'ITEM_PRICE_INVALID',
+              itemName: 'Lomo saltado',
+            }),
+          ]),
+        },
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('check returns errors and warnings without publishing', async () => {
+      findUniqueMock.mockResolvedValue(
+        draftWith({
+          price: { toString: () => '0' },
+          preparationStation: { status: PreparationStationStatus.INACTIVE },
+        }),
+      );
+
+      const result = await service.check(authUser, 'menu-1');
+
+      expect(result.errors.map((issue) => issue.code)).toEqual([
+        'NO_ORDERABLE_ITEMS',
+      ]);
+      expect(result.warnings.map((issue) => issue.code)).toEqual([
+        'ITEM_PRICE_ZERO',
+        'ITEM_STATION_INACTIVE',
+      ]);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('check refuses a menu that is not a draft', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...draftWith({}),
+        status: MenuStatus.PUBLISHED,
+      });
+
+      await expect(service.check(authUser, 'menu-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('check checks branch access for ADMIN', async () => {
+      findUniqueMock.mockResolvedValue(draftWith({}));
+
+      await service.check(authUser, 'menu-1');
+
+      expect(ensureAccessMock).toHaveBeenCalledWith(authUser, 'branch-1', [
+        'ADMIN',
+      ]);
+    });
   });
 });

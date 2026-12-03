@@ -7,7 +7,9 @@ import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { removeUnreferencedMenuItemMedia } from './menu-media-storage';
 
 @Injectable()
 export class DeleteMenuService {
@@ -15,6 +17,7 @@ export class DeleteMenuService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    private readonly supabaseService: SupabaseService,
   ) {}
 
   async execute(authUser: JwtPayload, menuId: string): Promise<void> {
@@ -25,7 +28,9 @@ export class DeleteMenuService {
           select: {
             id: true,
             parentId: true,
-            items: { select: { id: true } },
+            items: {
+              select: { id: true, media: { select: { url: true } } },
+            },
           },
         },
       },
@@ -111,5 +116,13 @@ export class DeleteMenuService {
         },
       });
     });
+
+    await removeUnreferencedMenuItemMedia(
+      this.prisma,
+      this.supabaseService,
+      menu.categories.flatMap((category) =>
+        category.items.flatMap((item) => item.media.map((row) => row.url)),
+      ),
+    );
   }
 }

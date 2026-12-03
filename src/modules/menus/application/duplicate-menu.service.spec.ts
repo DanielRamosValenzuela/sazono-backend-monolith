@@ -1,7 +1,12 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
+  Prisma,
   TranslationEntityType,
 } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -39,6 +44,7 @@ describe('DuplicateMenuService', () => {
     execute: executeDetailMock,
   } as unknown as GetMenuDetailService;
 
+  const executeRawMock = jest.fn();
   const menuFindFirstMock = jest.fn();
   const menuCreateMock = jest.fn();
   const categoryCreateManyMock = jest.fn();
@@ -84,7 +90,11 @@ describe('DuplicateMenuService', () => {
             isAvailable: false,
             sortOrder: 2,
             media: [
-              { mediaType: 'image', url: 'https://cdn/x.jpg', sortOrder: 0 },
+              {
+                mediaType: 'image',
+                url: 'https://cdn/menu-media/menu-items/item-1/primary',
+                sortOrder: 0,
+              },
             ],
             modifierGroups: [{ modifierGroupId: 'group-1', sortOrder: 3 }],
           },
@@ -121,10 +131,12 @@ describe('DuplicateMenuService', () => {
     ]);
     menuFindFirstMock.mockResolvedValue({ version: 7 });
     menuCreateMock.mockResolvedValue({ id: 'menu-new' });
+    executeRawMock.mockResolvedValue(1);
     executeDetailMock.mockResolvedValue({ menuId: 'menu-new' });
     transactionMock.mockImplementation(
       (callback: (tx: unknown) => Promise<unknown>) =>
         callback({
+          $executeRaw: executeRawMock,
           menu: { findFirst: menuFindFirstMock, create: menuCreateMock },
           menuCategory: { createMany: categoryCreateManyMock },
           menuItem: { createMany: itemCreateManyMock },
@@ -204,7 +216,7 @@ describe('DuplicateMenuService', () => {
         {
           menuItemId: items[0].id,
           mediaType: 'image',
-          url: 'https://cdn/x.jpg',
+          url: 'https://cdn/menu-media/menu-items/item-1/primary',
           sortOrder: 0,
         },
       ],
@@ -234,7 +246,47 @@ describe('DuplicateMenuService', () => {
         translatedValue: 'Pisco Sour EN',
       },
     ]);
+    expect(translationCreateManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
     expect(executeDetailMock).toHaveBeenCalledWith(authUser, 'menu-new');
+  });
+
+  it('takes the branch version lock before reading the latest version', async () => {
+    findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.DRAFT));
+
+    await service.execute(authUser, 'menu-1', {});
+
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    expect(executeRawMock.mock.invocationCallOrder[0]).toBeLessThan(
+      menuFindFirstMock.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('answers 409 instead of 500 when the version unique index trips', async () => {
+    findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.DRAFT));
+    transactionMock.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    await expect(
+      service.execute(authUser, 'menu-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('points the copied media rows at the same immutable storage object', async () => {
+    const source = sourceMenu(MenuStatus.DRAFT);
+    source.categories[1].items[0].media[0].url = 'https://cdn/x.jpg';
+    findUniqueMock.mockResolvedValue(source);
+
+    await service.execute(authUser, 'menu-1', {});
+
+    const media = (mediaCreateManyMock.mock.calls[0] as [CreateManyArgs])[0]
+      .data;
+    expect(media[0].url).toBe('https://cdn/x.jpg');
   });
 
   it('never writes to the source menu and works from DRAFT and ARCHIVED too', async () => {

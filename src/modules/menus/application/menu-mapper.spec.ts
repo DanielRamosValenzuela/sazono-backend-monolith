@@ -3,6 +3,7 @@ import {
   groupTranslationsByEntity,
   mapMenuDetail,
   mapModifierGroup,
+  mapQrMenu,
 } from './menu-mapper';
 
 describe('mapMenuDetail', () => {
@@ -213,6 +214,124 @@ describe('mapModifierGroup nested options', () => {
     expect(pub.options[0].isAvailable).toBe(false);
     expect(pub.options[1].isAvailable).toBe(false);
     expect(pub.options[1].childGroups).toEqual([]);
+  });
+});
+
+describe('mapQrMenu', () => {
+  const option = (
+    id: string,
+    isAvailable: boolean,
+    childGroups: unknown[] = [],
+  ) => ({
+    id,
+    name: id,
+    priceDelta: { toString: () => '500' },
+    isAvailable,
+    sortOrder: 1,
+    imageUrl: 'https://cdn/' + id,
+    childGroups,
+  });
+  const group = (id: string, options: unknown[], isRequired = false) => ({
+    id,
+    branchId: 'branch-1',
+    parentOptionId: null,
+    name: id,
+    selectionType: 'ONE' as const,
+    minSelect: 0,
+    maxSelect: 1,
+    isRequired,
+    sortOrder: 2,
+    options,
+  });
+  const menu = (options: unknown[]) =>
+    ({
+      id: 'menu-1',
+      name: 'Carta',
+      defaultLanguage: 'es',
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Fondos',
+          sortOrder: 0,
+          status: 'ACTIVE' as const,
+          parentId: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo',
+              description: 'Con papas',
+              price: { toString: () => '11900' },
+              itemType: 'FOOD' as const,
+              isAvailable: true,
+              sortOrder: 0,
+              media: [{ url: 'https://cdn/lomo' }],
+              modifierGroups: [
+                { sortOrder: 0, modifierGroup: group('g-1', options) },
+              ],
+            },
+          ],
+        },
+      ],
+    }) as unknown as Parameters<typeof mapQrMenu>[0];
+
+  it('exposes only the public allow-list at every level', () => {
+    const result = mapQrMenu(
+      menu([option('papas', true, [group('sub', [option('fritas', true)])])]),
+    );
+
+    const [item] = result.categories[0].items;
+    const [rootGroup] = item.modifierGroups;
+    const [papas] = rootGroup.options;
+
+    expect(Object.keys(rootGroup).sort()).toEqual([
+      'isRequired',
+      'maxSelect',
+      'minSelect',
+      'modifierGroupId',
+      'name',
+      'options',
+      'selectionType',
+      'sortOrder',
+    ]);
+    expect(Object.keys(papas).sort()).toEqual([
+      'childGroups',
+      'imageUrl',
+      'isAvailable',
+      'modifierOptionId',
+      'name',
+      'priceDelta',
+      'sortOrder',
+    ]);
+    expect(papas.childGroups[0].options[0].modifierOptionId).toBe('fritas');
+    expect(papas.childGroups[0]).not.toHaveProperty('parentOptionId');
+    expect(papas.childGroups[0]).not.toHaveProperty('depth');
+    expect(papas.childGroups[0]).not.toHaveProperty('branchId');
+    expect(item.price).toBe('11900');
+    expect(item.imageUrl).toBe('https://cdn/lomo');
+  });
+
+  it('keeps the public availability rules: an unavailable option loses its sub-groups', () => {
+    const result = mapQrMenu(
+      menu([option('ensalada', false, [group('x', [option('y', true)])])]),
+    );
+
+    const [ensalada] = result.categories[0].items[0].modifierGroups[0].options;
+
+    expect(ensalada.isAvailable).toBe(false);
+    expect(ensalada.childGroups).toEqual([]);
+  });
+
+  it('applies translations only for the requested locale and falls back otherwise', () => {
+    const translations = new Map([
+      ['item-1', [{ locale: 'en', name: 'Beef', description: null }]],
+      ['cat-1', [{ locale: 'fr', name: 'Plats', description: null }]],
+    ]);
+
+    const result = mapQrMenu(menu([]), translations, 'en');
+
+    expect(result.categories[0].name).toBe('Fondos');
+    expect(result.categories[0].items[0].name).toBe('Beef');
+    expect(result.categories[0].items[0].description).toBe('Con papas');
   });
 });
 

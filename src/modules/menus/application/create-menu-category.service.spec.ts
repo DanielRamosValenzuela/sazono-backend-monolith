@@ -10,10 +10,12 @@ describe('CreateMenuCategoryService', () => {
   const categoryFindManyMock = jest.fn();
   const categoryAggregateMock = jest.fn();
   const categoryCreateMock = jest.fn();
+  const categoryFindFirstMock = jest.fn();
   const prisma = {
     menu: { findUnique: menuFindUniqueMock },
     menuCategory: {
       findMany: categoryFindManyMock,
+      findFirst: categoryFindFirstMock,
       aggregate: categoryAggregateMock,
       create: categoryCreateMock,
     },
@@ -36,6 +38,7 @@ describe('CreateMenuCategoryService', () => {
       branchId: 'branch-1',
       status: MenuStatus.DRAFT,
     });
+    categoryFindFirstMock.mockResolvedValue(null);
     categoryAggregateMock.mockResolvedValue({ _max: { sortOrder: 4 } });
     categoryCreateMock.mockImplementation(
       ({ data }: { data: Record<string, unknown> }) =>
@@ -97,6 +100,25 @@ describe('CreateMenuCategoryService', () => {
     await expect(
       service.execute(authUser, 'menu-1', { name: 'X', parentId: 'c' }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a duplicate name at the same level, ignoring case', async () => {
+    categoryFindFirstMock.mockResolvedValue({ id: 'existing' });
+
+    await expect(
+      service.execute(authUser, 'menu-1', { name: ' fondos ' }),
+    ).rejects.toMatchObject({
+      response: { code: 'CATEGORY_NAME_DUPLICATE' },
+    });
+    expect(categoryFindFirstMock).toHaveBeenCalledWith({
+      where: {
+        menuId: 'menu-1',
+        parentId: null,
+        name: { equals: 'fondos', mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    expect(categoryCreateMock).not.toHaveBeenCalled();
   });
 
   it('rejects edits on a non draft menu', async () => {

@@ -7,7 +7,7 @@ import type {
   MenuListItemResponseDto,
   UpdateMenuDto,
 } from '../presentation/http/dto/menus.dto';
-import { mapMenuListItem } from './menu-mapper';
+import { MENU_COUNTS_INCLUDE, mapMenuListItem } from './menu-mapper';
 
 @Injectable()
 export class UpdateMenuService {
@@ -41,7 +41,7 @@ export class UpdateMenuService {
       this.prisma.menu.update({
         where: { id: menuId },
         data: { name: dto.name.trim() },
-        include: { categories: { include: { items: true } } },
+        include: MENU_COUNTS_INCLUDE,
       }),
       this.prisma.branchSettings.findUnique({
         where: { branchId: menu.branchId },

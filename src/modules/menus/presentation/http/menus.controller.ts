@@ -30,9 +30,16 @@ import { CreateMenuService } from '../../application/create-menu.service';
 import { CreateModifierGroupService } from '../../application/create-modifier-group.service';
 import { CreateModifierOptionService } from '../../application/create-modifier-option.service';
 import { CreatePreparationStationService } from '../../application/create-preparation-station.service';
+import { DeleteMenuCategoryService } from '../../application/delete-menu-category.service';
+import { DeleteMenuCategoryTranslationService } from '../../application/delete-menu-category-translation.service';
+import { DeleteMenuItemService } from '../../application/delete-menu-item.service';
+import { DeleteMenuItemTranslationService } from '../../application/delete-menu-item-translation.service';
 import { DeleteMenuService } from '../../application/delete-menu.service';
+import { DeleteModifierGroupService } from '../../application/delete-modifier-group.service';
+import { DeleteModifierOptionService } from '../../application/delete-modifier-option.service';
 import { DuplicateMenuService } from '../../application/duplicate-menu.service';
 import { GetMenuDetailService } from '../../application/get-menu-detail.service';
+import { GetPublishedMenuForStaffService } from '../../application/get-published-menu-for-staff.service';
 import { ListMenusService } from '../../application/list-menus.service';
 import { ListModifierGroupsService } from '../../application/list-modifier-groups.service';
 import { ListPreparationStationsService } from '../../application/list-preparation-stations.service';
@@ -45,8 +52,10 @@ import { ReorderMenuCategoriesService } from '../../application/reorder-menu-cat
 import { ReorderMenuItemsService } from '../../application/reorder-menu-items.service';
 import { UpdateMenuService } from '../../application/update-menu.service';
 import { UpdateMenuCategoryService } from '../../application/update-menu-category.service';
+import { UpdateMenuItemAvailabilityService } from '../../application/update-menu-item-availability.service';
 import { UpdateMenuItemService } from '../../application/update-menu-item.service';
 import { UpdateModifierGroupService } from '../../application/update-modifier-group.service';
+import { UpdateModifierOptionAvailabilityService } from '../../application/update-modifier-option-availability.service';
 import { UpdateModifierOptionService } from '../../application/update-modifier-option.service';
 import { UploadModifierOptionImageService } from '../../application/upload-modifier-option-image.service';
 import { UploadMenuItemImageService } from '../../application/upload-menu-item-image.service';
@@ -59,6 +68,8 @@ import {
   CreateModifierGroupDto,
   CreateModifierOptionDto,
   CreatePreparationStationDto,
+  DeleteMenuCategoryQueryDto,
+  DeleteModifierGroupQueryDto,
   DuplicateMenuDto,
   ListMenusQueryDto,
   ListModifierGroupsQueryDto,
@@ -66,14 +77,17 @@ import {
   MenuCategoryResponseDto,
   MenuDetailResponseDto,
   PublishMenuResponseDto,
+  MenuItemAvailabilityResponseDto,
   MenuItemResponseDto,
   MenuListItemResponseDto,
+  MenuPublishCheckResponseDto,
   ModifierGroupResponseDto,
   ModifierOptionResponseDto,
   PreparationStationResponseDto,
   ReorderMenuCategoriesDto,
   ReorderMenuItemsDto,
   SetMenuItemModifierGroupsDto,
+  UpdateAvailabilityDto,
   UpdateMenuCategoryDto,
   UpdateMenuDto,
   UpdateMenuItemDto,
@@ -95,15 +109,18 @@ export class MenusController {
     private readonly createMenuService: CreateMenuService,
     private readonly listMenusService: ListMenusService,
     private readonly getMenuDetailService: GetMenuDetailService,
+    private readonly getPublishedMenuForStaffService: GetPublishedMenuForStaffService,
     private readonly createMenuCategoryService: CreateMenuCategoryService,
     private readonly createMenuItemService: CreateMenuItemService,
     private readonly updateMenuCategoryService: UpdateMenuCategoryService,
     private readonly updateMenuItemService: UpdateMenuItemService,
+    private readonly updateMenuItemAvailabilityService: UpdateMenuItemAvailabilityService,
     private readonly createModifierGroupService: CreateModifierGroupService,
     private readonly updateModifierGroupService: UpdateModifierGroupService,
     private readonly listModifierGroupsService: ListModifierGroupsService,
     private readonly createModifierOptionService: CreateModifierOptionService,
     private readonly updateModifierOptionService: UpdateModifierOptionService,
+    private readonly updateModifierOptionAvailabilityService: UpdateModifierOptionAvailabilityService,
     private readonly setMenuItemModifierGroupsService: SetMenuItemModifierGroupsService,
     private readonly reorderMenuCategoriesService: ReorderMenuCategoriesService,
     private readonly reorderMenuItemsService: ReorderMenuItemsService,
@@ -116,7 +133,13 @@ export class MenusController {
     private readonly publishMenuService: PublishMenuService,
     private readonly duplicateMenuService: DuplicateMenuService,
     private readonly deleteMenuService: DeleteMenuService,
+    private readonly deleteMenuCategoryTranslationService: DeleteMenuCategoryTranslationService,
+    private readonly deleteMenuItemTranslationService: DeleteMenuItemTranslationService,
     private readonly updateMenuService: UpdateMenuService,
+    private readonly deleteMenuCategoryService: DeleteMenuCategoryService,
+    private readonly deleteMenuItemService: DeleteMenuItemService,
+    private readonly deleteModifierGroupService: DeleteModifierGroupService,
+    private readonly deleteModifierOptionService: DeleteModifierOptionService,
   ) {}
 
   @Post('preparation-stations')
@@ -204,6 +227,20 @@ export class MenusController {
     return this.listModifierGroupsService.execute(authUser, query);
   }
 
+  @Get('published')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Retorna la carta publicada de la sucursal para tomar pedidos (todos los roles operativos), incluyendo items agotados.',
+  })
+  getPublishedMenuForStaff(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Query() query: ListMenusQueryDto,
+  ): Promise<MenuDetailResponseDto> {
+    return this.getPublishedMenuForStaffService.execute(authUser, query);
+  }
+
   @Get(':menuId')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -271,6 +308,26 @@ export class MenusController {
     );
   }
 
+  @Delete('categories/:menuCategoryId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traduccion de una categoria para el locale indicado, sobre una carta draft.',
+  })
+  deleteMenuCategoryTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
+    @Param('locale') locale: string,
+  ): Promise<void> {
+    return this.deleteMenuCategoryTranslationService.execute(
+      authUser,
+      menuCategoryId,
+      locale,
+    );
+  }
+
   @Patch(':menuId/categories/reorder')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -313,6 +370,25 @@ export class MenusController {
     @Body() dto: UpdateMenuItemDto,
   ): Promise<MenuItemResponseDto> {
     return this.updateMenuItemService.execute(authUser, menuItemId, dto);
+  }
+
+  @Patch('items/:menuItemId/availability')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Marca un item como agotado o lo reactiva, tambien sobre la carta publicada. ADMIN, SUPERVISOR, CASHIER, KITCHEN y BAR.',
+  })
+  updateMenuItemAvailability(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+    @Body() dto: UpdateAvailabilityDto,
+  ): Promise<MenuItemAvailabilityResponseDto> {
+    return this.updateMenuItemAvailabilityService.execute(
+      authUser,
+      menuItemId,
+      dto,
+    );
   }
 
   @Post('modifier-groups')
@@ -379,6 +455,25 @@ export class MenusController {
     @Body() dto: UpdateModifierOptionDto,
   ): Promise<ModifierOptionResponseDto> {
     return this.updateModifierOptionService.execute(
+      authUser,
+      modifierOptionId,
+      dto,
+    );
+  }
+
+  @Patch('modifier-options/:modifierOptionId/availability')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Marca una opcion de modificador como agotada o la reactiva. ADMIN, SUPERVISOR, CASHIER, KITCHEN y BAR.',
+  })
+  updateModifierOptionAvailability(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+    @Body() dto: UpdateAvailabilityDto,
+  ): Promise<ModifierOptionResponseDto> {
+    return this.updateModifierOptionAvailabilityService.execute(
       authUser,
       modifierOptionId,
       dto,
@@ -461,6 +556,26 @@ export class MenusController {
     );
   }
 
+  @Delete('items/:menuItemId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traduccion de un item para el locale indicado, sobre una carta draft.',
+  })
+  deleteMenuItemTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+    @Param('locale') locale: string,
+  ): Promise<void> {
+    return this.deleteMenuItemTranslationService.execute(
+      authUser,
+      menuItemId,
+      locale,
+    );
+  }
+
   @Post('items/:menuItemId/media')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -505,6 +620,20 @@ export class MenusController {
     return this.reorderMenuItemsService.execute(authUser, menuCategoryId, dto);
   }
 
+  @Get(':menuId/publish-check')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Revisa una carta draft antes de publicarla: errores que bloquean y avisos que no.',
+  })
+  checkMenuPublish(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuId', ParseUUIDPipe) menuId: string,
+  ): Promise<MenuPublishCheckResponseDto> {
+    return this.publishMenuService.check(authUser, menuId);
+  }
+
   @Post(':menuId/publish')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
@@ -546,6 +675,76 @@ export class MenusController {
     @Body() dto: UpdateMenuDto,
   ): Promise<MenuListItemResponseDto> {
     return this.updateMenuService.execute(authUser, menuId, dto);
+  }
+
+  @Delete('categories/:menuCategoryId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina una categoria de una carta draft. Con productos exige cascade=true; con subcategorias responde 409.',
+  })
+  deleteMenuCategory(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
+    @Query() query: DeleteMenuCategoryQueryDto,
+  ): Promise<void> {
+    return this.deleteMenuCategoryService.execute(
+      authUser,
+      menuCategoryId,
+      query,
+    );
+  }
+
+  @Delete('items/:menuItemId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina un item de una carta draft con su imagen, traducciones y grupos asociados.',
+  })
+  deleteMenuItem(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
+  ): Promise<void> {
+    return this.deleteMenuItemService.execute(authUser, menuItemId);
+  }
+
+  @Delete('modifier-groups/:modifierGroupId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina un grupo de modificadores con sus opciones y sub-grupos. Si esta asociado a productos responde 409 MODIFIER_GROUP_IN_USE; detach=true lo quita de cartas no publicadas.',
+  })
+  deleteModifierGroup(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierGroupId', ParseUUIDPipe) modifierGroupId: string,
+    @Query() query: DeleteModifierGroupQueryDto,
+  ): Promise<void> {
+    return this.deleteModifierGroupService.execute(
+      authUser,
+      modifierGroupId,
+      query,
+    );
+  }
+
+  @Delete('modifier-options/:modifierOptionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina una opcion de modificador con sus sub-grupos. Responde 409 MODIFIER_OPTION_REQUIRED si dejaria sin opciones un grupo obligatorio de la carta publicada.',
+  })
+  deleteModifierOption(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+  ): Promise<void> {
+    return this.deleteModifierOptionService.execute(authUser, modifierOptionId);
   }
 
   @Delete(':menuId')

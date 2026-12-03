@@ -198,6 +198,68 @@ describe('GetPublishedMenuByQrService', () => {
     expect(result.restaurantName).toBe('Sazono Bistro');
   });
 
+  it('only loads available items whose preparation station is active', async () => {
+    await service.execute('qr-token');
+
+    const args = menuFindUniqueOrThrowMock.mock.calls[0][0] as {
+      include: {
+        categories: {
+          include: { items: { where: Record<string, unknown> } };
+        };
+      };
+    };
+
+    expect(args.include.categories.include.items.where).toEqual({
+      isAvailable: true,
+      preparationStation: { status: 'ACTIVE' },
+    });
+  });
+
+  it('does not load the preparation station and exposes only the public allow-list', async () => {
+    const result = await service.execute('qr-token');
+
+    const args = menuFindUniqueOrThrowMock.mock.calls[0][0] as {
+      include: {
+        categories: {
+          include: { items: { include: Record<string, unknown> } };
+        };
+      };
+    };
+    expect(args.include.categories.include.items.include).not.toHaveProperty(
+      'preparationStation',
+    );
+
+    expect(Object.keys(result).sort()).toEqual([
+      'branchName',
+      'categories',
+      'defaultLanguage',
+      'menuId',
+      'name',
+      'qrOrderingEnabled',
+      'restaurantName',
+      'table',
+    ]);
+    expect(Object.keys(result.categories[0]).sort()).toEqual([
+      'items',
+      'menuCategoryId',
+      'name',
+      'parentId',
+      'sortOrder',
+      'status',
+    ]);
+    expect(Object.keys(result.categories[0].items[0]).sort()).toEqual([
+      'description',
+      'imageUrl',
+      'isAvailable',
+      'itemType',
+      'menuItemId',
+      'modifierGroups',
+      'name',
+      'price',
+      'sortOrder',
+    ]);
+  });
+
   it('skips the translations query when the requested locale matches the default language', async () => {
     const result = await service.execute('qr-token', 'es');
 
@@ -232,8 +294,6 @@ describe('GetPublishedMenuByQrService', () => {
     expect(result.categories[0].name).toBe('Mains');
     expect(result.categories[0].items[0].name).toBe('Beef stir-fry');
     expect(result.categories[0].items[0].description).toBe('With fries.');
-    expect(result.categories[0].translations).toEqual([]);
-    expect(result.categories[0].items[0].translations).toEqual([]);
   });
 
   it('falls back to the original content when no translation exists for that locale', async () => {
