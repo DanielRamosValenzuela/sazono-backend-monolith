@@ -52,12 +52,14 @@ function ticketRow(overrides: Fake = {}): Fake {
 
 function makeTx(options: {
   ticket?: Fake | null;
+  tickets?: Fake[];
   printers?: Fake[];
   failOn?: string;
 }) {
   const counters = new Map<string, number>();
   const calls: string[] = [];
   const created: Fake[] = [];
+  const inFlight = { current: 0, max: 0 };
   let lock: Promise<unknown> = Promise.resolve();
 
   const tx: Fake = {
@@ -73,6 +75,8 @@ function makeTx(options: {
     }),
     $queryRaw: jest.fn(
       (_strings: TemplateStringsArray, stationId: string, date: string) => {
+        inFlight.current += 1;
+        inFlight.max = Math.max(inFlight.max, inFlight.current);
         const run = lock.then(async () => {
           await new Promise((resolve) =>
             setTimeout(resolve, Math.random() * 3),
@@ -80,6 +84,7 @@ function makeTx(options: {
           const key = `${stationId}:${date}`;
           const next = (counters.get(key) ?? 0) + 1;
           counters.set(key, next);
+          inFlight.current -= 1;
 
           return [{ last_seq: next }];
         });
@@ -93,9 +98,7 @@ function makeTx(options: {
       findMany: jest.fn((args?: { where?: { id?: { in?: string[] } } }) =>
         Promise.resolve(
           args?.where?.id?.in
-            ? options.ticket
-              ? [options.ticket]
-              : []
+            ? (options.tickets ?? (options.ticket ? [options.ticket] : []))
             : [{ id: 'st-1', branchId: 'br-1' }],
         ),
       ),
@@ -125,6 +128,7 @@ function makeTx(options: {
     calls,
     created,
     counters,
+    inFlight,
   };
 }
 
@@ -307,6 +311,32 @@ describe('enqueueStationTicketPrint', () => {
 
     expect(fake.stationTicket.update).toHaveBeenCalled();
     expect(created).toHaveLength(0);
+  });
+
+  it('numbers several tickets in order, one counter query at a time on the transaction', async () => {
+    const { tx, fake, inFlight } = makeTx({
+      tickets: [
+        ticketRow({ id: 'st-1' }),
+        ticketRow({ id: 'st-2' }),
+        ticketRow({ id: 'st-3' }),
+      ],
+      printers: [printer('p-1')],
+    });
+
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1', 'st-2', 'st-3']);
+
+    expect(inFlight.max).toBe(1);
+    expect(
+      fake.stationTicket.update.mock.calls.map(
+        (
+          call: [{ where: { id: string }; data: { displayNumber: string } }],
+        ) => [call[0].where.id, call[0].data.displayNumber],
+      ),
+    ).toEqual([
+      ['st-1', '#01-001'],
+      ['st-2', '#01-002'],
+      ['st-3', '#01-003'],
+    ]);
   });
 
   it('does not renumber a ticket that already has a number', async () => {

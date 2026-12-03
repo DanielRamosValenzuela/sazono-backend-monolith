@@ -204,35 +204,45 @@ export async function enqueueStationTicketPrintsUnsafe(
     );
   }
 
-  const numbers = await Promise.all(
-    tickets.map(async (ticket) => {
-      const printCode = codes.get(ticket.preparationStationId);
+  const numbers: {
+    ticket: LoadedStationTicket;
+    displayNumber: string | null;
+    dateKey: string | null;
+  }[] = [];
 
-      if (ticket.displayNumber || !printCode) {
-        return { ticket, displayNumber: ticket.displayNumber, dateKey: null };
-      }
+  for (const ticket of tickets) {
+    const printCode = codes.get(ticket.preparationStationId);
 
-      const startHour =
-        ticket.branch.settings?.businessDayStartHour ??
-        DEFAULT_BUSINESS_DAY_START_HOUR;
-      const dateKey = businessDateKey(
-        ticket.sentAt ?? ticket.createdAt,
-        ticketTimezone(ticket),
-        startHour,
-      );
-      const seq = await allocateTicketSeq(
-        tx,
-        ticket.preparationStationId,
-        dateKey,
-      );
-
-      return {
+    if (ticket.displayNumber || !printCode) {
+      numbers.push({
         ticket,
-        displayNumber: formatDisplayNumber(printCode, seq),
-        dateKey,
-      };
-    }),
-  );
+        displayNumber: ticket.displayNumber,
+        dateKey: null,
+      });
+      continue;
+    }
+
+    const startHour =
+      ticket.branch.settings?.businessDayStartHour ??
+      DEFAULT_BUSINESS_DAY_START_HOUR;
+    const dateKey = businessDateKey(
+      ticket.sentAt ?? ticket.createdAt,
+      ticketTimezone(ticket),
+      startHour,
+    );
+    const seq = await allocateTicketSeq(
+      tx,
+      ticket.preparationStationId,
+      dateKey,
+    );
+
+    numbers.push({
+      ticket,
+      displayNumber: formatDisplayNumber(printCode, seq),
+      dateKey,
+    });
+  }
+
   const jobs: Prisma.PrintJobCreateManyInput[] = [];
 
   for (const { ticket, displayNumber, dateKey } of numbers) {

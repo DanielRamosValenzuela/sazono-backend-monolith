@@ -496,18 +496,16 @@ export class CashSessionsService {
     branchId: string,
     sessionId: string,
   ): Promise<CashSessionWarnings> {
-    const [openBills, partialBillsCollectedInSession] = await Promise.all([
-      tx.bill.count({
-        where: { branchId, status: { in: OPEN_BILL_STATUSES } },
-      }),
-      tx.bill.count({
-        where: {
-          branchId,
-          status: BillStatus.PARTIALLY_PAID,
-          payments: { some: { cashSessionId: sessionId } },
-        },
-      }),
-    ]);
+    const openBills = await tx.bill.count({
+      where: { branchId, status: { in: OPEN_BILL_STATUSES } },
+    });
+    const partialBillsCollectedInSession = await tx.bill.count({
+      where: {
+        branchId,
+        status: BillStatus.PARTIALLY_PAID,
+        payments: { some: { cashSessionId: sessionId } },
+      },
+    });
 
     return { openBills, partialBillsCollectedInSession };
   }
