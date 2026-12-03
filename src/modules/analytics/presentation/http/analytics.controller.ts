@@ -45,6 +45,7 @@ export class AnalyticsController {
   ): Promise<BranchSummaryResponseDto> {
     return this.getBranchSummaryService.execute(authUser, branchId, query);
   }
+
   @Get('branches/:branchId/attention')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)

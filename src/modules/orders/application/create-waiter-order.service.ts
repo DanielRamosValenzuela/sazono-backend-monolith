@@ -225,6 +225,7 @@ export class CreateWaiterOrderService {
 
     return mapOrder(order);
   }
+
   private replay(
     existing: Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>,
     dto: CreateWaiterOrderDto,
