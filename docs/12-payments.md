@@ -90,6 +90,33 @@ HTTP no cambiaron con la migracion.
 - un cargo nuevo sobre una sesion ya pagada la devuelve a `OPEN`
 - QR no entra a produccion sin pago aprobado
 
+## Salud de cobros (integridad)
+
+`bills.remaining_amount` es un valor derivado que solo mantiene el codigo de la
+aplicacion. `CheckPaymentIntegrityService` lo contrasta con los pagos y revisa
+otros tres invariantes, solo lectura:
+
+| Codigo | Que detecta |
+| --- | --- |
+| `BILL_REMAINING_MISMATCH` | `remaining_amount <> total_amount - SUM(payments PAID)` |
+| `PAYMENT_REFUND_EXCEEDS_AMOUNT` | `refunded_amount > amount` o `refunded_tip_amount > tip_amount` en un pago |
+| `APPROVED_TERMINAL_CHARGE_WITHOUT_PAYMENT` | cobro de terminal `APPROVED` sin `payment_id` (tras 5 min de gracia) |
+| `STALE_PENDING_MANUAL_ATTEMPT` | `payment_attempts` `MANUAL` en `PENDING` por mas de 15 min |
+
+- `GET /api/v1/payments/integrity?days=30` (rol ADMIN, 10 por minuto): devuelve
+  `{ checkedAt, windowDays, ok, findings[{ code, count, sampleIds[] }] }` solo
+  del restaurante del token; `days` va de 1 a 366 y revisa las filas modificadas
+  en esa ventana.
+- `PaymentsMaintenanceScheduler` (cada 6 h, todos los restaurantes, ventana de 2
+  dias) escribe un `error` con el marcador `payment_integrity_violation: <codigo>
+  count=<n> sample=<ids>` por cada invariante violado; una alerta sobre ese texto
+  basta para enterarse.
+- Datos historicos conocidos en QA, anteriores a la ventana y por eso no
+  alertan: las cuentas `3ba28db4-dbd1-483c-bc7c-7034279a0f65` y
+  `69635056-7b78-4d4d-82f7-0678e9a80e12` (total 9000, pagos PAID por 13500, de
+  una carrera de pagos concurrentes de agosto 2026). Las filas financieras son
+  inmutables, no se corrigen.
+
 ## Lo que falta despues
 
 - reembolsos y anulaciones con impacto financiero en ordenes prepagadas
