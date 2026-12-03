@@ -10,6 +10,7 @@ import {
 } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   ArrayUnique,
   IsArray,
@@ -26,6 +27,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { DIETARY_TAGS, type DietaryTag } from '../../../domain/dietary-tags';
 
 const PRICE_PATTERN = /^[0-9]{1,9}$/;
 const PRICE_DELTA_PATTERN = /^-?[0-9]{1,9}$/;
@@ -39,6 +41,23 @@ const MAX_SELECT = 50;
 
 function trimString({ value }: { value: unknown }): unknown {
   return typeof value === 'string' ? value.trim() : value;
+}
+
+function DietaryTagsInput(): PropertyDecorator {
+  return applyDecorators(
+    ApiPropertyOptional({
+      enum: DIETARY_TAGS,
+      isArray: true,
+      maxItems: DIETARY_TAGS.length,
+      description:
+        'Etiquetas dietarias del item. Un arreglo vacio las borra. Sin el campo no cambian.',
+    }),
+    IsOptional(),
+    IsArray(),
+    ArrayMaxSize(DIETARY_TAGS.length),
+    ArrayUnique(),
+    IsIn(DIETARY_TAGS, { each: true }),
+  );
 }
 
 function TrimmedName(maxLength: number): PropertyDecorator {
@@ -340,6 +359,9 @@ class MenuItemSummaryResponseDto {
   @ApiProperty({ nullable: true, required: false })
   imageUrl!: string | null;
 
+  @ApiProperty({ enum: DIETARY_TAGS, isArray: true })
+  dietaryTags!: string[];
+
   @ApiProperty({ type: [TranslationResponseDto] })
   translations!: TranslationResponseDto[];
 
@@ -463,6 +485,9 @@ export class MenuItemResponseDto {
 
   @ApiProperty({ nullable: true, required: false })
   imageUrl!: string | null;
+
+  @ApiProperty({ enum: DIETARY_TAGS, isArray: true })
+  dietaryTags!: string[];
 
   @ApiProperty({ type: PreparationStationSummaryResponseDto })
   preparationStation!: PreparationStationSummaryResponseDto;
@@ -649,6 +674,9 @@ export class QrMenuItemDto {
 
   @ApiProperty({ type: String, nullable: true })
   imageUrl!: string | null;
+
+  @ApiProperty({ enum: DIETARY_TAGS, isArray: true })
+  dietaryTags!: string[];
 
   @ApiProperty({ type: [QrModifierGroupDto] })
   modifierGroups!: QrModifierGroupDto[];
@@ -889,6 +917,9 @@ export class CreateMenuItemDto {
   @IsBoolean()
   isAvailable?: boolean;
 
+  @DietaryTagsInput()
+  dietaryTags?: DietaryTag[];
+
   @ApiPropertyOptional({ example: 0 })
   @IsOptional()
   @Type(() => Number)
@@ -993,6 +1024,9 @@ export class UpdateMenuItemDto {
   @IsOptional()
   @IsBoolean()
   isAvailable?: boolean;
+
+  @DietaryTagsInput()
+  dietaryTags?: DietaryTag[];
 
   @ApiPropertyOptional({ example: 0 })
   @IsOptional()

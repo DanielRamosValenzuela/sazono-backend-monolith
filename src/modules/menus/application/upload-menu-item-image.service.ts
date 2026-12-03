@@ -176,6 +176,7 @@ export class UploadMenuItemImageService {
       isAvailable: updated.isAvailable,
       sortOrder: updated.sortOrder,
       imageUrl: updated.media[0]?.url ?? null,
+      dietaryTags: updated.dietaryTags,
       preparationStation: {
         preparationStationId: updated.preparationStation.id,
         name: updated.preparationStation.name,

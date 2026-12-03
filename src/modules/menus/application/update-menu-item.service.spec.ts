@@ -5,6 +5,7 @@ import {
   PreparationStationType,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { DietaryTag } from '../domain/dietary-tags';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { UpdateMenuItemService } from './update-menu-item.service';
@@ -93,6 +94,52 @@ describe('UpdateMenuItemService', () => {
       data: Record<string, unknown>;
     };
     expect(updateArgs.data).toEqual({ price: '6900', isAvailable: false });
+  });
+
+  it.each<[string, DietaryTag[]]>([
+    ['sets the tags', ['GLUTEN', 'SPICY']],
+    ['clears the tags with an empty array', []],
+  ])('%s and returns them', async (_label, dietaryTags) => {
+    itemFindUniqueMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategory: {
+        id: 'category-1',
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      },
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      branchId: 'branch-1',
+      restaurantId: 'restaurant-1',
+    });
+    itemUpdateMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategoryId: 'category-1',
+      name: 'Pisco Sour',
+      description: null,
+      price: { toString: () => '6900' },
+      sku: null,
+      itemType: 'DRINK',
+      isAvailable: true,
+      dietaryTags,
+      sortOrder: 0,
+      media: [],
+      preparationStation: {
+        id: 'station-1',
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.ACTIVE,
+      },
+      modifierGroups: [],
+    });
+
+    const result = await service.execute(authUser, 'item-1', { dietaryTags });
+
+    const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(updateArgs.data).toEqual({ dietaryTags });
+    expect(result.dietaryTags).toEqual(dietaryTags);
   });
 
   it.each([

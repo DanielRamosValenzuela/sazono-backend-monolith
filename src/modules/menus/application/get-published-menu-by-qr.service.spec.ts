@@ -150,6 +150,7 @@ describe('GetPublishedMenuByQrService', () => {
             sku: null,
             itemType: 'FOOD',
             isAvailable: true,
+            dietaryTags: ['VEGAN', 'SPICY'],
             sortOrder: 0,
             media: [],
             preparationStation: {
@@ -249,6 +250,7 @@ describe('GetPublishedMenuByQrService', () => {
     ]);
     expect(Object.keys(result.categories[0].items[0]).sort()).toEqual([
       'description',
+      'dietaryTags',
       'imageUrl',
       'isAvailable',
       'itemType',
@@ -257,6 +259,15 @@ describe('GetPublishedMenuByQrService', () => {
       'name',
       'price',
       'sortOrder',
+    ]);
+  });
+
+  it('exposes the dietary tags of each item', async () => {
+    const result = await service.execute('qr-token');
+
+    expect(result.categories[0].items[0].dietaryTags).toEqual([
+      'VEGAN',
+      'SPICY',
     ]);
   });
 

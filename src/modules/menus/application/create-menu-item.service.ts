@@ -97,6 +97,7 @@ export class CreateMenuItemService {
         itemType: dto.itemType,
         preparationStationId: dto.preparationStationId,
         isAvailable: dto.isAvailable ?? true,
+        dietaryTags: dto.dietaryTags ?? [],
         sortOrder: nextSortOrder,
       },
       include: {
@@ -115,6 +116,7 @@ export class CreateMenuItemService {
       isAvailable: item.isAvailable,
       sortOrder: item.sortOrder,
       imageUrl: null,
+      dietaryTags: item.dietaryTags,
       preparationStation: {
         preparationStationId: item.preparationStation.id,
         name: item.preparationStation.name,

@@ -282,3 +282,43 @@ describe('delete query flags', () => {
     ).toEqual(['detach']);
   });
 });
+
+describe('menu item dietary tags validation', () => {
+  it('accepts every allowed tag, an empty list and a missing field', async () => {
+    const all = [
+      'GLUTEN',
+      'LACTOSE',
+      'NUTS',
+      'EGG',
+      'SEAFOOD',
+      'VEGETARIAN',
+      'VEGAN',
+      'SPICY',
+    ];
+
+    expect(
+      await errorsOf(CreateMenuItemDto, { ...validItem, dietaryTags: all }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(CreateMenuItemDto, { ...validItem, dietaryTags: [] }),
+    ).toEqual([]);
+    expect(await errorsOf(CreateMenuItemDto, validItem)).toEqual([]);
+    expect(await errorsOf(UpdateMenuItemDto, { dietaryTags: all })).toEqual([]);
+    expect(await errorsOf(UpdateMenuItemDto, { dietaryTags: [] })).toEqual([]);
+  });
+
+  it.each([
+    ['an unknown tag', ['KOSHER']],
+    ['a lowercase tag', ['vegan']],
+    ['duplicates', ['VEGAN', 'VEGAN']],
+    ['more than eight tags', Array.from({ length: 9 }, (_, i) => `T${i}`)],
+    ['a non array value', 'VEGAN'],
+  ])('rejects %s', async (_label, dietaryTags) => {
+    expect(
+      await errorsOf(CreateMenuItemDto, { ...validItem, dietaryTags }),
+    ).toEqual(['dietaryTags']);
+    expect(await errorsOf(UpdateMenuItemDto, { dietaryTags })).toEqual([
+      'dietaryTags',
+    ]);
+  });
+});
