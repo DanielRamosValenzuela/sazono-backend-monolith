@@ -52,6 +52,24 @@ const STAFF_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
 const PAYABLE: BillStatus[] = [BillStatus.OPEN, BillStatus.PARTIALLY_PAID];
 const LIST_LIMIT = 50;
 
+function beforeCursor(filters: {
+  before?: string;
+  beforeId?: string;
+}): Prisma.TerminalChargeWhereInput {
+  const before = new Date(filters.before ?? 0);
+
+  if (!filters.beforeId) {
+    return { createdAt: { lt: before } };
+  }
+
+  return {
+    OR: [
+      { createdAt: { lt: before } },
+      { createdAt: before, id: { lt: filters.beforeId } },
+    ],
+  };
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -288,7 +306,13 @@ export class TerminalChargesService {
   async list(
     authUser: JwtPayload,
     branchId: string,
-    filters: { billId?: string; activeOnly?: boolean },
+    filters: {
+      billId?: string;
+      activeOnly?: boolean;
+      before?: string;
+      beforeId?: string;
+      limit?: number;
+    },
   ): Promise<TerminalChargeResponse[]> {
     await this.branchAccess.ensureAccess(
       authUser,
@@ -302,10 +326,11 @@ export class TerminalChargesService {
         ...(filters.activeOnly
           ? { status: { in: ACTIVE_CHARGE_STATUSES } }
           : {}),
+        ...(filters.before ? { AND: [beforeCursor(filters)] } : {}),
       },
       include: { terminal: true },
-      orderBy: { createdAt: 'desc' },
-      take: LIST_LIMIT,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: filters.limit ?? LIST_LIMIT,
     });
 
     return charges.map(mapTerminalCharge);

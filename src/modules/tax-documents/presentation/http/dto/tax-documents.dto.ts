@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsDateString,
   IsEnum,
   IsInt,
   IsOptional,
@@ -13,6 +14,7 @@ import {
 } from 'class-validator';
 import {
   TaxDocumentStatus,
+  TaxDocumentType,
   TaxProviderAccountStatus,
   TaxProviderEnvironment,
 } from '@prisma/client';
@@ -38,7 +40,50 @@ export class ListTaxDocumentsQueryDto {
   @IsEnum(TaxDocumentStatus)
   status?: TaxDocumentStatus;
 
-  @ApiPropertyOptional({ minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ enum: TaxDocumentType })
+  @IsOptional()
+  @IsEnum(TaxDocumentType)
+  type?: TaxDocumentType;
+
+  @ApiPropertyOptional({ description: 'Folio exacto del documento.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  folio?: number;
+
+  @ApiPropertyOptional({
+    description: 'Instante ISO 8601 inicial (createdAt, inclusivo).',
+  })
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @ApiPropertyOptional({
+    description: 'Instante ISO 8601 final (createdAt, inclusivo).',
+  })
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cursor: createdAt del ultimo documento recibido. Se usa junto con beforeId.',
+  })
+  @IsOptional()
+  @IsDateString()
+  before?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Cursor: id del ultimo documento recibido.',
+  })
+  @IsOptional()
+  @IsUUID()
+  beforeId?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 50 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

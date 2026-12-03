@@ -16,6 +16,13 @@ const MISSING_BATCH = 50;
 const MISSING_SCAN = MISSING_BATCH * 4;
 const OFFLINE_ALERT_AFTER_MS = 2 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPIRE_BATCH = 500;
+const EXPIRED_MESSAGE =
+  '[EXPIRED_NO_CONSUMER] Nadie pudo imprimir este trabajo.';
+const RECOVERY_WINDOW_MS = DAY_MS;
+const UNPAIRED_DEVICE_RETENTION_DAYS = 30;
+const EXPIRED_CODE_RETENTION_DAYS = 7;
+const EPOCH = new Date(0);
 const DEVICE_TRANSPORTS: PrinterTransport[] = [
   PrinterTransport.APP_BRIDGE,
   PrinterTransport.BROWSER,
@@ -27,8 +34,11 @@ export type ReconcileResult = {
   released: number;
   failedStuck: number;
   markedOffline: number;
+  expired: number;
   alerted: number;
+  recovered: number;
   purged: number;
+  purgedDevices: number;
 };
 
 @Injectable()
@@ -45,10 +55,22 @@ export class PrintReconcilerService {
     const created = await this.createMissingJobs(now);
     const stuck = await this.releaseStuckClaims(now);
     const markedOffline = await this.markSilentDevicesOffline(now);
+    const expired = await this.expireStalePending(now);
     const alerted = await this.alertOfflinePrinters(now);
+    const recovered = await this.notifyRecoveredPrinters(now);
     const purged = await this.purgeOld(now);
+    const purgedDevices = await this.purgeDevices(now);
 
-    return { created, ...stuck, markedOffline, alerted, purged };
+    return {
+      created,
+      ...stuck,
+      markedOffline,
+      expired,
+      alerted,
+      recovered,
+      purged,
+      purgedDevices,
+    };
   }
 
   async createMissingJobs(now: Date): Promise<number> {
@@ -201,6 +223,94 @@ export class PrintReconcilerService {
     return result.count;
   }
 
+  async expireStalePending(now: Date): Promise<number> {
+    const tests = await this.prisma.printJob.updateMany({
+      where: {
+        status: PrintJobStatus.PENDING,
+        kind: PrintJobKind.TEST,
+        nextAttemptAt: {
+          lt: new Date(
+            now.getTime() - this.config.testPendingMaxMinutes * 60_000,
+          ),
+        },
+      },
+      data: {
+        status: PrintJobStatus.CANCELLED,
+        leaseUntil: null,
+        lastError: EXPIRED_MESSAGE,
+      },
+    });
+    const stale = await this.prisma.printJob.findMany({
+      where: {
+        status: PrintJobStatus.PENDING,
+        kind: { in: [PrintJobKind.COMANDA, PrintJobKind.VOID] },
+        nextAttemptAt: {
+          lt: new Date(now.getTime() - this.config.pendingMaxMinutes * 60_000),
+        },
+      },
+      include: {
+        printer: { select: { name: true } },
+        branch: { select: { restaurantId: true } },
+      },
+      orderBy: { nextAttemptAt: 'asc' },
+      take: EXPIRE_BATCH,
+    });
+    const byPrinter = new Map<string, typeof stale>();
+
+    for (const job of stale) {
+      byPrinter.set(job.printerId, [
+        ...(byPrinter.get(job.printerId) ?? []),
+        job,
+      ]);
+    }
+
+    let expired = tests.count;
+
+    for (const jobs of byPrinter.values()) {
+      const marked = await this.prisma.printJob.updateMany({
+        where: {
+          id: { in: jobs.map((job) => job.id) },
+          status: PrintJobStatus.PENDING,
+        },
+        data: {
+          status: PrintJobStatus.FAILED,
+          leaseUntil: null,
+          lastError: EXPIRED_MESSAGE,
+        },
+      });
+
+      if (marked.count === 0) {
+        continue;
+      }
+
+      expired += marked.count;
+
+      const [first] = jobs;
+      const number = (
+        first.document as { header?: { number?: unknown } } | null
+      )?.header?.number;
+
+      await this.alerts.jobFailed(
+        {
+          restaurantId: first.branch.restaurantId,
+          branchId: first.branchId,
+          entityType: 'PrintJob',
+          entityId: first.id,
+        },
+        {
+          printerName: first.printer.name,
+          code: 'EXPIRED_NO_CONSUMER',
+          displayNumber:
+            jobs.length === 1 && typeof number === 'string'
+              ? number
+              : undefined,
+        },
+      );
+    }
+
+    return expired;
+  }
+
   async alertOfflinePrinters(now: Date): Promise<number> {
     const printers = await this.prisma.printer.findMany({
       where: {
@@ -217,10 +327,25 @@ export class PrintReconcilerService {
       },
       include: { branch: { select: { restaurantId: true } } },
     });
+
+    if (printers.length === 0) {
+      return 0;
+    }
+
+    const lastAlert = await this.lastAuditAt(
+      'PRINTER_OFFLINE',
+      printers.map((printer) => printer.id),
+    );
     let alerted = 0;
 
     for (const printer of printers) {
-      const sent = await this.alerts.printerOffline(
+      const alertedAt = lastAlert.get(printer.id);
+
+      if (alertedAt && alertedAt > (printer.lastSeenAt ?? EPOCH)) {
+        continue;
+      }
+
+      await this.alerts.printerOffline(
         {
           restaurantId: printer.branch.restaurantId,
           branchId: printer.branchId,
@@ -229,13 +354,60 @@ export class PrintReconcilerService {
         },
         { printerName: printer.name, lastError: printer.lastError },
       );
-
-      if (sent) {
-        alerted += 1;
-      }
+      alerted += 1;
     }
 
     return alerted;
+  }
+
+  async notifyRecoveredPrinters(now: Date): Promise<number> {
+    const since = new Date(now.getTime() - RECOVERY_WINDOW_MS);
+    const offlineAt = await this.lastAuditAt('PRINTER_OFFLINE', null, since);
+
+    if (offlineAt.size === 0) {
+      return 0;
+    }
+
+    const printers = await this.prisma.printer.findMany({
+      where: {
+        id: { in: [...offlineAt.keys()] },
+        active: true,
+        status: PrinterStatus.ONLINE,
+      },
+      include: { branch: { select: { restaurantId: true } } },
+    });
+
+    if (printers.length === 0) {
+      return 0;
+    }
+
+    const onlineAt = await this.lastAuditAt(
+      'PRINTER_ONLINE',
+      printers.map((printer) => printer.id),
+      since,
+    );
+    let recovered = 0;
+
+    for (const printer of printers) {
+      const recoveredAt = onlineAt.get(printer.id);
+
+      if (recoveredAt && recoveredAt >= (offlineAt.get(printer.id) ?? EPOCH)) {
+        continue;
+      }
+
+      await this.alerts.printerRecovered(
+        {
+          restaurantId: printer.branch.restaurantId,
+          branchId: printer.branchId,
+          entityType: 'Printer',
+          entityId: printer.id,
+        },
+        { printerName: printer.name },
+      );
+      recovered += 1;
+    }
+
+    return recovered;
   }
 
   async purgeOld(now: Date): Promise<number> {
@@ -262,5 +434,57 @@ export class PrintReconcilerService {
     });
 
     return done.count + failed.count;
+  }
+
+  async purgeDevices(now: Date): Promise<number> {
+    const result = await this.prisma.printDevice.deleteMany({
+      where: {
+        tokenHash: null,
+        lastSeenAt: null,
+        OR: [
+          {
+            active: false,
+            updatedAt: {
+              lt: new Date(
+                now.getTime() - UNPAIRED_DEVICE_RETENTION_DAYS * DAY_MS,
+              ),
+            },
+          },
+          {
+            active: true,
+            pairingExpiresAt: {
+              lt: new Date(
+                now.getTime() - EXPIRED_CODE_RETENTION_DAYS * DAY_MS,
+              ),
+            },
+          },
+        ],
+      },
+    });
+
+    return result.count;
+  }
+
+  private async lastAuditAt(
+    action: string,
+    entityIds: string[] | null,
+    since?: Date,
+  ): Promise<Map<string, Date>> {
+    const rows = await this.prisma.auditLog.groupBy({
+      by: ['entityId'],
+      where: {
+        entityType: 'Printer',
+        action,
+        ...(entityIds ? { entityId: { in: entityIds } } : {}),
+        ...(since ? { createdAt: { gte: since } } : {}),
+      },
+      _max: { createdAt: true },
+    });
+
+    return new Map(
+      rows.flatMap((row) =>
+        row._max.createdAt ? [[row.entityId, row._max.createdAt] as const] : [],
+      ),
+    );
   }
 }

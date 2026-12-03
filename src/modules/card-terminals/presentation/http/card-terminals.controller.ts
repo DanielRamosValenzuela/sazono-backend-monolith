@@ -30,6 +30,7 @@ import { TerminalChargesService } from '../../application/terminal-charges.servi
 import {
   CreateCardTerminalDto,
   CreateTerminalChargeDto,
+  ListTerminalChargesQueryDto,
   ResolveTerminalChargeDto,
   UpdateCardTerminalDto,
 } from './dto/card-terminals.dto';
@@ -141,20 +142,21 @@ export class TerminalChargesController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lista cobros de terminal (los 50 mas recientes).' })
+  @ApiOperation({
+    summary:
+      'Lista cobros de terminal, los mas recientes primero (50 por defecto, max 100). Paginacion por cursor: pasa createdAt e id del ultimo cobro recibido como before y beforeId.',
+  })
   list(
     @CurrentAuthUser() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
-    @Query('billId') billId?: string,
-    @Query('active') active?: string,
+    @Query() query: ListTerminalChargesQueryDto,
   ) {
-    if (billId !== undefined && !/^[0-9a-f-]{36}$/i.test(billId)) {
-      throw new BadRequestException('billId no es valido.');
-    }
-
     return this.charges.list(user, branchId, {
-      billId,
-      activeOnly: active === 'true',
+      billId: query.billId,
+      activeOnly: query.active === 'true',
+      before: query.before,
+      beforeId: query.beforeId,
+      limit: query.limit,
     });
   }
 

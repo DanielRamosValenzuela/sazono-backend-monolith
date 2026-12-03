@@ -14,7 +14,10 @@ de la cuenta de Apple Developer Program. Este doc cubre el lado backend; ver doc
 `StaffDeviceToken` (`staff_device_tokens`): `staffUserId` (FK a `StaffUser`,
 `onDelete: Cascade`), `fcmToken`, `platform` (`'android' | 'ios' | 'web'`),
 `createdAt`, `lastSeenAt`. `@@unique([staffUserId, fcmToken])` — un mismo
-dispositivo puede re-registrarse (upsert) sin duplicar filas.
+dispositivo puede re-registrarse (upsert) sin duplicar filas. Un token pertenece a un
+solo usuario a la vez: al registrarlo, `RegisterDeviceTokenService` borra las filas del
+mismo `fcmToken` de otros usuarios (dispositivo compartido) y conserva como máximo los
+10 tokens más recientes por usuario. El DTO exige `fcmToken` de 20 a 4096 caracteres.
 
 ### Módulo nuevo `src/modules/notifications/`
 
@@ -29,6 +32,8 @@ dispositivo puede re-registrarse (upsert) sin duplicar filas.
   `fcmToken` de esos usuarios y llama `messaging().sendEachForMulticast(...)`; si
   `!isEnabled` o no hay tokens, `return` (no-op). Limpia automáticamente los tokens
   que Firebase reporta como `messaging/registration-token-not-registered`.
+  El envío se parte en lotes de 500 tokens (límite de `sendEachForMulticast`); un lote
+  que falla se registra en el log y no impide limpiar los tokens inválidos de los demás.
   `notifyBranchRoles(branchId, roles, payload)` es un atajo que resuelve
   `staffUserId`s vía `StaffUserBranchRole` (`status: ACTIVE`, rol en la lista).
 - `DeviceTokensController`: `POST`/`DELETE /notifications/device-tokens`

@@ -48,6 +48,18 @@ export class PrintingAdminController {
     private readonly devices: PrintDevicesService,
   ) {}
 
+  @Get('capabilities')
+  @ApiOperation({
+    summary:
+      'Capacidades de impresión del servidor (por ejemplo red directa TCP). ADMIN y SUPERVISOR.',
+  })
+  capabilities(
+    @CurrentAuthUser() user: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.printers.capabilities(user, branchId);
+  }
+
   @Get('printers')
   @ApiOperation({ summary: 'Lista las impresoras. ADMIN y SUPERVISOR.' })
   listPrinters(
@@ -294,7 +306,8 @@ export class PrintingAdminController {
   @Delete('devices/:deviceId')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
-    summary: 'Revoca el dispositivo: su token deja de funcionar. ADMIN.',
+    summary:
+      'Revoca el dispositivo (su token deja de funcionar); si ya estaba revocado, lo elimina. ADMIN.',
   })
   revokeDevice(
     @CurrentAuthUser() user: JwtPayload,

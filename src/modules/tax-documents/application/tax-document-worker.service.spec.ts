@@ -1,6 +1,12 @@
-import { Prisma, TaxDocumentStatus, TaxDocumentType } from '@prisma/client';
+import {
+  Prisma,
+  Role,
+  TaxDocumentStatus,
+  TaxDocumentType,
+} from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { PushNotificationService } from '../../notifications/application/push-notification.service';
 import {
   buildBoletaSnapshot,
   buildCreditNoteSnapshot,
@@ -107,6 +113,7 @@ function build(
     credentials?: boolean;
     maxAttempts?: number;
     markIssuedError?: Error;
+    replacement?: { id: string } | null;
   } = {},
 ) {
   let updateManyCalls = 0;
@@ -118,6 +125,7 @@ function build(
     taxDocument: {
       findUnique: jest.fn().mockResolvedValue(document),
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(options.replacement ?? null),
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn(() => {
         updateManyCalls += 1;
@@ -149,6 +157,7 @@ function build(
   };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const refundSync = { markIssued: jest.fn().mockResolvedValue(undefined) };
+  const push = { notifyBranchRoles: jest.fn().mockResolvedValue(undefined) };
   const config = {
     batchSize: 10,
     leaseSeconds: 120,
@@ -162,12 +171,15 @@ function build(
     audit as unknown as AuditService,
     refundSync as unknown as RefundCreditNoteSync,
     provider as unknown as TaxDocumentProviderPort,
+    push as unknown as PushNotificationService,
   );
 
-  return { service, prisma, provider, accounts, audit, refundSync };
+  return { service, prisma, provider, accounts, audit, refundSync, push };
 }
 
 type Call = { where: Record<string, unknown>; data: Record<string, unknown> };
+const firstUpdate = (ctx: ReturnType<typeof build>) =>
+  (ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [Call][])[0][0];
 const lastUpdate = (ctx: ReturnType<typeof build>) => {
   const calls = ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [
     Call,
@@ -279,7 +291,7 @@ describe('TaxDocumentWorkerService', () => {
           providerStatus: 'Emitido',
         }),
       });
-      expect(lastUpdate(ctx).data).toMatchObject({
+      expect(firstUpdate(ctx).data).toMatchObject({
         status: TaxDocumentStatus.ISSUED,
         folio: 734085,
         attempts: 1,
@@ -292,6 +304,33 @@ describe('TaxDocumentWorkerService', () => {
         expect.objectContaining({ action: 'TAX_DOCUMENT_ISSUED' }),
       );
       expect(ctx.refundSync.markIssued).not.toHaveBeenCalled();
+    });
+
+    it('requeues only the credit notes rejected because their boleta was not issued yet when the boleta issues', async () => {
+      const ctx = build(doc());
+
+      await ctx.service.processOne('td-1');
+
+      const calls = ctx.prisma.taxDocument.updateMany.mock.calls as unknown as [
+        Call,
+      ][];
+
+      expect(calls).toHaveLength(2);
+      expect(calls[1][0]).toEqual({
+        where: {
+          referenceDocumentId: 'td-1',
+          type: TaxDocumentType.NOTA_CREDITO,
+          status: TaxDocumentStatus.REJECTED,
+          providerDocId: null,
+          lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+        },
+        data: {
+          status: TaxDocumentStatus.PENDING,
+          attempts: 0,
+          nextAttemptAt: NOW,
+          lastError: null,
+        },
+      });
     });
 
     it('syncs the refund credit note status when a credit note is issued', async () => {
@@ -324,6 +363,7 @@ describe('TaxDocumentWorkerService', () => {
         122605,
         expect.anything(),
       );
+      expect(ctx.prisma.taxDocument.updateMany).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -362,11 +402,14 @@ describe('TaxDocumentWorkerService', () => {
       );
     });
 
-    it('stays PENDING without next attempt once the max attempts are used', async () => {
-      const ctx = build(doc({ attempts: 7 }), {
-        emit: failure(true),
-        maxAttempts: 8,
-      });
+    it('stays PENDING without next attempt once the max attempts are used past the automatic horizon', async () => {
+      const ctx = build(
+        doc({
+          attempts: 7,
+          createdAt: new Date(NOW.getTime() - 19 * 3_600_000),
+        }),
+        { emit: failure(true), maxAttempts: 8 },
+      );
 
       await ctx.service.processOne('td-1');
 
@@ -378,6 +421,80 @@ describe('TaxDocumentWorkerService', () => {
         null,
         expect.objectContaining({ action: 'TAX_DOCUMENT_NEEDS_MANUAL_RETRY' }),
       );
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledTimes(1);
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledWith(
+        'br',
+        [Role.ADMIN],
+        expect.objectContaining({
+          title: 'Boleta sin emitir',
+          data: { type: 'TAX_DOCUMENT_STUCK', documentId: 'td-1' },
+        }),
+      );
+    });
+
+    it('keeps retrying hourly after the fast attempts while the document is young', async () => {
+      const ctx = build(doc({ attempts: 7 }), {
+        emit: failure(true),
+        maxAttempts: 8,
+      });
+
+      await ctx.service.processOne('td-1');
+
+      const update = lastUpdate(ctx);
+      expect(update.data.attempts).toBe(8);
+      expect((update.data.nextAttemptAt as Date).toISOString()).toBe(
+        '2026-11-19T16:00:00.000Z',
+      );
+      expect(ctx.audit.record).not.toHaveBeenCalled();
+      expect(ctx.push.notifyBranchRoles).not.toHaveBeenCalled();
+    });
+
+    it('alerts once per branch per hour and survives a failing push', async () => {
+      const old = new Date(NOW.getTime() - 19 * 3_600_000);
+      const ctx = build(doc({ attempts: 7, createdAt: old }), {
+        emit: failure(true),
+        maxAttempts: 8,
+      });
+
+      await ctx.service.processOne('td-1');
+      await ctx.service.processOne('td-1');
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledTimes(1);
+
+      jest.setSystemTime(new Date(NOW.getTime() + 61 * 60_000));
+      ctx.push.notifyBranchRoles.mockRejectedValueOnce(new Error('fcm down'));
+      await expect(ctx.service.processOne('td-1')).resolves.toBeUndefined();
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not burn attempts while the restaurant has no active account', async () => {
+      const ctx = build(doc({ attempts: 3 }), { credentials: false });
+
+      await ctx.service.processOne('td-1');
+
+      const update = lastUpdate(ctx);
+      expect(update.data.attempts).toBe(3);
+      expect((update.data.nextAttemptAt as Date).toISOString()).toBe(
+        '2026-11-19T15:05:00.000Z',
+      );
+      expect(ctx.push.notifyBranchRoles).not.toHaveBeenCalled();
+    });
+
+    it('stops waiting for an account after the automatic horizon and alerts', async () => {
+      const ctx = build(
+        doc({
+          attempts: 3,
+          createdAt: new Date(NOW.getTime() - 19 * 3_600_000),
+        }),
+        { credentials: false },
+      );
+
+      await ctx.service.processOne('td-1');
+
+      expect(lastUpdate(ctx).data).toMatchObject({
+        attempts: 3,
+        nextAttemptAt: null,
+      });
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledTimes(1);
     });
 
     it('records the account error on auth failures and keeps retrying', async () => {
@@ -434,6 +551,7 @@ describe('TaxDocumentWorkerService', () => {
         null,
         expect.objectContaining({ action: 'TAX_DOCUMENT_NEEDS_MANUAL_RETRY' }),
       );
+      expect(ctx.push.notifyBranchRoles).toHaveBeenCalledTimes(1);
     });
 
     it('still polls the status of an old document that already has a token', async () => {
@@ -550,7 +668,7 @@ describe('TaxDocumentWorkerService', () => {
       expect(ctx.provider.getStatus).toHaveBeenCalledWith(
         expect.objectContaining({ token: 'tok1' }),
       );
-      expect(lastUpdate(ctx).data).toMatchObject({
+      expect(firstUpdate(ctx).data).toMatchObject({
         status: TaxDocumentStatus.ISSUED,
         folio: 734085,
         attempts: 2,
@@ -605,6 +723,59 @@ describe('TaxDocumentWorkerService', () => {
           folio: null,
           requestSnapshot: boletaSnapshot,
         }),
+      );
+
+      await ctx.service.processOne('td-nc');
+
+      expect(ctx.provider.emit).not.toHaveBeenCalled();
+      expect(lastUpdate(ctx).data).toMatchObject({
+        status: TaxDocumentStatus.REJECTED,
+      });
+      expect(lastUpdate(ctx).data.lastError).toContain('REFERENCE_NOT_ISSUED');
+    });
+
+    it('moves a credit note to the replacement boleta when its boleta was voided and reissued', async () => {
+      const ctx = build(
+        credit({
+          id: 'td-boleta',
+          status: TaxDocumentStatus.VOIDED,
+          folio: null,
+          requestSnapshot: boletaSnapshot,
+        }),
+        { replacement: { id: 'td-boleta-2' } },
+      );
+
+      await ctx.service.processOne('td-nc');
+
+      expect(ctx.prisma.taxDocument.findFirst).toHaveBeenCalledWith({
+        where: {
+          billId: 'bill-1',
+          type: TaxDocumentType.BOLETA_AFECTA,
+          status: {
+            in: [TaxDocumentStatus.PENDING, TaxDocumentStatus.ISSUED],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+      expect(ctx.prisma.taxDocument.updateMany).toHaveBeenCalledTimes(1);
+      expect(firstUpdate(ctx)).toEqual({
+        where: { id: 'td-nc', status: TaxDocumentStatus.PENDING },
+        data: { referenceDocumentId: 'td-boleta-2', nextAttemptAt: NOW },
+      });
+      expect(ctx.provider.emit).not.toHaveBeenCalled();
+      expect(ctx.audit.record).not.toHaveBeenCalled();
+    });
+
+    it('still rejects a credit note whose voided boleta has no replacement', async () => {
+      const ctx = build(
+        credit({
+          id: 'td-boleta',
+          status: TaxDocumentStatus.VOIDED,
+          folio: null,
+          requestSnapshot: boletaSnapshot,
+        }),
+        { replacement: null },
       );
 
       await ctx.service.processOne('td-nc');

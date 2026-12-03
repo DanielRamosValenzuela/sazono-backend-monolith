@@ -68,6 +68,7 @@ function build(
       findUnique: jest.fn().mockResolvedValue(document),
       findUniqueOrThrow: jest.fn().mockResolvedValue(document),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(0),
     },
   };
   const branchAccess = {
@@ -138,6 +139,76 @@ describe('TaxDocumentsService.list', () => {
       netAmount: '8403',
       lastError: '[NETWORK] timeout',
     });
+  });
+
+  it('orders newest first with the id as tie-break and keeps the old defaults when no filter is sent', async () => {
+    const ctx = build(row());
+
+    await ctx.service.list(authUser, 'br-1', {});
+
+    expect(ctx.prisma.taxDocument.findMany).toHaveBeenCalledWith({
+      where: { restaurantId: 'rest-1', branchId: 'br-1' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+    });
+  });
+
+  it('filters by type, folio and creation range and honours the page size', async () => {
+    const ctx = build(row());
+
+    await ctx.service.list(authUser, 'br-1', {
+      type: TaxDocumentType.NOTA_CREDITO,
+      folio: 734085,
+      from: '2026-11-01T03:00:00.000Z',
+      to: '2026-12-01T02:59:59.999Z',
+      limit: 25,
+    });
+
+    expect(ctx.prisma.taxDocument.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          restaurantId: 'rest-1',
+          branchId: 'br-1',
+          type: TaxDocumentType.NOTA_CREDITO,
+          folio: 734085,
+          createdAt: {
+            gte: new Date('2026-11-01T03:00:00.000Z'),
+            lte: new Date('2026-12-01T02:59:59.999Z'),
+          },
+        },
+        take: 25,
+      }),
+    );
+  });
+
+  it('pages with a (createdAt, id) keyset so documents created in the same instant are not skipped', async () => {
+    const ctx = build(row());
+    const before = '2026-11-19T15:00:00.000Z';
+
+    await ctx.service.list(authUser, 'br-1', { before, limit: 25 });
+    await ctx.service.list(authUser, 'br-1', {
+      before,
+      beforeId: '11111111-1111-1111-1111-111111111111',
+      limit: 25,
+    });
+
+    const [plain, keyset] = ctx.prisma.taxDocument.findMany.mock
+      .calls as unknown as [{ where: Record<string, unknown> }][];
+
+    expect(plain[0].where.AND).toEqual([
+      { createdAt: { lt: new Date(before) } },
+    ]);
+    expect(keyset[0].where.AND).toEqual([
+      {
+        OR: [
+          { createdAt: { lt: new Date(before) } },
+          {
+            createdAt: new Date(before),
+            id: { lt: '11111111-1111-1111-1111-111111111111' },
+          },
+        ],
+      },
+    ]);
   });
 
   it('rejects staff without access to the branch', async () => {
@@ -257,6 +328,64 @@ describe('TaxDocumentsService.retry', () => {
   });
 });
 
+describe('TaxDocumentsService.retryAll', () => {
+  it('requires ADMIN and requeues only stuck PENDING documents of the restaurant inside the dedupe window', async () => {
+    const ctx = build(row());
+    ctx.prisma.taxDocument.updateMany.mockResolvedValue({ count: 4 });
+    ctx.prisma.taxDocument.count.mockResolvedValue(2);
+
+    const result = await ctx.service.retryAll(authUser, 'br-1', meta);
+
+    expect(ctx.branchAccess.ensureAccess).toHaveBeenCalledWith(
+      authUser,
+      'br-1',
+      [Role.ADMIN],
+    );
+    expect(result).toEqual({ requeued: 4, needsReissue: 2 });
+    const call = ctx.prisma.taxDocument.updateMany.mock.calls[0] as [
+      {
+        where: {
+          restaurantId: string;
+          status: TaxDocumentStatus;
+          nextAttemptAt: null;
+          OR: Array<Record<string, unknown>>;
+        };
+        data: Record<string, unknown>;
+      },
+    ];
+    expect(call[0].where).toMatchObject({
+      restaurantId: 'rest-1',
+      status: TaxDocumentStatus.PENDING,
+      nextAttemptAt: null,
+    });
+    expect(call[0].where.OR).toEqual([
+      { providerDocId: { not: null } },
+      { createdAt: { gt: expect.any(Date) } },
+    ]);
+    expect(call[0].data).toMatchObject({ attempts: 0, lastError: null });
+    expect(call[0].data.nextAttemptAt).toBeInstanceOf(Date);
+    expect(ctx.audit.record).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        action: 'TAX_DOCUMENTS_RETRY_ALL',
+        restaurantId: 'rest-1',
+        actorStaffUserId: 'staff-1',
+        after: { requeued: 4, needsReissue: 2 },
+      }),
+    );
+  });
+
+  it('propagates a role failure without touching documents', async () => {
+    const ctx = build(row(), { forbidden: true });
+
+    await expect(
+      ctx.service.retryAll(authUser, 'br-1', meta),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ctx.prisma.taxDocument.updateMany).not.toHaveBeenCalled();
+    expect(ctx.audit.record).not.toHaveBeenCalled();
+  });
+});
+
 describe('TaxDocumentsService.getPdf', () => {
   const issued = {
     status: TaxDocumentStatus.ISSUED,
@@ -307,6 +436,41 @@ describe('TaxDocumentsService.getPdf', () => {
 
     await expect(ctx.service.getPdf(authUser, 'td-1')).rejects.toBeInstanceOf(
       ConflictException,
+    );
+  });
+
+  it('reads the pdf with the environment of the document even if the provider was disconnected', async () => {
+    const ctx = build(
+      row({
+        ...issued,
+        requestSnapshot: {
+          version: 1,
+          kind: 'BOLETA',
+          environment: 'SANDBOX',
+        },
+      }),
+    );
+
+    await ctx.service.getPdf(authUser, 'td-1');
+
+    expect(ctx.accounts.resolveCredentials).toHaveBeenCalledWith(
+      'rest-1',
+      'SANDBOX',
+      { includeDisabled: true },
+    );
+  });
+
+  it('falls back to the active account for documents without a stored environment', async () => {
+    const ctx = build(
+      row({ ...issued, requestSnapshot: { version: 1, kind: 'BOLETA' } }),
+    );
+
+    await ctx.service.getPdf(authUser, 'td-1');
+
+    expect(ctx.accounts.resolveCredentials).toHaveBeenCalledWith(
+      'rest-1',
+      undefined,
+      { includeDisabled: false },
     );
   });
 });
@@ -444,6 +608,50 @@ describe('TaxDocumentsService.reissue', () => {
       expect.objectContaining({ action: 'TAX_DOCUMENT_REISSUED' }),
     );
     expect(result.id).toBe('td-2');
+  });
+
+  it('moves the pending or reference-rejected credit notes of the voided boleta to the new one', async () => {
+    const ctx = buildReissue({
+      status: TaxDocumentStatus.REJECTED,
+      providerDocId: 'tok1',
+      nextAttemptAt: null,
+    });
+
+    await ctx.service.reissue(authUser, 'td-1', meta);
+
+    const calls = ctx.tx.taxDocument.updateMany.mock.calls as unknown as [
+      { where: Record<string, unknown>; data: Record<string, unknown> },
+    ][];
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1][0]).toEqual({
+      where: {
+        referenceDocumentId: 'td-1',
+        type: TaxDocumentType.NOTA_CREDITO,
+        providerDocId: null,
+        OR: [
+          { status: TaxDocumentStatus.PENDING },
+          {
+            status: TaxDocumentStatus.REJECTED,
+            lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+          },
+        ],
+      },
+      data: {
+        referenceDocumentId: 'td-2',
+        status: TaxDocumentStatus.PENDING,
+        attempts: 0,
+        nextAttemptAt: expect.any(Date),
+        lastError: null,
+      },
+    });
+    expect(ctx.audit.record).toHaveBeenCalledWith(
+      ctx.tx,
+      expect.objectContaining({
+        action: 'TAX_DOCUMENT_REISSUED',
+        after: expect.objectContaining({ relinkedCreditNotes: 1 }),
+      }),
+    );
   });
 
   it('also allows documents parked for dedupe-window review', async () => {

@@ -104,7 +104,7 @@ export class TaxDocumentsController {
   @Get('branches/:branchId/tax-documents')
   @ApiOperation({
     summary:
-      'Lista los documentos tributarios de la sucursal, filtrables por cuenta y estado.',
+      'Lista los documentos tributarios de la sucursal (mas recientes primero), filtrables por cuenta, estado, tipo, folio y rango de fechas de creacion. Paginacion por cursor: pasa createdAt e id del ultimo documento recibido como before y beforeId.',
   })
   list(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -140,6 +140,25 @@ export class TaxDocumentsController {
     @Req() request: Request,
   ): Promise<TaxDocumentResponseDto> {
     return this.documents.retry(authUser, id, readRequestMeta(request));
+  }
+
+  @Post('branches/:branchId/tax-documents/retry-all')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Reencola todos los documentos detenidos del restaurante que aun se pueden reintentar y cuenta los que requieren volver a emitir. Requiere ADMIN.',
+  })
+  retryAll(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Req() request: Request,
+  ): Promise<{ requeued: number; needsReissue: number }> {
+    return this.documents.retryAll(
+      authUser,
+      branchId,
+      readRequestMeta(request),
+    );
   }
 
   @Post('tax-documents/:id/reissue')

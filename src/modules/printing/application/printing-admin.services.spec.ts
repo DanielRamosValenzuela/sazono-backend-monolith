@@ -173,7 +173,7 @@ describe('validateConnection', () => {
 });
 
 describe('PrintersService permissions and isolation', () => {
-  function setup() {
+  function setup(tcpEnabled = false) {
     const prisma = {
       printer: {
         findFirst: jest.fn(),
@@ -194,7 +194,7 @@ describe('PrintersService permissions and isolation', () => {
       prisma as never,
       access as never,
       audit as never,
-      config,
+      { ...config, tcpEnabled } as unknown as PrintingConfigService,
       wake as unknown as PrintWakeService,
     );
 
@@ -280,17 +280,122 @@ describe('PrintersService permissions and isolation', () => {
     prisma.printer.findFirst.mockResolvedValue({
       id: 'p1',
       name: 'Cocina',
+      active: true,
       stations: [],
       devices: [],
     });
     prisma.printJob.count.mockResolvedValue(2);
-    await expect(service.remove(user, BRANCH, 'p1')).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(service.remove(user, BRANCH, 'p1')).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'PRINTER_HAS_OPEN_JOBS',
+        openJobs: 2,
+      }),
+    });
     expect(prisma.printJob.count).toHaveBeenCalledWith({
-      where: { printerId: 'p1', status: 'CLAIMED' },
+      where: {
+        printerId: 'p1',
+        OR: [
+          { status: 'CLAIMED' },
+          { status: 'PENDING', kind: { in: ['COMANDA', 'VOID'] } },
+        ],
+      },
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('ignores pending jobs of an inactive printer when deleting it', async () => {
+    const { prisma, service } = setup();
+    const tx = {
+      printJob: { count: jest.fn().mockResolvedValue(4) },
+      printer: { delete: jest.fn() },
+    };
+
+    prisma.printer.findFirst.mockResolvedValue({
+      id: 'p1',
+      name: 'Cocina',
+      active: false,
+      stations: [],
+      devices: [],
+    });
+    prisma.printJob.count.mockResolvedValue(0);
+    prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+      fn(tx),
+    );
+
+    await service.remove(user, BRANCH, 'p1');
+
+    expect(prisma.printJob.count).toHaveBeenCalledWith({
+      where: { printerId: 'p1', OR: [{ status: 'CLAIMED' }] },
+    });
+    expect(tx.printer.delete).toHaveBeenCalledWith({ where: { id: 'p1' } });
+  });
+
+  it('cancels only the pending jobs of a printer that is being deactivated and audits the count', async () => {
+    const { prisma, audit, service } = setup();
+    const current = {
+      id: 'p1',
+      name: 'Cocina',
+      transport: PrinterTransport.SIMULATED,
+      connection: {},
+      active: true,
+      stations: [],
+      devices: [],
+    };
+    const tx = {
+      printJob: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      printer: {
+        update: jest.fn().mockResolvedValue({ ...current, active: false }),
+      },
+    };
+
+    prisma.printer.findFirst.mockResolvedValue(current);
+    prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+      fn(tx),
+    );
+
+    await expect(
+      service.update(user, BRANCH, 'p1', { active: false }),
+    ).resolves.toMatchObject({ active: false });
+
+    expect(tx.printJob.updateMany).toHaveBeenCalledWith({
+      where: { printerId: 'p1', status: 'PENDING' },
+      data: {
+        status: 'CANCELLED',
+        leaseUntil: null,
+        lastError: 'PRINTER_INACTIVE',
+      },
+    });
+    expect(prisma.printer.update).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        action: 'PRINTER_UPDATED',
+        after: expect.objectContaining({ cancelledJobs: 3 }),
+      }),
+    );
+  });
+
+  it('does not touch jobs when the printer is activated, already inactive or just edited', async () => {
+    const { prisma, service } = setup();
+    const current = {
+      id: 'p1',
+      name: 'Cocina',
+      transport: PrinterTransport.SIMULATED,
+      connection: {},
+      active: false,
+      stations: [],
+      devices: [],
+    };
+
+    prisma.printer.findFirst.mockResolvedValue(current);
+    prisma.printer.update.mockResolvedValue({ ...current, active: true });
+
+    await service.update(user, BRANCH, 'p1', { active: true });
+    prisma.printer.findFirst.mockResolvedValue(current);
+    await service.update(user, BRANCH, 'p1', { active: false });
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.printer.update).toHaveBeenCalledTimes(2);
   });
 
   it('deletes a printer together with its job history and audits the count', async () => {
@@ -303,6 +408,7 @@ describe('PrintersService permissions and isolation', () => {
     prisma.printer.findFirst.mockResolvedValue({
       id: 'p1',
       name: 'Cocina',
+      active: true,
       stations: [],
       devices: [],
     });
@@ -321,6 +427,155 @@ describe('PrintersService permissions and isolation', () => {
         after: { removedJobs: 3 },
       }),
     );
+  });
+
+  it('exposes the server capabilities to ADMIN and SUPERVISOR only', async () => {
+    const { access, service } = setup(true);
+
+    await expect(service.capabilities(user, BRANCH)).resolves.toEqual({
+      tcpEnabled: true,
+    });
+    expect(access.ensureAccess).toHaveBeenLastCalledWith(user, BRANCH, [
+      Role.ADMIN,
+      Role.SUPERVISOR,
+    ]);
+    access.ensureAccess.mockRejectedValue(new ForbiddenException());
+    await expect(service.capabilities(user, BRANCH)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(
+      setup(false).service.capabilities(user, BRANCH),
+    ).resolves.toEqual({ tcpEnabled: false });
+  });
+
+  it('refuses to create a TCP printer when the server TCP worker is off', async () => {
+    const { prisma, service } = setup(false);
+    const dto = {
+      name: 'Red',
+      transport: PrinterTransport.TCP,
+      connection: { host: '192.168.1.50', port: 9100 },
+    };
+
+    prisma.printer.findFirst.mockResolvedValue(null);
+
+    await expect(service.create(user, BRANCH, dto)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PRINTING_TCP_DISABLED' }),
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('creates a TCP printer when the server TCP worker is on', async () => {
+    const { prisma, audit, service } = setup(true);
+    const created = {
+      id: 'p1',
+      branchId: BRANCH,
+      name: 'Red',
+      transport: PrinterTransport.TCP,
+      connection: { host: '192.168.1.50', port: 9100 },
+      lastSeenAt: null,
+      stations: [],
+      devices: [],
+    };
+    const tx = { printer: { create: jest.fn().mockResolvedValue(created) } };
+
+    prisma.printer.findFirst.mockResolvedValue(null);
+    prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+      fn(tx),
+    );
+
+    await expect(
+      service.create(user, BRANCH, {
+        name: 'Red',
+        transport: PrinterTransport.TCP,
+        connection: { host: '192.168.1.50', port: 9100 },
+      }),
+    ).resolves.toMatchObject({ id: 'p1', transport: PrinterTransport.TCP });
+    expect(audit.record).toHaveBeenCalled();
+  });
+
+  it('lets an existing TCP printer be renamed but not retargeted while TCP is off', async () => {
+    const { prisma, service } = setup(false);
+    const current = {
+      id: 'p1',
+      name: 'Red',
+      transport: PrinterTransport.TCP,
+      connection: { host: '192.168.1.50', port: 9100 },
+      lastSeenAt: null,
+      stations: [],
+      devices: [],
+    };
+
+    prisma.printer.findFirst.mockResolvedValueOnce(current);
+    prisma.printer.findFirst.mockResolvedValueOnce(null);
+    prisma.printer.update.mockResolvedValue({ ...current, name: 'Red 2' });
+
+    await expect(
+      service.update(user, BRANCH, 'p1', {
+        name: 'Red 2',
+        transport: PrinterTransport.TCP,
+        connection: { host: '192.168.1.50', port: 9100 },
+      }),
+    ).resolves.toMatchObject({ name: 'Red 2' });
+
+    prisma.printer.findFirst.mockResolvedValueOnce(current);
+    prisma.printer.update.mockClear();
+    await expect(
+      service.update(user, BRANCH, 'p1', {
+        connection: { host: '192.168.1.60', port: 9100 },
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PRINTING_TCP_DISABLED' }),
+    });
+    expect(prisma.printer.update).not.toHaveBeenCalled();
+
+    prisma.printer.findFirst.mockResolvedValueOnce({
+      ...current,
+      transport: PrinterTransport.SIMULATED,
+      connection: {},
+    });
+    await expect(
+      service.update(user, BRANCH, 'p1', {
+        transport: PrinterTransport.TCP,
+        connection: { host: '192.168.1.50', port: 9100 },
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PRINTING_TCP_DISABLED' }),
+    });
+  });
+
+  it('answers a TCP test print with a conflict instead of queuing a dead job', async () => {
+    const { prisma, wake, service } = setup(false);
+
+    prisma.printer.findFirst.mockResolvedValue({
+      id: 'p1',
+      name: 'Red',
+      active: true,
+      transport: PrinterTransport.TCP,
+      stations: [],
+      devices: [],
+    });
+
+    await expect(service.testPrint(user, BRANCH, 'p1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'PRINTING_TCP_DISABLED' }),
+    });
+    expect(prisma.printJob.create).not.toHaveBeenCalled();
+    expect(wake.notifyBranch).not.toHaveBeenCalled();
+
+    prisma.printer.findFirst.mockResolvedValue({
+      id: 'p2',
+      name: 'Sim',
+      active: true,
+      transport: PrinterTransport.SIMULATED,
+      stations: [],
+      devices: [],
+    });
+    prisma.branch.findUnique.mockResolvedValue({
+      restaurant: { timezone: 'America/Santiago' },
+    });
+    prisma.printJob.create.mockResolvedValue({ id: 'job-2' });
+    await expect(service.testPrint(user, BRANCH, 'p2')).resolves.toEqual({
+      jobId: 'job-2',
+    });
   });
 
   it('enqueues a test job with a unique key and wakes the devices', async () => {
@@ -388,6 +643,7 @@ describe('PrintDevicesService', () => {
         create: jest.fn(),
         update: jest.fn().mockResolvedValue({}),
         delete: jest.fn(),
+        deleteMany: jest.fn(),
       },
       printer: { count: jest.fn() },
       printJob: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -496,6 +752,45 @@ describe('PrintDevicesService', () => {
       null,
       expect.objectContaining({ action: 'PRINT_DEVICE_REVOKED' }),
     );
+  });
+
+  it('deletes a device that was already revoked and audits it', async () => {
+    const { prisma, audit, service } = setup();
+    const revoked = stored({ active: false, pairingCodeHash: null });
+
+    prisma.printDevice.findFirst.mockResolvedValue(revoked);
+    prisma.printDevice.findFirstOrThrow.mockResolvedValue(revoked);
+    prisma.printDevice.deleteMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.revoke(user, BRANCH, 'dev-1');
+
+    expect(prisma.printDevice.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'dev-1', branchId: BRANCH, active: false },
+    });
+    expect(prisma.printDevice.update).not.toHaveBeenCalled();
+    expect(prisma.printJob.updateMany).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ id: 'dev-1', active: false });
+    expect(audit.record).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        action: 'PRINT_DEVICE_DELETED',
+        entityId: 'dev-1',
+      }),
+    );
+  });
+
+  it('answers 404 when the revoked device vanished before the delete', async () => {
+    const { prisma, audit, service } = setup();
+    const revoked = stored({ active: false });
+
+    prisma.printDevice.findFirst.mockResolvedValue(revoked);
+    prisma.printDevice.findFirstOrThrow.mockResolvedValue(revoked);
+    prisma.printDevice.deleteMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.revoke(user, BRANCH, 'dev-1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(audit.record).not.toHaveBeenCalled();
   });
 
   it('does not reach a device of another branch', async () => {

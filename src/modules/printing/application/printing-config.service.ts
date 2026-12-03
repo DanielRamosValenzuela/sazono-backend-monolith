@@ -4,7 +4,8 @@ import { ConfigService } from '@nestjs/config';
 const SERVER_LEASE_SECONDS = 30;
 const DEVICE_LEASE_SECONDS = 45;
 const LATE_MINUTES = 10;
-const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
+const DEFAULT_PENDING_MAX_MINUTES = 360;
+const TEST_PENDING_MAX_MINUTES = 15;
 const DONE_RETENTION_DAYS = 30;
 const FAILED_RETENTION_DAYS = 90;
 const STUCK_CLAIM_MINUTES = 5;
@@ -103,8 +104,18 @@ export class PrintingConfigService {
     return LATE_MINUTES;
   }
 
-  get alertCooldownMs(): number {
-    return ALERT_COOLDOWN_MS;
+  get pendingMaxMinutes(): number {
+    const minutes = Number(
+      this.config.get<string | number>('PRINTING_PENDING_MAX_MINUTES'),
+    );
+
+    return Number.isInteger(minutes) && minutes >= 1
+      ? minutes
+      : DEFAULT_PENDING_MAX_MINUTES;
+  }
+
+  get testPendingMaxMinutes(): number {
+    return TEST_PENDING_MAX_MINUTES;
   }
 
   get doneRetentionDays(): number {

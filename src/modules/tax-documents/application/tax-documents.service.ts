@@ -11,6 +11,7 @@ import {
   Role,
   TaxDocumentStatus,
   TaxDocumentType,
+  type TaxDocument,
 } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -35,6 +36,10 @@ import {
   enqueueTaxDocument,
   findActiveTaxProviderAccount,
 } from './tax-documents-outbox';
+import {
+  requeueStuckTaxDocuments,
+  type RequeueResult,
+} from './tax-documents-requeue';
 import { TaxProviderAccountService } from './tax-provider-account.service';
 
 export const TAX_DOCUMENT_READ_ROLES: Role[] = [
@@ -55,6 +60,23 @@ export function nextReissueKey(current: string): string {
 }
 
 type RequestMeta = { ip: string | null; userAgent: string | null };
+
+function beforeCursor(
+  query: Pick<ListTaxDocumentsQueryDto, 'before' | 'beforeId'>,
+): Prisma.TaxDocumentWhereInput {
+  const before = new Date(query.before ?? 0);
+
+  if (!query.beforeId) {
+    return { createdAt: { lt: before } };
+  }
+
+  return {
+    OR: [
+      { createdAt: { lt: before } },
+      { createdAt: before, id: { lt: query.beforeId } },
+    ],
+  };
+}
 
 @Injectable()
 export class TaxDocumentsService {
@@ -77,14 +99,28 @@ export class TaxDocumentsService {
       branchId,
       TAX_DOCUMENT_READ_ROLES,
     );
+    const createdAt: Prisma.DateTimeFilter = {};
+
+    if (query.from) {
+      createdAt.gte = new Date(query.from);
+    }
+
+    if (query.to) {
+      createdAt.lte = new Date(query.to);
+    }
+
     const documents = await this.prisma.taxDocument.findMany({
       where: {
         restaurantId: context.restaurantId,
         branchId,
         ...(query.billId ? { billId: query.billId } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.type ? { type: query.type } : {}),
+        ...(query.folio ? { folio: query.folio } : {}),
+        ...(Object.keys(createdAt).length > 0 ? { createdAt } : {}),
+        ...(query.before ? { AND: [beforeCursor(query)] } : {}),
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit ?? DEFAULT_LIST_LIMIT,
     });
 
@@ -195,6 +231,36 @@ export class TaxDocumentsService {
     return mapTaxDocument(updated);
   }
 
+  async retryAll(
+    authUser: JwtPayload,
+    branchId: string,
+    meta: RequestMeta,
+  ): Promise<RequeueResult> {
+    const context = await this.branchAccess.ensureAccess(authUser, branchId, [
+      Role.ADMIN,
+    ]);
+    const result = await requeueStuckTaxDocuments(
+      this.prisma,
+      { restaurantId: context.restaurantId },
+      new Date(),
+    );
+
+    await this.audit.record(null, {
+      restaurantId: context.restaurantId,
+      branchId,
+      actorStaffUserId: context.staffUserId,
+      actorRole: Role.ADMIN,
+      action: 'TAX_DOCUMENTS_RETRY_ALL',
+      entityType: 'Restaurant',
+      entityId: context.restaurantId,
+      after: result,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+
+    return result;
+  }
+
   async reissue(
     authUser: JwtPayload,
     id: string,
@@ -282,6 +348,28 @@ export class TaxDocumentsService {
         idempotencyKey,
       });
 
+      const relinked = await tx.taxDocument.updateMany({
+        where: {
+          referenceDocumentId: doc.id,
+          type: TaxDocumentType.NOTA_CREDITO,
+          providerDocId: null,
+          OR: [
+            { status: TaxDocumentStatus.PENDING },
+            {
+              status: TaxDocumentStatus.REJECTED,
+              lastError: { startsWith: '[REFERENCE_NOT_ISSUED]' },
+            },
+          ],
+        },
+        data: {
+          referenceDocumentId: created.id,
+          status: TaxDocumentStatus.PENDING,
+          attempts: 0,
+          nextAttemptAt: new Date(),
+          lastError: null,
+        },
+      });
+
       await this.audit.record(tx, {
         restaurantId: doc.restaurantId,
         branchId: doc.branchId,
@@ -291,7 +379,11 @@ export class TaxDocumentsService {
         entityType: 'TaxDocument',
         entityId: doc.id,
         before: { status: doc.status, lastError: doc.lastError },
-        after: { status: TaxDocumentStatus.VOIDED, newDocumentId: created.id },
+        after: {
+          status: TaxDocumentStatus.VOIDED,
+          newDocumentId: created.id,
+          relinkedCreditNotes: relinked.count,
+        },
         ip: meta.ip,
         userAgent: meta.userAgent,
       });
@@ -308,6 +400,12 @@ export class TaxDocumentsService {
   ): Promise<{ data: Buffer; fileName: string }> {
     const doc = await this.loadForStaff(authUser, id, TAX_DOCUMENT_READ_ROLES);
 
+    return this.downloadIssuedPdf(doc);
+  }
+
+  async downloadIssuedPdf(
+    doc: TaxDocument,
+  ): Promise<{ data: Buffer; fileName: string }> {
     if (doc.status !== TaxDocumentStatus.ISSUED || !doc.providerDocId) {
       throw new ConflictException({
         message: 'El documento aun no tiene PDF disponible.',
@@ -315,7 +413,14 @@ export class TaxDocumentsService {
       });
     }
 
-    const resolved = await this.accounts.resolveCredentials(doc.restaurantId);
+    const environment = isTaxSnapshot(doc.requestSnapshot)
+      ? doc.requestSnapshot.environment
+      : undefined;
+    const resolved = await this.accounts.resolveCredentials(
+      doc.restaurantId,
+      environment,
+      { includeDisabled: environment !== undefined },
+    );
 
     if (!resolved) {
       throw new ConflictException({

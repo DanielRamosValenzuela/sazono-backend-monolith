@@ -1,16 +1,21 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CardTerminalAdapter, PaymentMethod } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsIn,
+  IsInt,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -125,4 +130,43 @@ export class ResolveTerminalChargeDto {
     message: 'El PIN debe tener entre 4 y 6 digitos.',
   })
   approverPin?: string;
+}
+
+export class ListTerminalChargesQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  billId?: string;
+
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: 'Solo los cobros en curso.',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  active?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cursor: createdAt del ultimo cobro recibido. Se usa junto con beforeId.',
+  })
+  @IsOptional()
+  @IsDateString()
+  before?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Cursor: id del ultimo cobro recibido.',
+  })
+  @IsOptional()
+  @IsUUID()
+  beforeId?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }

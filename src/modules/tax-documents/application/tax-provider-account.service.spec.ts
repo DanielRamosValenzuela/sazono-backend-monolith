@@ -41,12 +41,18 @@ function build(
     encryptThrows?: boolean;
     stored?: Record<string, unknown> | null;
     pendingOld?: number;
+    requeued?: number;
+    needsReissue?: number;
   } = {},
 ) {
   const tx = {
     restaurantTaxProviderAccount: {
       upsert: jest.fn().mockResolvedValue({ id: 'acc-1' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    taxDocument: {
+      updateMany: jest.fn().mockResolvedValue({ count: options.requeued ?? 0 }),
+      count: jest.fn().mockResolvedValue(options.needsReissue ?? 0),
     },
   };
   const prisma = {
@@ -168,6 +174,52 @@ describe('TaxProviderAccountService.put', () => {
       stuckDocuments: 2,
       missingFiscalData: [],
     });
+  });
+
+  it('requeues the stuck documents of the connected environment and audits it', async () => {
+    const ctx = build({ requeued: 3, needsReissue: 1 });
+
+    await ctx.service.put(
+      authUser,
+      'br-1',
+      { apiKey: API_KEY, environment: TaxProviderEnvironment.PRODUCTION },
+      meta,
+    );
+
+    expect(ctx.tx.taxDocument.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          restaurantId: 'rest-1',
+          status: 'PENDING',
+          nextAttemptAt: null,
+          requestSnapshot: { path: ['environment'], equals: 'PRODUCTION' },
+        }),
+        data: expect.objectContaining({ attempts: 0, lastError: null }),
+      }),
+    );
+    expect(ctx.audit.record).toHaveBeenCalledWith(
+      ctx.tx,
+      expect.objectContaining({
+        action: 'TAX_DOCUMENTS_RETRY_ALL',
+        after: { requeued: 3, needsReissue: 1, trigger: 'PROVIDER_CONNECTED' },
+      }),
+    );
+  });
+
+  it('does not audit a requeue when nothing was stuck', async () => {
+    const ctx = build();
+
+    await ctx.service.put(
+      authUser,
+      'br-1',
+      { apiKey: API_KEY, environment: TaxProviderEnvironment.PRODUCTION },
+      meta,
+    );
+
+    expect(ctx.audit.record).not.toHaveBeenCalledWith(
+      ctx.tx,
+      expect.objectContaining({ action: 'TAX_DOCUMENTS_RETRY_ALL' }),
+    );
   });
 
   it('refuses switching environment while documents of the old one are PENDING', async () => {
@@ -397,6 +449,32 @@ describe('TaxProviderAccountService.resolveCredentials', () => {
     const ctx = build({ stored: null });
 
     await expect(ctx.service.resolveCredentials('rest-1')).resolves.toBeNull();
+  });
+
+  it('only matches an ACTIVE account by default and any status when disabled ones are included', async () => {
+    const ctx = build();
+
+    await ctx.service.resolveCredentials('rest-1', 'SANDBOX');
+    await ctx.service.resolveCredentials('rest-1', 'SANDBOX', {
+      includeDisabled: true,
+    });
+
+    const [byDefault, withDisabled] =
+      ctx.prisma.restaurantTaxProviderAccount.findFirst.mock.calls.map(
+        (call: [{ where: Record<string, unknown> }]) => call[0].where,
+      );
+
+    expect(byDefault).toEqual({
+      restaurantId: 'rest-1',
+      provider: 'OPENFACTURA',
+      status: 'ACTIVE',
+      environment: 'SANDBOX',
+    });
+    expect(withDisabled).toEqual({
+      restaurantId: 'rest-1',
+      provider: 'OPENFACTURA',
+      environment: 'SANDBOX',
+    });
   });
 });
 

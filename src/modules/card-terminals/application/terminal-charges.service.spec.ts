@@ -517,3 +517,90 @@ describe('TerminalChargesService.resolve', () => {
     expect(verifyMock).not.toHaveBeenCalled();
   });
 });
+
+describe('TerminalChargesService.list', () => {
+  const listUser = { profileId: 'staff-1' } as unknown as JwtPayload;
+  const CURSOR_ID = '11111111-1111-1111-1111-111111111111';
+
+  function build() {
+    const listPrisma = {
+      terminalCharge: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const listAccess = { ensureAccess: jest.fn().mockResolvedValue({}) };
+    const listService = new TerminalChargesService(
+      listPrisma as never,
+      listAccess as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    return { listService, listPrisma, listAccess };
+  }
+
+  it('keeps the old defaults: newest 50, scoped to the branch, id as tie-break', async () => {
+    const { listService, listPrisma, listAccess } = build();
+
+    await listService.list(listUser, 'br-1', {});
+
+    expect(listAccess.ensureAccess).toHaveBeenCalledWith(
+      listUser,
+      'br-1',
+      expect.arrayContaining([Role.ADMIN, Role.CASHIER]),
+    );
+    expect(listPrisma.terminalCharge.findMany).toHaveBeenCalledWith({
+      where: { branchId: 'br-1' },
+      include: { terminal: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+    });
+  });
+
+  it('pages with a (createdAt, id) keyset and honours the page size', async () => {
+    const { listService, listPrisma } = build();
+    const before = '2026-11-19T15:00:00.000Z';
+
+    await listService.list(listUser, 'br-1', {
+      billId: 'bill-1',
+      before,
+      beforeId: CURSOR_ID,
+      limit: 20,
+    });
+
+    expect(listPrisma.terminalCharge.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          branchId: 'br-1',
+          billId: 'bill-1',
+          AND: [
+            {
+              OR: [
+                { createdAt: { lt: new Date(before) } },
+                { createdAt: new Date(before), id: { lt: CURSOR_ID } },
+              ],
+            },
+          ],
+        },
+        take: 20,
+      }),
+    );
+  });
+
+  it('accepts a bare before cursor', async () => {
+    const { listService, listPrisma } = build();
+    const before = '2026-11-19T15:00:00.000Z';
+
+    await listService.list(listUser, 'br-1', { before });
+
+    expect(listPrisma.terminalCharge.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          branchId: 'br-1',
+          AND: [{ createdAt: { lt: new Date(before) } }],
+        },
+      }),
+    );
+  });
+});

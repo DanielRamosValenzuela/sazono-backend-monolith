@@ -24,6 +24,8 @@ const config = {
   deviceOfflineSeconds: 90,
   doneRetentionDays: 30,
   failedRetentionDays: 90,
+  pendingMaxMinutes: 360,
+  testPendingMaxMinutes: 15,
 } as unknown as PrintingConfigService;
 
 const doc = {
@@ -60,11 +62,14 @@ function setup() {
       findMany: jest.fn().mockResolvedValue([]),
     },
     stationTicket: { findMany: jest.fn().mockResolvedValue([]) },
+    auditLog: { groupBy: jest.fn().mockResolvedValue([]) },
+    printDevice: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   const audit = { record: jest.fn() };
   const alerts = {
     jobFailed: jest.fn().mockResolvedValue(undefined),
-    printerOffline: jest.fn().mockResolvedValue(true),
+    printerOffline: jest.fn().mockResolvedValue(undefined),
+    printerRecovered: jest.fn().mockResolvedValue(undefined),
   };
   const queue = new PrintQueueService(
     prisma as never,
@@ -695,18 +700,21 @@ describe('PrintReconcilerService', () => {
     prisma.$transaction = jest.fn((fn: (t: unknown) => Promise<unknown>) =>
       fn(tx),
     );
-    prisma.printJob.findMany.mockResolvedValue([
-      {
-        id: 'stuck-1',
-        branchId: 'br',
-        document: { header: { number: '#01-007' } },
-        printer: { name: 'Cocina' },
-        branch: { restaurantId: 'r' },
-      },
-    ]);
+    prisma.printJob.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'stuck-1',
+          branchId: 'br',
+          document: { header: { number: '#01-007' } },
+          printer: { name: 'Cocina' },
+          branch: { restaurantId: 'r' },
+        },
+      ])
+      .mockResolvedValueOnce([]);
     prisma.printJob.updateMany
       .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 2 });
+      .mockResolvedValueOnce({ count: 2 })
+      .mockResolvedValueOnce({ count: 0 });
     prisma.printer.updateMany.mockResolvedValue({ count: 3 });
     prisma.printer.findMany.mockResolvedValue([
       {
@@ -718,6 +726,7 @@ describe('PrintReconcilerService', () => {
       },
     ]);
     prisma.printJob.deleteMany.mockResolvedValue({ count: 4 });
+    prisma.printDevice.deleteMany.mockResolvedValue({ count: 2 });
 
     const reconciler = new PrintReconcilerService(
       prisma as never,
@@ -731,8 +740,11 @@ describe('PrintReconcilerService', () => {
       released: 2,
       failedStuck: 1,
       markedOffline: 3,
+      expired: 0,
       alerted: 1,
+      recovered: 0,
       purged: 8,
+      purgedDevices: 2,
     });
     expect(alerts.printerOffline).toHaveBeenCalledTimes(1);
     expect(alerts.jobFailed).toHaveBeenCalledWith(
@@ -801,5 +813,320 @@ describe('PrintReconcilerService', () => {
     await reconciler.createMissingJobs(new Date('2026-11-25T12:00:00Z'));
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  describe('expireStalePending', () => {
+    const now = new Date('2026-11-25T12:00:00Z');
+    const stale = (id: string, printerId: string, number: string) => ({
+      id,
+      printerId,
+      branchId: 'br',
+      document: { header: { number } },
+      printer: { name: printerId === 'p1' ? 'Cocina' : 'Barra' },
+      branch: { restaurantId: 'r' },
+    });
+
+    function reconcilerFor(prisma: Fake, alerts: Fake) {
+      return new PrintReconcilerService(
+        prisma as never,
+        config,
+        alerts as unknown as PrintAlertsService,
+      );
+    }
+
+    it('fails old comandas and void slips, cancels old test jobs and alerts once per printer', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.printJob.updateMany
+        .mockResolvedValueOnce({ count: 2 })
+        .mockResolvedValueOnce({ count: 2 })
+        .mockResolvedValueOnce({ count: 1 });
+      prisma.printJob.findMany.mockResolvedValue([
+        stale('j1', 'p1', '#01-001'),
+        stale('j2', 'p1', '#01-002'),
+        stale('j3', 'p2', '#02-001'),
+      ]);
+
+      await expect(
+        reconcilerFor(prisma, alerts).expireStalePending(now),
+      ).resolves.toBe(5);
+
+      expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(1, {
+        where: {
+          status: 'PENDING',
+          kind: 'TEST',
+          nextAttemptAt: { lt: new Date('2026-11-25T11:45:00Z') },
+        },
+        data: {
+          status: 'CANCELLED',
+          leaseUntil: null,
+          lastError: expect.stringContaining('EXPIRED_NO_CONSUMER'),
+        },
+      });
+      expect(prisma.printJob.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: 'PENDING',
+            kind: { in: ['COMANDA', 'VOID'] },
+            nextAttemptAt: { lt: new Date('2026-11-25T06:00:00Z') },
+          },
+        }),
+      );
+      expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(2, {
+        where: { id: { in: ['j1', 'j2'] }, status: 'PENDING' },
+        data: {
+          status: 'FAILED',
+          leaseUntil: null,
+          lastError: expect.stringContaining('EXPIRED_NO_CONSUMER'),
+        },
+      });
+      expect(alerts.jobFailed).toHaveBeenCalledTimes(2);
+      expect(alerts.jobFailed).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ entityId: 'j1', branchId: 'br' }),
+        {
+          printerName: 'Cocina',
+          code: 'EXPIRED_NO_CONSUMER',
+          displayNumber: undefined,
+        },
+      );
+      expect(alerts.jobFailed).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ entityId: 'j3' }),
+        {
+          printerName: 'Barra',
+          code: 'EXPIRED_NO_CONSUMER',
+          displayNumber: '#02-001',
+        },
+      );
+    });
+
+    it('leaves younger jobs alone and does not alert when a worker claimed them first', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.printJob.updateMany.mockResolvedValue({ count: 0 });
+      prisma.printJob.findMany.mockResolvedValue([]);
+
+      await expect(
+        reconcilerFor(prisma, alerts).expireStalePending(now),
+      ).resolves.toBe(0);
+      expect(alerts.jobFailed).not.toHaveBeenCalled();
+
+      prisma.printJob.findMany.mockResolvedValue([stale('j1', 'p1', '#1')]);
+      await expect(
+        reconcilerFor(prisma, alerts).expireStalePending(now),
+      ).resolves.toBe(0);
+      expect(alerts.jobFailed).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('offline alerts and recovery', () => {
+    const now = new Date('2026-11-25T12:00:00Z');
+    const printer = (id: string, lastSeenAt: Date | null) => ({
+      id,
+      branchId: 'br',
+      name: id,
+      lastError: null,
+      lastSeenAt,
+      branch: { restaurantId: 'r' },
+    });
+    const at = (iso: string) => new Date(iso);
+
+    function reconcilerFor(prisma: Fake, alerts: Fake) {
+      return new PrintReconcilerService(
+        prisma as never,
+        config,
+        alerts as unknown as PrintAlertsService,
+      );
+    }
+
+    it('alerts once per outage: no repeat while offline, again after it came back and failed anew', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.printer.findMany.mockResolvedValue([
+        printer('fresh', at('2026-11-25T11:00:00Z')),
+        printer('same-outage', at('2026-11-25T08:00:00Z')),
+        printer('new-outage', at('2026-11-25T11:00:00Z')),
+        printer('never-seen', null),
+      ]);
+      prisma.auditLog.groupBy.mockResolvedValue([
+        {
+          entityId: 'same-outage',
+          _max: { createdAt: at('2026-11-25T08:05:00Z') },
+        },
+        {
+          entityId: 'new-outage',
+          _max: { createdAt: at('2026-11-25T07:00:00Z') },
+        },
+        {
+          entityId: 'never-seen',
+          _max: { createdAt: at('2026-11-24T08:05:00Z') },
+        },
+      ]);
+
+      await expect(
+        reconcilerFor(prisma, alerts).alertOfflinePrinters(now),
+      ).resolves.toBe(2);
+
+      expect(
+        alerts.printerOffline.mock.calls.map((c) => c[0].entityId),
+      ).toEqual(['fresh', 'new-outage']);
+      expect(prisma.auditLog.groupBy).toHaveBeenCalledWith({
+        by: ['entityId'],
+        where: {
+          entityType: 'Printer',
+          action: 'PRINTER_OFFLINE',
+          entityId: {
+            in: ['fresh', 'same-outage', 'new-outage', 'never-seen'],
+          },
+        },
+        _max: { createdAt: true },
+      });
+
+      prisma.auditLog.groupBy.mockResolvedValue(
+        ['fresh', 'same-outage', 'new-outage', 'never-seen'].map(
+          (entityId) => ({
+            entityId,
+            _max: { createdAt: now },
+          }),
+        ),
+      );
+      alerts.printerOffline.mockClear();
+      await expect(
+        reconcilerFor(prisma, alerts).alertOfflinePrinters(
+          new Date(now.getTime() + 3_600_000),
+        ),
+      ).resolves.toBe(0);
+      expect(alerts.printerOffline).not.toHaveBeenCalled();
+    });
+
+    it('does not even read the audit log when nothing is offline', async () => {
+      const { prisma, alerts } = setup();
+
+      await expect(
+        reconcilerFor(prisma, alerts).alertOfflinePrinters(now),
+      ).resolves.toBe(0);
+      expect(prisma.auditLog.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('sends one recovery notice per outage when a printer that alerted is online again', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.auditLog.groupBy.mockImplementation(
+        (args: { where: { action: string } }) =>
+          Promise.resolve(
+            args.where.action === 'PRINTER_OFFLINE'
+              ? [
+                  {
+                    entityId: 'p1',
+                    _max: { createdAt: at('2026-11-25T09:00:00Z') },
+                  },
+                  {
+                    entityId: 'p2',
+                    _max: { createdAt: at('2026-11-25T09:00:00Z') },
+                  },
+                  {
+                    entityId: 'p3',
+                    _max: { createdAt: at('2026-11-25T10:00:00Z') },
+                  },
+                ]
+              : [
+                  {
+                    entityId: 'p2',
+                    _max: { createdAt: at('2026-11-25T09:30:00Z') },
+                  },
+                  {
+                    entityId: 'p3',
+                    _max: { createdAt: at('2026-11-25T09:30:00Z') },
+                  },
+                ],
+          ),
+      );
+      prisma.printer.findMany.mockResolvedValue([
+        printer('p1', null),
+        printer('p2', null),
+        printer('p3', null),
+      ]);
+
+      await expect(
+        reconcilerFor(prisma, alerts).notifyRecoveredPrinters(now),
+      ).resolves.toBe(2);
+
+      expect(prisma.printer.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: { in: ['p1', 'p2', 'p3'] },
+            active: true,
+            status: 'ONLINE',
+          },
+        }),
+      );
+      expect(prisma.auditLog.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            action: 'PRINTER_OFFLINE',
+            createdAt: { gte: new Date('2026-11-24T12:00:00Z') },
+          }),
+        }),
+      );
+      expect(
+        alerts.printerRecovered.mock.calls.map((c) => c[0].entityId),
+      ).toEqual(['p1', 'p3']);
+      expect(alerts.printerRecovered).toHaveBeenCalledWith(
+        expect.objectContaining({ entityType: 'Printer', branchId: 'br' }),
+        { printerName: 'p1' },
+      );
+    });
+
+    it('sends no recovery notice when no printer alerted recently or none is online', async () => {
+      const { prisma, alerts } = setup();
+
+      await expect(
+        reconcilerFor(prisma, alerts).notifyRecoveredPrinters(now),
+      ).resolves.toBe(0);
+      expect(prisma.printer.findMany).not.toHaveBeenCalled();
+
+      prisma.auditLog.groupBy.mockResolvedValue([
+        { entityId: 'p1', _max: { createdAt: at('2026-11-25T09:00:00Z') } },
+      ]);
+      prisma.printer.findMany.mockResolvedValue([]);
+      await expect(
+        reconcilerFor(prisma, alerts).notifyRecoveredPrinters(now),
+      ).resolves.toBe(0);
+      expect(alerts.printerRecovered).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('purgeDevices', () => {
+    it('deletes only never-paired devices that were revoked long ago or whose code expired long ago', async () => {
+      const { prisma, alerts } = setup();
+      const reconciler = new PrintReconcilerService(
+        prisma as never,
+        config,
+        alerts as unknown as PrintAlertsService,
+      );
+
+      prisma.printDevice.deleteMany.mockResolvedValue({ count: 3 });
+
+      await expect(
+        reconciler.purgeDevices(new Date('2026-11-25T12:00:00Z')),
+      ).resolves.toBe(3);
+      expect(prisma.printDevice.deleteMany).toHaveBeenCalledWith({
+        where: {
+          tokenHash: null,
+          lastSeenAt: null,
+          OR: [
+            {
+              active: false,
+              updatedAt: { lt: new Date('2026-10-26T12:00:00Z') },
+            },
+            {
+              active: true,
+              pairingExpiresAt: { lt: new Date('2026-11-18T12:00:00Z') },
+            },
+          ],
+        },
+      });
+    });
   });
 });
