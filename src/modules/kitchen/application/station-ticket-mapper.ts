@@ -129,6 +129,15 @@ export const STATION_TICKET_SELECT = {
   },
 } satisfies Prisma.StationTicketSelect;
 
+export const formatTicketLabel = (
+  tableSession: StationTicketWithRelations['order']['tableSession'],
+): string =>
+  tableSession.isCounter
+    ? [`#${tableSession.ticketNumber}`, tableSession.customerLabel]
+        .filter(Boolean)
+        .join(' ')
+    : tableSession.table.code;
+
 export const mapStationTicket = (
   ticket: StationTicketWithRelations,
   print: StationTicketPrintDto = {

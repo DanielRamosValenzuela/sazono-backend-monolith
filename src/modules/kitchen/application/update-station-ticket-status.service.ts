@@ -29,6 +29,7 @@ import { voidStationTicketPrint } from '../../printing/application/void-station-
 import { isStationTicketReturn } from '../domain/station-ticket-transitions';
 import {
   STATION_TICKET_SELECT,
+  formatTicketLabel,
   mapStationTicket,
   type StationTicketWithRelations,
 } from './station-ticket-mapper';
@@ -61,15 +62,6 @@ const TICKET_STATUS_LABEL: Record<StationTicketStatus, string> = {
   [StationTicketStatus.READY]: 'Listo',
   [StationTicketStatus.CANCELLED]: 'Cancelado',
 };
-
-const readyLabel = (
-  tableSession: StationTicketWithRelations['order']['tableSession'],
-): string =>
-  tableSession.isCounter
-    ? [`#${tableSession.ticketNumber}`, tableSession.customerLabel]
-        .filter(Boolean)
-        .join(' ')
-    : tableSession.table.code;
 
 const timestampsFor = (
   status: StationTicketStatus,
@@ -400,7 +392,7 @@ export class UpdateStationTicketStatusService {
       orderId: ticket.orderId,
       createdByStaffUserId: ticket.order.createdByStaffUserId,
       branchId: ticket.branchId,
-      label: readyLabel(tableSession),
+      label: formatTicketLabel(tableSession),
       isCounter: tableSession.isCounter,
       openedByStaffUserId: tableSession.openedByStaffUserId,
     };

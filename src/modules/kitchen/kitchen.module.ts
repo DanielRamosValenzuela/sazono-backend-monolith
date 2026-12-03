@@ -4,6 +4,7 @@ import { AuthModule } from '../auth/auth.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { ListStationTicketsService } from './application/list-station-tickets.service';
+import { ReportStationTicketService } from './application/report-station-ticket.service';
 import { UpdateStationTicketStatusService } from './application/update-station-ticket-status.service';
 import { KitchenController } from './presentation/http/kitchen.controller';
 
@@ -13,6 +14,7 @@ import { KitchenController } from './presentation/http/kitchen.controller';
   providers: [
     ListStationTicketsService,
     UpdateStationTicketStatusService,
+    ReportStationTicketService,
     JwtAuthGuard,
     ProfileTypeGuard,
   ],

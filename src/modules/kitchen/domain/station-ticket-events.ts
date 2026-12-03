@@ -10,3 +10,15 @@ export interface StationTicketReadyEvent {
   stationName?: string;
   partial?: boolean;
 }
+
+export const STATION_TICKET_REPORTED_EVENT = 'station-ticket.reported';
+
+export interface StationTicketReportedEvent {
+  stationTicketId: string;
+  orderId: string;
+  branchId: string;
+  label: string;
+  stationName: string;
+  reason: string;
+  reportedByStaffUserId: string;
+}
