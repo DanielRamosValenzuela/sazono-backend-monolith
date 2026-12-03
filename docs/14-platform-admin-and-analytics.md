@@ -74,7 +74,7 @@ Comisión mensual de Sazono sobre las ventas netas de cada restaurante (módulo 
 | `POST :restaurantId/:period/reissue` | Reemite un estado `VOID` (ver abajo) |
 | `PATCH :restaurantId/:period` | Cuerpo `{ status: PAID \| WAIVED \| VOID, notes? }` (`notes` hasta 500 caracteres). Responde la fila actualizada y audita `PLATFORM_STATEMENT_STATUS_CHANGED` |
 
-Estados: `DRAFT` (calculado en vivo con los datos actuales; la fila que guarda el programador es solo un marcador) → `ISSUED` (congelado) → `PAID`, `WAIVED` o `VOID`. Con `PATCH` solo se permiten `ISSUED` → `PAID`/`WAIVED`/`VOID`, `PAID` → `VOID` y `WAIVED` → `VOID`; cualquier otra transición responde 400 (`Transición no permitida`), una fila inexistente 404, y exonerar o anular sin `notes` 400. El neto del mes es ventas brutas menos reembolsos más el arrastre del mes anterior; los descuentos se informan pero no se restan. Un neto negativo da comisión 0 y se arrastra al mes siguiente.
+Estados: `DRAFT` (calculado en vivo con los datos actuales; la fila que guarda el programador es solo un marcador) → `ISSUED` (congelado) → `PAID`, `WAIVED` o `VOID`. Con `PATCH` solo se permiten `ISSUED` → `PAID`/`WAIVED`/`VOID`, `PAID` → `VOID` y `WAIVED` → `VOID`; cualquier otra transición responde 400 (`Transición no permitida`), una fila inexistente 404, exonerar o anular sin `notes` 400 y una fila que cambió mientras se editaba 409. El neto del mes es ventas brutas menos reembolsos más el arrastre del mes anterior; los descuentos se informan pero no se restan. Un neto negativo da comisión 0 y se arrastra al mes siguiente.
 
 #### Reemisión de un estado anulado
 
@@ -83,7 +83,7 @@ Estados: `DRAFT` (calculado en vivo con los datos actuales; la fila que guarda e
 - Solo para un mes ya terminado (en `America/Santiago`) y para una fila guardada en estado `VOID`. Un mes en curso responde 400; un restaurante inexistente o sin fila para ese período, 404; una fila que no está `VOID`, 400 (`Solo se puede reemitir un estado de cuenta anulado.`).
 - Recalcula con los datos de hoy (ventas, propinas, descuentos, reembolsos y arrastre), toma el `platformFeeBps` actual del restaurante y reemplaza el desglose guardado. La fila queda `ISSUED` con `issuedAt` nuevo, `paidAt` y `notes` en `null`.
 - El cambio es condicional al estado `VOID` en la misma transacción: si otra persona la modificó entre tanto responde 409 y no escribe nada.
-- Audita `PLATFORM_STATEMENT_REISSUED` con el estado, las notas, las ventas netas y la comisión de antes y de después.
+- Audita `PLATFORM_STATEMENT_REISSUED`: `before` con el período, el estado, las notas, las ventas netas y la comisión de antes; `after` con el período, el estado, las ventas netas y la comisión de después.
 - Responde la fila actualizada, igual que `PATCH`. No hay otra forma de salir de `VOID`.
 
 Programador: `PlatformStatementsScheduler` revisa cada 15 minutos y, desde el día 1 a las 03:00 (`America/Santiago`), crea las filas `DRAFT` del mes anterior de los restaurantes facturables que aún no tienen fila (si el día 1 no corrió, lo hace en la primera revisión posterior). Queda apagado con `NODE_ENV=test` o `PLATFORM_FEE_SCHEDULER_ENABLED=false` (doc 55).
