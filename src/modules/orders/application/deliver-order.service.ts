@@ -54,16 +54,24 @@ export class DeliverOrderService {
       );
     }
 
-    await this.prisma.$transaction([
-      this.prisma.order.update({
+    await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.order.updateMany({
         where: {
           id: order.id,
+          status: OrderStatus.READY,
         },
         data: {
           status: OrderStatus.DELIVERED,
         },
-      }),
-      this.prisma.orderItem.updateMany({
+      });
+
+      if (claim.count === 0) {
+        throw new ConflictException(
+          'La orden ya no está lista: fue entregada o anulada mientras la procesabas.',
+        );
+      }
+
+      await tx.orderItem.updateMany({
         where: {
           orderId: order.id,
           status: {
@@ -73,8 +81,8 @@ export class DeliverOrderService {
         data: {
           status: OrderItemStatus.DELIVERED,
         },
-      }),
-    ]);
+      });
+    });
 
     const deliveredOrder = await this.prisma.order.findUniqueOrThrow({
       where: {

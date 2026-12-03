@@ -12,6 +12,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -20,6 +21,9 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+
+const trimString = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim() : value;
 
 const INTERNAL_TABLE_SESSION_OPENED_BY_SOURCES = [
   TableSessionOpenedBySource.WAITER,
@@ -54,12 +58,18 @@ export class CreateTableDto {
   @IsUUID()
   branchId!: string;
 
-  @ApiProperty({ example: 'M01' })
+  @ApiProperty({ example: 'M01', maxLength: 20 })
+  @Transform(trimString)
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
   code!: string;
 
-  @ApiProperty({ example: 'Mesa terraza 1' })
+  @ApiProperty({ example: 'Mesa terraza 1', maxLength: 60 })
+  @Transform(trimString)
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
   name!: string;
 
   @ApiPropertyOptional({ example: 4 })
@@ -104,6 +114,14 @@ export class CloseTableSessionDto {
   @IsString()
   @MaxLength(250)
   closeReason?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Confirma el cierre aunque queden ordenes sin entregar en cocina: se marcan como entregadas. Requiere rol ADMIN, SUPERVISOR o CASHIER.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }
 
 export class AbandonTableSessionDto {
@@ -199,6 +217,7 @@ export class CreateTableZoneDto {
   branchId!: string;
 
   @ApiProperty({ example: 'Terraza' })
+  @Transform(trimString)
   @IsString()
   @MinLength(1)
   @MaxLength(60)
@@ -207,6 +226,7 @@ export class CreateTableZoneDto {
 
 export class RenameTableZoneDto {
   @ApiProperty({ example: 'Terraza' })
+  @Transform(trimString)
   @IsString()
   @MinLength(1)
   @MaxLength(60)
@@ -254,9 +274,6 @@ export class BranchStaffMemberResponseDto {
   @ApiProperty()
   lastName!: string;
 }
-
-const trimString = ({ value }: { value: unknown }): unknown =>
-  typeof value === 'string' ? value.trim() : value;
 
 export class OpenCounterSessionDto {
   @ApiProperty({ format: 'uuid' })

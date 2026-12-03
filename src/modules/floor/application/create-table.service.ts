@@ -3,7 +3,7 @@
   ConflictException,
   Injectable,
 } from '@nestjs/common';
-import { Role, TableStatus } from '@prisma/client';
+import { Prisma, Role, TableStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -13,6 +13,9 @@ import type {
   CreateTableDto,
   TableResponseDto,
 } from '../presentation/http/dto/floor.dto';
+
+const DUPLICATE_TABLE_CODE_MESSAGE =
+  'Ya existe una mesa con ese código en la sucursal.';
 
 @Injectable()
 export class CreateTableService {
@@ -39,26 +42,36 @@ export class CreateTableService {
     const existingTable = await this.prisma.table.findFirst({
       where: {
         branchId: dto.branchId,
-        code: dto.code,
+        code: { equals: dto.code, mode: 'insensitive' },
       },
     });
 
     if (existingTable) {
-      throw new ConflictException(
-        'Ya existe una mesa con ese codigo en la sucursal.',
-      );
+      throw new ConflictException(DUPLICATE_TABLE_CODE_MESSAGE);
     }
 
-    const table = await this.prisma.table.create({
-      data: {
-        branchId: dto.branchId,
-        code: dto.code,
-        name: dto.name,
-        capacity: dto.capacity,
-        qrToken: randomUUID(),
-        status: TableStatus.AVAILABLE,
-      },
-    });
+    let table;
+
+    try {
+      table = await this.prisma.table.create({
+        data: {
+          branchId: dto.branchId,
+          code: dto.code,
+          name: dto.name,
+          capacity: dto.capacity,
+          qrToken: randomUUID(),
+          status: TableStatus.AVAILABLE,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(DUPLICATE_TABLE_CODE_MESSAGE);
+      }
+      throw error;
+    }
 
     return {
       tableId: table.id,

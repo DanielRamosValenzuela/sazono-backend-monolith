@@ -8,6 +8,9 @@ import type {
   TableZoneResponseDto,
 } from '../presentation/http/dto/floor.dto';
 
+const DUPLICATE_ZONE_MESSAGE =
+  'Ya existe una zona con ese nombre en esta sucursal.';
+
 @Injectable()
 export class CreateTableZoneService {
   constructor(
@@ -24,6 +27,18 @@ export class CreateTableZoneService {
       Role.SUPERVISOR,
     ]);
 
+    const duplicate = await this.prisma.tableZone.findFirst({
+      where: {
+        branchId: dto.branchId,
+        name: { equals: dto.name, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+
+    if (duplicate) {
+      throw new ConflictException(DUPLICATE_ZONE_MESSAGE);
+    }
+
     let createdZone;
 
     try {
@@ -38,9 +53,7 @@ export class CreateTableZoneService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException(
-          'Ya existe una zona con ese nombre en esta sucursal.',
-        );
+        throw new ConflictException(DUPLICATE_ZONE_MESSAGE);
       }
       throw error;
     }

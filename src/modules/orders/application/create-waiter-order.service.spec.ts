@@ -1,4 +1,8 @@
-﻿import { BadRequestException, ForbiddenException } from '@nestjs/common';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   BillStatus,
@@ -9,6 +13,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
+import { lockBill } from '../../billing/application/lock-bill';
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { ORDER_CREATED_EVENT } from '../domain/order-events';
 import { CreateWaiterOrderService } from './create-waiter-order.service';
@@ -47,6 +52,7 @@ describe('CreateWaiterOrderService', () => {
   const tableSessionFindUniqueMock = jest.fn();
   const orderFindUniqueOrThrowMock = jest.fn();
   const transactionMock = jest.fn();
+  const tableSessionFindUniqueOrThrowMock = jest.fn();
   const prisma = {
     tableSession: {
       findUnique: tableSessionFindUniqueMock,
@@ -83,6 +89,10 @@ describe('CreateWaiterOrderService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    tableSessionFindUniqueOrThrowMock.mockResolvedValue({
+      status: TableSessionStatus.OPEN,
+      bill: { status: BillStatus.OPEN },
+    });
     service = new CreateWaiterOrderService(
       prisma,
       BranchAccessService,
@@ -184,7 +194,10 @@ describe('CreateWaiterOrderService', () => {
           },
           stationTicket: { createMany: stationTicketCreateManyMock },
           stationTicketItem: { createMany: stationTicketItemCreateManyMock },
-          tableSession: { updateMany: tableSessionUpdateManyMock },
+          tableSession: {
+            updateMany: tableSessionUpdateManyMock,
+            findUniqueOrThrow: tableSessionFindUniqueOrThrowMock,
+          },
         }),
     );
 
@@ -375,7 +388,10 @@ describe('CreateWaiterOrderService', () => {
           },
           stationTicket: { createMany: stationTicketCreateManyMock },
           stationTicketItem: { createMany: stationTicketItemCreateManyMock },
-          tableSession: { updateMany: tableSessionUpdateManyMock },
+          tableSession: {
+            updateMany: tableSessionUpdateManyMock,
+            findUniqueOrThrow: tableSessionFindUniqueOrThrowMock,
+          },
         }),
     );
 
@@ -512,5 +528,111 @@ describe('CreateWaiterOrderService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  describe('lock ordering and in-transaction guards', () => {
+    const sessionSnapshot = {
+      id: 'session-1',
+      branchId: 'branch-1',
+      status: TableSessionStatus.OPEN,
+      bill: {
+        id: 'bill-1',
+        tableSessionId: 'session-1',
+        subtotalAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(0),
+        remainingAmount: new Prisma.Decimal(0),
+      },
+    };
+    const orderCreateMock = jest.fn();
+
+    beforeEach(() => {
+      tableSessionFindUniqueMock.mockResolvedValue(sessionSnapshot);
+      ensureAccessMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        roles: ['WAITER'],
+      });
+      resolveMock.mockResolvedValue([
+        {
+          menuItemId: 'menu-item-1',
+          name: 'Pisco Sour',
+          price: new Prisma.Decimal(5900),
+          menuCategoryId: 'category-bar',
+          categoryPath: ['Bar'],
+          preparationStationId: 'station-bar',
+          quantity: 1,
+          notes: null,
+          modifiers: [],
+        },
+      ]);
+      orderCreateMock.mockRejectedValue(new Error('stop after order.create'));
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            order: { create: orderCreateMock },
+            tableSession: {
+              findUniqueOrThrow: tableSessionFindUniqueOrThrowMock,
+            },
+          }),
+      );
+    });
+
+    const submit = () =>
+      service.execute(authUser, {
+        tableSessionId: 'session-1',
+        items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+      });
+
+    it('locks the bill before inserting the order', async () => {
+      await expect(submit()).rejects.toThrow('stop after order.create');
+
+      expect(lockBill).toHaveBeenCalledWith(expect.anything(), 'bill-1');
+      expect(jest.mocked(lockBill).mock.invocationCallOrder[0]).toBeLessThan(
+        orderCreateMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('rejects with TABLE_SESSION_NOT_ACTIVE when the table closed while the lock was awaited', async () => {
+      tableSessionFindUniqueOrThrowMock.mockResolvedValue({
+        status: TableSessionStatus.CLOSED,
+        bill: { status: BillStatus.PAID },
+      });
+
+      const error = await submit().catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'TABLE_SESSION_NOT_ACTIVE',
+      });
+      expect(orderCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the bill got paid between the snapshot and the lock', async () => {
+      tableSessionFindUniqueOrThrowMock.mockResolvedValue({
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+        bill: { status: BillStatus.PAID },
+      });
+
+      await expect(submit()).rejects.toBeInstanceOf(BadRequestException);
+      expect(orderCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('maps a Postgres deadlock to 409 BILL_BUSY', async () => {
+      orderCreateMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Raw query failed. Code: `40P01`. Message: `deadlock detected`',
+          { code: 'P2010', clientVersion: 'test' },
+        ),
+      );
+
+      const error = await submit().catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'BILL_BUSY',
+      });
+    });
   });
 });

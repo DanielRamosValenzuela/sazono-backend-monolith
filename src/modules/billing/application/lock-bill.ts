@@ -28,7 +28,7 @@ export async function lockBill(
   billId: string,
 ): Promise<void> {
   await tx.$queryRaw(
-    Prisma.sql`SELECT 1 FROM bills WHERE id = ${billId}::uuid FOR UPDATE`,
+    Prisma.sql`SELECT 1 FROM bills WHERE id = ${billId}::uuid FOR NO KEY UPDATE`,
   );
 }
 
@@ -52,7 +52,7 @@ export async function lockAndReadBill(
         ) AS "hasActiveDiscounts"
       FROM bills
       WHERE id = ${billId}::uuid
-      FOR UPDATE
+      FOR NO KEY UPDATE
     `,
   );
 

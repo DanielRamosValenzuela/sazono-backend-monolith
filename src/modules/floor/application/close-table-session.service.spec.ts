@@ -1,6 +1,13 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import {
   BillStatus,
+  OrderItemStatus,
+  OrderStatus,
+  PaymentPolicy,
   Prisma,
   Role,
   TableSessionOpenedBySource,
@@ -11,69 +18,68 @@ import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CloseTableSessionService } from './close-table-session.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
+import { lockBill } from '../../billing/application/lock-bill';
 
 jest.mock('../../billing/application/allocate-bill-number', () => ({
   allocateBillNumber: jest.fn().mockResolvedValue(7),
 }));
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
 
-type TransactionClient = {
-  bill: {
-    create: jest.Mock<
-      Promise<{
-        id: string;
-        remainingAmount: Prisma.Decimal;
-      }>,
-      [unknown]
-    >;
-    update: jest.Mock<Promise<unknown>, [unknown]>;
-  };
-  tableSession: {
-    update: jest.Mock<
-      Promise<{
-        id: string;
-        tableId: string;
-        branchId: string;
-        status: TableSessionStatus;
-        openedBySource: TableSessionOpenedBySource;
-        openedAt: Date;
-        closeReason: string | null;
-        closedAt: Date | null;
-      }>,
-      [unknown]
-    >;
-  };
-  table: {
-    update: jest.Mock<Promise<unknown>, [unknown]>;
-  };
-  order: {
-    updateMany: jest.Mock<Promise<unknown>, [unknown]>;
-  };
-  paymentAttempt: {
-    updateMany: jest.Mock<Promise<unknown>, [unknown]>;
-  };
+const authUser = {
+  sub: 'auth-1',
+  profileType: LoginProfileType.STAFF,
+  profileId: 'staff-1',
+  restaurantId: 'restaurant-1',
 };
 
-type BillRecord = {
-  id: string;
-  remainingAmount: Prisma.Decimal;
-};
+const sessionRow = (overrides: Record<string, unknown> = {}) => ({
+  id: 'session-1',
+  tableId: 'table-1',
+  branchId: 'branch-1',
+  status: TableSessionStatus.OPEN,
+  openedBySource: TableSessionOpenedBySource.WAITER,
+  openedAt: new Date('2026-07-03T12:00:00.000Z'),
+  closeReason: null,
+  closedAt: null,
+  isCounter: false,
+  bill: { id: 'bill-1', remainingAmount: new Prisma.Decimal('0') },
+  ...overrides,
+});
 
-type TableSessionRecord = {
-  id: string;
-  tableId: string;
-  branchId: string;
-  status: TableSessionStatus;
-  openedBySource: TableSessionOpenedBySource;
-  openedAt: Date;
-  closeReason: string | null;
-  closedAt: Date | null;
-};
+const billRow = (
+  status: BillStatus,
+  totalAmount: string,
+  remainingAmount = '0',
+) => ({
+  status,
+  totalAmount: new Prisma.Decimal(totalAmount),
+  remainingAmount: new Prisma.Decimal(remainingAmount),
+});
+
+const liveOrder = (
+  id: string,
+  status: OrderStatus,
+  itemName: string,
+  paymentPolicy: PaymentPolicy = PaymentPolicy.POSTPAID,
+) => ({
+  id,
+  billId: 'bill-1',
+  status,
+  paymentPolicy,
+  orderItems: [
+    {
+      id: `${id}-item`,
+      nameSnapshot: itemName,
+      status: OrderItemStatus.PENDING,
+    },
+  ],
+});
 
 describe('CloseTableSessionService', () => {
   const findUniqueMock = jest.fn();
   const transactionMock = jest.fn();
-  const orderUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
-  const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
   const prisma = {
     tableSession: {
       findUnique: findUniqueMock,
@@ -86,353 +92,365 @@ describe('CloseTableSessionService', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const tx = {
+    bill: { create: jest.fn(), update: jest.fn() },
+    tableSession: { findUniqueOrThrow: jest.fn(), update: jest.fn() },
+    table: { update: jest.fn() },
+    order: { findMany: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
+    paymentAttempt: { updateMany: jest.fn() },
+    orderItem: { updateMany: jest.fn() },
+    $queryRaw: jest.fn((query: { values: unknown[] }) =>
+      Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
+    ),
+  };
+
   let service: CloseTableSessionService;
+
+  const closeAs = (role: Role, dto: Record<string, unknown> = {}) => {
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles: [role],
+    });
+
+    return service.execute(authUser, 'session-1', dto);
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
     service = new CloseTableSessionService(prisma, BranchAccessService);
+    transactionMock.mockImplementation(
+      (callback: (client: unknown) => Promise<unknown>) => callback(tx),
+    );
+    findUniqueMock.mockResolvedValue(sessionRow());
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+      status: TableSessionStatus.OPEN,
+      bill: billRow(BillStatus.PAID, '5900'),
+    });
+    tx.tableSession.update.mockResolvedValue(
+      sessionRow({
+        status: TableSessionStatus.CLOSED,
+        closeReason: 'Caja cerrada',
+        closedAt: new Date('2026-07-03T13:00:00.000Z'),
+      }),
+    );
+    tx.bill.update.mockResolvedValue({});
+    tx.bill.create.mockResolvedValue({ id: 'bill-created' });
+    tx.table.update.mockResolvedValue({});
+    tx.order.findMany.mockResolvedValue([]);
+    tx.order.updateMany.mockResolvedValue({ count: 0 });
+    tx.order.count.mockResolvedValue(0);
+    tx.paymentAttempt.updateMany.mockResolvedValue({ count: 0 });
+    tx.orderItem.updateMany.mockResolvedValue({ count: 0 });
   });
 
   it('closes an active table session and frees the table', async () => {
-    findUniqueMock.mockResolvedValue({
-      id: 'session-1',
-      tableId: 'table-1',
-      branchId: 'branch-1',
-      status: TableSessionStatus.OPEN,
-      openedBySource: TableSessionOpenedBySource.WAITER,
-      openedAt: new Date('2026-07-03T12:00:00.000Z'),
-      closeReason: null,
-      closedAt: null,
-      bill: {
-        id: 'bill-1',
-        remainingAmount: new Prisma.Decimal('0'),
-      },
-    });
-    ensureAccessMock.mockResolvedValue({
-      staffUserId: 'staff-1',
-      restaurantId: 'restaurant-1',
-      branchId: 'branch-1',
-      roles: [Role.WAITER],
-    });
+    const result = await closeAs(Role.WAITER, { closeReason: 'Caja cerrada' });
 
-    const createBillMock = jest.fn<Promise<BillRecord>, [unknown]>();
-    const updateBillMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
-    const updateSessionMock = jest
-      .fn<
-        Promise<{
-          id: string;
-          tableId: string;
-          branchId: string;
-          status: TableSessionStatus;
-          openedBySource: TableSessionOpenedBySource;
-          openedAt: Date;
-          closeReason: string | null;
-          closedAt: Date | null;
-        }>,
-        [unknown]
-      >()
-      .mockResolvedValue({
-        id: 'session-1',
-        tableId: 'table-1',
-        branchId: 'branch-1',
-        status: TableSessionStatus.CLOSED,
-        openedBySource: TableSessionOpenedBySource.WAITER,
-        openedAt: new Date('2026-07-03T12:00:00.000Z'),
+    expect(tx.bill.create).not.toHaveBeenCalled();
+    expect(tx.bill.update).toHaveBeenCalledWith({
+      where: { id: 'bill-1' },
+      data: expect.objectContaining({
+        status: BillStatus.PAID,
+        resolvedByStaffUserId: 'staff-1',
         closeReason: 'Caja cerrada',
-        closedAt: new Date('2026-07-03T13:00:00.000Z'),
-      });
-    const updateTableMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
-
-    transactionMock.mockImplementation(
-      (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
-        callback({
-          bill: {
-            create: createBillMock,
-            update: updateBillMock,
-          },
-          tableSession: {
-            update: updateSessionMock,
-          },
-          table: {
-            update: updateTableMock,
-          },
-          order: { updateMany: orderUpdateManyMock },
-          paymentAttempt: { updateMany: attemptUpdateManyMock },
-        }),
+      }),
+    });
+    expect(tx.table.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: TableStatus.AVAILABLE } }),
     );
-
-    const result = await service.execute(
-      {
-        sub: 'auth-1',
-        profileType: LoginProfileType.STAFF,
-        profileId: 'staff-1',
-        restaurantId: 'restaurant-1',
-      },
-      'session-1',
-      {
-        closeReason: 'Caja cerrada',
-      },
-    );
-
-    expect(createBillMock).not.toHaveBeenCalled();
-    const updateBillArgs = updateBillMock.mock.calls[0]?.[0] as {
-      data: {
-        status: BillStatus;
-        resolvedByStaffUserId: string;
-        closeReason: string | null;
-      };
-    };
-    const updateTableArgs = updateTableMock.mock.calls[0]?.[0] as {
-      data: {
-        status: TableStatus;
-      };
-    };
-
-    expect(updateBillArgs.data.status).toBe(BillStatus.PAID);
-    expect(updateBillArgs.data.resolvedByStaffUserId).toBe('staff-1');
-    expect(updateBillArgs.data.closeReason).toBe('Caja cerrada');
-    expect(updateTableArgs.data.status).toBe(TableStatus.AVAILABLE);
     expect(result.status).toBe(TableSessionStatus.CLOSED);
   });
 
-  it('cancels the unpaid QR orders of the session and fails their offline attempts when closing', async () => {
-    findUniqueMock.mockResolvedValue({
-      id: 'session-1',
-      tableId: 'table-1',
-      branchId: 'branch-1',
-      status: TableSessionStatus.OPEN,
-      openedBySource: TableSessionOpenedBySource.WAITER,
-      openedAt: new Date('2026-07-03T12:00:00.000Z'),
-      closeReason: null,
-      closedAt: null,
-      bill: { id: 'bill-1', remainingAmount: new Prisma.Decimal('0') },
-    });
-    ensureAccessMock.mockResolvedValue({
-      staffUserId: 'staff-1',
-      restaurantId: 'restaurant-1',
-      branchId: 'branch-1',
-      roles: [Role.WAITER],
-    });
-    transactionMock.mockImplementation(
-      (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
-        callback({
-          bill: {
-            create: jest.fn(),
-            update: jest.fn().mockResolvedValue({}),
-          },
-          tableSession: {
-            update: jest.fn().mockResolvedValue({
-              id: 'session-1',
-              tableId: 'table-1',
-              branchId: 'branch-1',
-              status: TableSessionStatus.CLOSED,
-              openedBySource: TableSessionOpenedBySource.WAITER,
-              openedAt: new Date('2026-07-03T12:00:00.000Z'),
-              closeReason: null,
-              closedAt: new Date('2026-07-03T13:00:00.000Z'),
-            }),
-          },
-          table: { update: jest.fn().mockResolvedValue({}) },
-          order: { updateMany: orderUpdateManyMock },
-          paymentAttempt: { updateMany: attemptUpdateManyMock },
-        }),
-    );
+  it('locks the bill before reading the fresh session state', async () => {
+    await closeAs(Role.WAITER);
 
-    await service.execute(
-      {
-        sub: 'auth-1',
-        profileType: LoginProfileType.STAFF,
-        profileId: 'staff-1',
-        restaurantId: 'restaurant-1',
-      },
-      'session-1',
-      {},
-    );
-
-    expect(orderUpdateManyMock).toHaveBeenCalledWith({
-      where: {
-        tableSessionId: 'session-1',
-        status: { in: ['AWAITING_PAYMENT', 'PAYMENT_FAILED'] },
-      },
-      data: { status: 'CANCELLED' },
-    });
-    expect(attemptUpdateManyMock).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        status: 'PENDING',
-        provider: 'MANUAL',
-        order: {
-          tableSessionId: 'session-1',
-          status: { in: ['AWAITING_PAYMENT', 'PAYMENT_FAILED'] },
-        },
-      }),
-      data: { status: 'FAILED', failureReason: 'Mesa cerrada' },
-    });
-    expect(attemptUpdateManyMock.mock.invocationCallOrder[0]).toBeLessThan(
-      orderUpdateManyMock.mock.invocationCallOrder[0],
+    expect(lockBill).toHaveBeenCalledWith(tx, 'bill-1');
+    expect(jest.mocked(lockBill).mock.invocationCallOrder[0]).toBeLessThan(
+      tx.tableSession.findUniqueOrThrow.mock.invocationCallOrder[0],
     );
   });
 
   it('creates the missing bill for a legacy active session before closing it', async () => {
-    findUniqueMock.mockResolvedValue({
-      id: 'session-legacy',
-      tableId: 'table-1',
-      branchId: 'branch-1',
-      status: TableSessionStatus.OPEN,
-      openedBySource: TableSessionOpenedBySource.CASHIER,
-      openedAt: new Date('2026-07-03T12:00:00.000Z'),
-      closeReason: null,
-      closedAt: null,
-      bill: null,
-    });
-    ensureAccessMock.mockResolvedValue({
-      staffUserId: 'staff-2',
-      restaurantId: 'restaurant-1',
-      branchId: 'branch-1',
-      roles: [Role.CASHIER],
-    });
+    findUniqueMock.mockResolvedValue(sessionRow({ bill: null }));
 
-    const createBillMock = jest
-      .fn<Promise<BillRecord>, [unknown]>()
-      .mockResolvedValue({
-        id: 'bill-created',
-        remainingAmount: new Prisma.Decimal('0'),
-      });
-    const updateBillMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
-    const updateSessionMock = jest
-      .fn<
-        Promise<{
-          id: string;
-          tableId: string;
-          branchId: string;
-          status: TableSessionStatus;
-          openedBySource: TableSessionOpenedBySource;
-          openedAt: Date;
-          closeReason: string | null;
-          closedAt: Date | null;
-        }>,
-        [unknown]
-      >()
-      .mockResolvedValue({
-        id: 'session-legacy',
-        tableId: 'table-1',
+    await closeAs(Role.CASHIER);
+
+    expect(tx.bill.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tableSessionId: 'session-1',
         branchId: 'branch-1',
-        status: TableSessionStatus.CLOSED,
-        openedBySource: TableSessionOpenedBySource.CASHIER,
-        openedAt: new Date('2026-07-03T12:00:00.000Z'),
-        closeReason: null,
-        closedAt: new Date('2026-07-03T13:00:00.000Z'),
+        status: BillStatus.OPEN,
+      }),
+    });
+    expect(lockBill).toHaveBeenCalledWith(tx, 'bill-created');
+    expect(tx.bill.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'bill-created' } }),
+    );
+  });
+
+  describe('final bill status', () => {
+    const closedBillData = () =>
+      (tx.bill.update.mock.calls[0] as [{ data: { status: BillStatus } }])[0]
+        .data;
+
+    it('keeps a settled bill PAID without counting orders', async () => {
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+      expect(tx.order.count).not.toHaveBeenCalled();
+    });
+
+    it('marks an untouched OPEN bill with total 0 and no orders as VOID', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
       });
-    const updateTableMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
 
-    transactionMock.mockImplementation(
-      (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
-        callback({
-          bill: {
-            create: createBillMock,
-            update: updateBillMock,
-          },
-          tableSession: {
-            update: updateSessionMock,
-          },
-          table: {
-            update: updateTableMock,
-          },
-          order: { updateMany: orderUpdateManyMock },
-          paymentAttempt: { updateMany: attemptUpdateManyMock },
+      await closeAs(Role.WAITER);
+
+      expect(tx.order.count).toHaveBeenCalledWith({
+        where: {
+          tableSessionId: 'session-1',
+          status: { not: OrderStatus.CANCELLED },
+        },
+      });
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.bill.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ resolvedByStaffUserId: 'staff-1' }),
         }),
-    );
+      );
+    });
 
-    await service.execute(
-      {
-        sub: 'auth-2',
-        profileType: LoginProfileType.STAFF,
-        profileId: 'staff-2',
-        restaurantId: 'restaurant-1',
-      },
-      'session-legacy',
-      {},
-    );
+    it('marks a bill whose orders were all cancelled as VOID on a counter session', async () => {
+      findUniqueMock.mockResolvedValue(sessionRow({ isCounter: true }));
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
 
-    const createBillArgs = createBillMock.mock.calls[0]?.[0] as {
-      data: {
-        tableSessionId: string;
-        branchId: string;
-        status: BillStatus;
-      };
-    };
+      await closeAs(Role.CASHIER);
 
-    expect(createBillArgs.data.tableSessionId).toBe('session-legacy');
-    expect(createBillArgs.data.branchId).toBe('branch-1');
-    expect(createBillArgs.data.status).toBe(BillStatus.OPEN);
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.table.update).not.toHaveBeenCalled();
+    });
+
+    it('marks the bill created for a legacy session without orders as VOID', async () => {
+      findUniqueMock.mockResolvedValue(sessionRow({ bill: null }));
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+
+      await closeAs(Role.CASHIER);
+
+      expect(tx.bill.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'bill-created' },
+          data: expect.objectContaining({ status: BillStatus.VOID }),
+        }),
+      );
+    });
+
+    it('keeps PAID when a free item was ordered and not cancelled', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+      tx.order.count.mockResolvedValue(1);
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+    });
+
+    it('keeps PAID for a bill fully settled by a 100% discount', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.PAID, '0'),
+      });
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+      expect(tx.order.count).not.toHaveBeenCalled();
+    });
+
+    it('counts orders only after unpaid ones were cancelled by the close', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+      ]);
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.order.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.order.count.mock.invocationCallOrder[0],
+      );
+    });
   });
 
   it('rejects closing a session with pending balance', async () => {
-    findUniqueMock.mockResolvedValue({
-      id: 'session-1',
-      tableId: 'table-1',
-      branchId: 'branch-1',
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.OPEN,
-      openedBySource: TableSessionOpenedBySource.WAITER,
-      openedAt: new Date('2026-07-03T12:00:00.000Z'),
-      closeReason: null,
-      closedAt: null,
-      bill: {
-        id: 'bill-1',
-        remainingAmount: new Prisma.Decimal('15000'),
-      },
-    });
-    ensureAccessMock.mockResolvedValue({
-      staffUserId: 'staff-1',
-      restaurantId: 'restaurant-1',
-      branchId: 'branch-1',
-      roles: [Role.WAITER],
+      bill: billRow(BillStatus.PARTIALLY_PAID, '20000', '15000'),
     });
 
-    const createBillMock = jest.fn<Promise<BillRecord>, [unknown]>();
-    const updateBillMock = jest.fn<Promise<unknown>, [unknown]>();
-    const updateSessionMock = jest.fn<Promise<TableSessionRecord>, [unknown]>();
-    const updateTableMock = jest.fn<Promise<unknown>, [unknown]>();
+    await expect(closeAs(Role.WAITER)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(tx.tableSession.update).not.toHaveBeenCalled();
+    expect(tx.bill.update).not.toHaveBeenCalled();
+  });
 
-    transactionMock.mockImplementation(
-      (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
-        callback({
-          bill: {
-            create: createBillMock,
-            update: updateBillMock,
-          },
-          tableSession: {
-            update: updateSessionMock,
-          },
-          table: {
-            update: updateTableMock,
-          },
-          order: { updateMany: orderUpdateManyMock },
-          paymentAttempt: { updateMany: attemptUpdateManyMock },
-        }),
+  it('rejects when the stale snapshot said paid but a new order raised the balance', async () => {
+    findUniqueMock.mockResolvedValue(
+      sessionRow({
+        bill: { id: 'bill-1', remainingAmount: new Prisma.Decimal(0) },
+      }),
+    );
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+      status: TableSessionStatus.OPEN,
+      bill: billRow(BillStatus.OPEN, '5900', '5900'),
+    });
+
+    await expect(closeAs(Role.CASHIER)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(tx.table.update).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when the session was closed while waiting for the bill lock', async () => {
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+      status: TableSessionStatus.CLOSED,
+      bill: billRow(BillStatus.PAID, '5900'),
+    });
+
+    const error = await closeAs(Role.CASHIER).catch(
+      (caught: unknown) => caught,
     );
 
-    await expect(
-      service.execute(
-        {
-          sub: 'auth-1',
-          profileType: LoginProfileType.STAFF,
-          profileId: 'staff-1',
-          restaurantId: 'restaurant-1',
-        },
-        'session-1',
-        {},
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      code: 'TABLE_SESSION_NOT_ACTIVE',
+    });
+    expect(tx.tableSession.update).not.toHaveBeenCalled();
+  });
 
-    expect(updateSessionMock).not.toHaveBeenCalled();
-    expect(updateBillMock).not.toHaveBeenCalled();
+  describe('orders still in the kitchen', () => {
+    beforeEach(() => {
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('order-1', OrderStatus.IN_PREPARATION, 'Lomo saltado'),
+        liveOrder('order-2', OrderStatus.ROUTED, 'Pisco Sour'),
+        liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+      ]);
+    });
+
+    it('answers 409 ORDERS_NOT_DELIVERED with the item names and closes nothing', async () => {
+      const error = await closeAs(Role.WAITER).catch(
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'ORDERS_NOT_DELIVERED',
+        items: ['Lomo saltado', 'Pisco Sour'],
+        orderCount: 2,
+      });
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.tableSession.update).not.toHaveBeenCalled();
+    });
+
+    it('applies to virtual table sessions too', async () => {
+      findUniqueMock.mockResolvedValue(sessionRow({ isCounter: true }));
+
+      await expect(closeAs(Role.CASHIER)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('with force marks produced orders delivered and cancels the unpaid one', async () => {
+      const result = await closeAs(Role.SUPERVISOR, { force: true });
+
+      expect(result.status).toBe(TableSessionStatus.CLOSED);
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['order-3'] },
+          status: {
+            in: [
+              OrderStatus.DRAFT,
+              OrderStatus.AWAITING_PAYMENT,
+              OrderStatus.PAYMENT_FAILED,
+            ],
+          },
+        },
+        data: { status: OrderStatus.CANCELLED },
+      });
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['order-1', 'order-2'] },
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+        },
+        data: { status: OrderStatus.DELIVERED },
+      });
+      expect(tx.orderItem.updateMany).toHaveBeenCalledWith({
+        where: {
+          orderId: { in: ['order-1', 'order-2'] },
+          status: { not: OrderItemStatus.CANCELLED },
+        },
+        data: { status: OrderItemStatus.DELIVERED },
+      });
+    });
+
+    it('does not let a waiter force the close', async () => {
+      await expect(
+        closeAs(Role.WAITER, { force: true }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+  });
+
+  it('cancels an unpaid QR order silently without asking for confirmation', async () => {
+    tx.order.findMany.mockResolvedValue([
+      liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+    ]);
+
+    const result = await closeAs(Role.WAITER);
+
+    expect(result.status).toBe(TableSessionStatus.CLOSED);
+    expect(tx.order.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.order.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: OrderStatus.CANCELLED } }),
+    );
+    expect(tx.paymentAttempt.updateMany).toHaveBeenCalledWith({
+      where: {
+        orderId: { in: ['order-3'] },
+        status: 'PENDING',
+        provider: 'MANUAL',
+      },
+      data: { status: 'FAILED', failureReason: 'Mesa cerrada' },
+    });
+    expect(
+      tx.paymentAttempt.updateMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(tx.order.updateMany.mock.invocationCallOrder[0]);
+  });
+
+  it('answers 409 BILL_BUSY instead of waiting when an unpaid QR order is being paid right now', async () => {
+    tx.order.findMany.mockResolvedValue([
+      liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+    ]);
+    tx.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(closeAs(Role.WAITER)).rejects.toMatchObject({
+      response: { code: 'BILL_BUSY' },
+    });
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+    expect(tx.tableSession.update).not.toHaveBeenCalled();
   });
 });

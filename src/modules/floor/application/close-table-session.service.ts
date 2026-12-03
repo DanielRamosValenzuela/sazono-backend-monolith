@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
 } from '@nestjs/common';
 import {
   BillStatus,
   OrderStatus,
+  type Prisma,
   Role,
   TableSessionStatus,
   TableStatus,
@@ -19,7 +21,33 @@ import type {
   TableSessionResponseDto,
 } from '../presentation/http/dto/floor.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
-import { cancelUnpaidSessionOrders } from './cancel-unpaid-session-orders';
+import { lockBill } from '../../billing/application/lock-bill';
+import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
+import {
+  ORDERS_NOT_DELIVERED_CODE,
+  findLiveSessionOrders,
+  kitchenItemNames,
+  ordersInKitchen,
+  settleLiveSessionOrders,
+} from './settle-session-orders';
+
+const FORCE_CLOSE_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
+
+async function finalBillStatus(
+  tx: Prisma.TransactionClient,
+  tableSessionId: string,
+  bill: { status: BillStatus; totalAmount: Prisma.Decimal } | null,
+): Promise<BillStatus> {
+  if (bill?.status !== BillStatus.OPEN || !bill.totalAmount.isZero()) {
+    return BillStatus.PAID;
+  }
+
+  const keptOrders = await tx.order.count({
+    where: { tableSessionId, status: { not: OrderStatus.CANCELLED } },
+  });
+
+  return keptOrders === 0 ? BillStatus.VOID : BillStatus.PAID;
+}
 
 @Injectable()
 export class CloseTableSessionService {
@@ -58,82 +86,119 @@ export class CloseTableSessionService {
       [Role.ADMIN, Role.SUPERVISOR, Role.WAITER, Role.CASHIER],
     );
 
+    if (
+      dto.force &&
+      !context.roles.some((role) => FORCE_CLOSE_ROLES.includes(role))
+    ) {
+      throw new ForbiddenException(
+        'Solo caja, supervisor o admin puede cerrar una mesa con órdenes sin entregar.',
+      );
+    }
+
     const normalizedCloseReason = this.normalizeCloseReason(dto.closeReason);
 
-    const closedSession = await this.prisma.$transaction(async (tx) => {
-      const bill =
-        existingSession.bill ??
-        (await tx.bill.create({
-          data: {
-            tableSessionId: existingSession.id,
-            branchId: existingSession.branchId,
-            number: await allocateBillNumber(tx, existingSession.branchId),
-            status: BillStatus.OPEN,
-          },
-        }));
+    const closedSession = await mapBillLockConflict(
+      this.prisma.$transaction(async (tx) => {
+        const billId =
+          existingSession.bill?.id ??
+          (
+            await tx.bill.create({
+              data: {
+                tableSessionId: existingSession.id,
+                branchId: existingSession.branchId,
+                number: await allocateBillNumber(tx, existingSession.branchId),
+                status: BillStatus.OPEN,
+              },
+            })
+          ).id;
 
-      if (bill.remainingAmount.gt(0)) {
-        throw new BadRequestException(
-          'No se puede cerrar la mesa porque la cuenta aun tiene saldo pendiente.',
-        );
-      }
+        await lockBill(tx, billId);
 
-      if (existingSession.isCounter) {
-        const undeliveredOrders = await tx.order.count({
-          where: {
-            tableSessionId: existingSession.id,
-            status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+        const current = await tx.tableSession.findUniqueOrThrow({
+          where: { id: existingSession.id },
+          select: {
+            status: true,
+            bill: {
+              select: {
+                status: true,
+                totalAmount: true,
+                remainingAmount: true,
+              },
+            },
           },
         });
 
-        if (undeliveredOrders > 0) {
-          throw new ConflictException(
-            'No se puede cerrar el pedido de mesa virtual porque aun tiene ordenes sin entregar.',
+        if (!ACTIVE_TABLE_SESSION_STATUSES.includes(current.status)) {
+          throw new ConflictException({
+            message: 'La mesa ya fue cerrada o marcada como abandonada.',
+            code: 'TABLE_SESSION_NOT_ACTIVE',
+          });
+        }
+
+        if (current.bill?.remainingAmount.gt(0)) {
+          throw new BadRequestException(
+            'No se puede cerrar la mesa porque la cuenta aún tiene saldo pendiente.',
           );
         }
-      }
 
-      await cancelUnpaidSessionOrders(tx, existingSession.id);
+        const liveOrders = await findLiveSessionOrders(tx, existingSession.id);
 
-      const closedAt = new Date();
+        if (ordersInKitchen(liveOrders).length > 0 && !dto.force) {
+          throw new ConflictException({
+            message:
+              'Hay órdenes sin entregar en cocina. Confirma para cerrar la mesa igual.',
+            code: ORDERS_NOT_DELIVERED_CODE,
+            items: kitchenItemNames(liveOrders),
+            orderCount: ordersInKitchen(liveOrders).length,
+          });
+        }
 
-      const updatedSession = await tx.tableSession.update({
-        where: {
-          id: existingSession.id,
-        },
-        data: {
-          status: TableSessionStatus.CLOSED,
-          closedByStaffUserId: context.staffUserId,
-          closeReason: normalizedCloseReason,
-          closedAt,
-        },
-      });
+        await settleLiveSessionOrders(tx, liveOrders, {
+          cancelNotStarted: false,
+          reason: normalizedCloseReason,
+          actorStaffUserId: context.staffUserId,
+        });
 
-      if (!existingSession.isCounter) {
-        await tx.table.update({
+        const closedAt = new Date();
+
+        const updatedSession = await tx.tableSession.update({
           where: {
-            id: existingSession.tableId,
+            id: existingSession.id,
           },
           data: {
-            status: TableStatus.AVAILABLE,
+            status: TableSessionStatus.CLOSED,
+            closedByStaffUserId: context.staffUserId,
+            closeReason: normalizedCloseReason,
+            closedAt,
           },
         });
-      }
 
-      await tx.bill.update({
-        where: {
-          id: bill.id,
-        },
-        data: {
-          status: BillStatus.PAID,
-          resolvedByStaffUserId: context.staffUserId,
-          closeReason: normalizedCloseReason,
-          closedAt,
-        },
-      });
+        if (!existingSession.isCounter) {
+          await tx.table.update({
+            where: {
+              id: existingSession.tableId,
+            },
+            data: {
+              status: TableStatus.AVAILABLE,
+            },
+          });
+        }
 
-      return updatedSession;
-    });
+        await tx.bill.update({
+          where: {
+            id: billId,
+          },
+          data: {
+            status: await finalBillStatus(tx, existingSession.id, current.bill),
+            resolvedByStaffUserId: context.staffUserId,
+            closeReason: normalizedCloseReason,
+            closedAt,
+          },
+        });
+
+        return updatedSession;
+      }),
+    );
 
     return {
       tableSessionId: closedSession.id,

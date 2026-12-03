@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   BillStatus,
@@ -24,6 +28,8 @@ import type {
   OrderResponseDto,
 } from '../presentation/http/dto/orders.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
+import { lockBill } from '../../billing/application/lock-bill';
+import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
 import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 
 @Injectable()
@@ -89,48 +95,72 @@ export class CreateWaiterOrderService {
     const context = accessResult.value;
     const resolvedItems = resolveResult.value;
 
-    const placed = await this.prisma.$transaction(async (tx) => {
-      const bill =
-        tableSession.bill ??
-        (await tx.bill.create({
+    const placed = await mapBillLockConflict(
+      this.prisma.$transaction(async (tx) => {
+        if (tableSession.bill) {
+          await lockBill(tx, tableSession.bill.id);
+        }
+
+        const current = await tx.tableSession.findUniqueOrThrow({
+          where: { id: tableSession.id },
+          select: { status: true, bill: { select: { status: true } } },
+        });
+
+        if (!ACTIVE_TABLE_SESSION_STATUSES.includes(current.status)) {
+          throw new ConflictException({
+            message: 'La mesa se cerró mientras enviabas el pedido.',
+            code: 'TABLE_SESSION_NOT_ACTIVE',
+          });
+        }
+
+        if (current.bill?.status === BillStatus.PAID) {
+          throw new BadRequestException(
+            'La cuenta ya fue pagada; no se pueden agregar órdenes. Cierra la mesa.',
+          );
+        }
+
+        const bill =
+          tableSession.bill ??
+          (await tx.bill.create({
+            data: {
+              tableSessionId: tableSession.id,
+              branchId: tableSession.branchId,
+              number: await allocateBillNumber(tx, tableSession.branchId),
+              status: BillStatus.OPEN,
+            },
+          }));
+
+        const order = await tx.order.create({
           data: {
             tableSessionId: tableSession.id,
+            billId: bill.id,
             branchId: tableSession.branchId,
-            number: await allocateBillNumber(tx, tableSession.branchId),
-            status: BillStatus.OPEN,
+            source: OrderSource.WAITER,
+            paymentPolicy: PaymentPolicy.POSTPAID,
+            status: OrderStatus.ROUTED,
+            createdByStaffUserId: context.staffUserId,
+            submittedAt: new Date(),
+            notes: dto.notes?.trim() || null,
           },
-        }));
+        });
 
-      const order = await tx.order.create({
-        data: {
-          tableSessionId: tableSession.id,
-          billId: bill.id,
-          branchId: tableSession.branchId,
-          source: OrderSource.WAITER,
-          paymentPolicy: PaymentPolicy.POSTPAID,
-          status: OrderStatus.ROUTED,
-          createdByStaffUserId: context.staffUserId,
-          submittedAt: new Date(),
-          notes: dto.notes?.trim() || null,
-        },
-      });
+        const orderItemsWithIds = await insertOrderItems(
+          tx,
+          order.id,
+          resolvedItems,
+        );
 
-      const orderItemsWithIds = await insertOrderItems(
-        tx,
-        order.id,
-        resolvedItems,
-      );
+        await applyOrderChargeToBill(tx, bill.id, orderItemsWithIds);
+        await reconcileBillSplit(tx, bill.id);
+        const ticketIds = await routeOrderToStations(
+          tx,
+          order,
+          orderItemsWithIds,
+        );
 
-      await applyOrderChargeToBill(tx, bill.id, orderItemsWithIds);
-      await reconcileBillSplit(tx, bill.id);
-      const ticketIds = await routeOrderToStations(
-        tx,
-        order,
-        orderItemsWithIds,
-      );
-
-      return { orderId: order.id, ticketIds };
-    });
+        return { orderId: order.id, ticketIds };
+      }),
+    );
 
     await enqueueStationTicketPrintsAfterCommit(this.prisma, placed.ticketIds);
 

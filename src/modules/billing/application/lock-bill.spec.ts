@@ -1,6 +1,17 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { lockAndReadBill } from './lock-bill';
+import { lockAndReadBill, lockBill } from './lock-bill';
+
+describe('lockBill', () => {
+  it('takes FOR NO KEY UPDATE so FK inserts into the bill do not deadlock with it', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ '?column?': 1 }]);
+    const tx = { $queryRaw: queryRaw } as unknown as Prisma.TransactionClient;
+
+    await lockBill(tx, 'bill-1');
+
+    expect(queryRaw.mock.calls[0][0].sql).toContain('FOR NO KEY UPDATE');
+  });
+});
 
 describe('lockAndReadBill', () => {
   it('locks the bill row and returns its money columns as decimals in one query', async () => {
@@ -21,7 +32,7 @@ describe('lockAndReadBill', () => {
     const bill = await lockAndReadBill(tx, 'bill-1');
 
     expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(queryRaw.mock.calls[0][0].sql).toContain('FOR UPDATE');
+    expect(queryRaw.mock.calls[0][0].sql).toContain('FOR NO KEY UPDATE');
     expect(bill.id).toBe('bill-1');
     expect(bill.tableSessionId).toBe('session-1');
     expect(bill.subtotalAmount).toEqual(new Prisma.Decimal(12000));
