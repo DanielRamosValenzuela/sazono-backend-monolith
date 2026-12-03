@@ -1,5 +1,6 @@
 ﻿import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
@@ -17,6 +18,12 @@ import type {
   AbandonTableSessionDto,
   TableSessionResponseDto,
 } from '../presentation/http/dto/floor.dto';
+import { lockBill } from '../../billing/application/lock-bill';
+import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
+import {
+  findLiveSessionOrders,
+  settleLiveSessionOrders,
+} from './settle-session-orders';
 
 const ABANDON_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
 
@@ -79,48 +86,82 @@ export class AbandonTableSessionService {
       );
     }
 
-    const abandonedSession = await this.prisma.$transaction(async (tx) => {
-      const closedAt = new Date();
+    const abandonedSession = await mapBillLockConflict(
+      this.prisma.$transaction(async (tx) => {
+        if (existingSession.bill) {
+          await lockBill(tx, existingSession.bill.id);
+        }
 
-      const updatedSession = await tx.tableSession.update({
-        where: {
-          id: existingSession.id,
-        },
-        data: {
-          status: TableSessionStatus.ABANDONED,
-          closedByStaffUserId: context.staffUserId,
-          closeReason,
-          closedAt,
-        },
-      });
+        const current = await tx.tableSession.findUniqueOrThrow({
+          where: { id: existingSession.id },
+          select: { status: true, bill: { select: { status: true } } },
+        });
 
-      if (existingSession.bill) {
-        await tx.bill.update({
+        if (!ACTIVE_TABLE_SESSION_STATUSES.includes(current.status)) {
+          throw new ConflictException({
+            message: 'La mesa ya fue cerrada o marcada como abandonada.',
+            code: 'TABLE_SESSION_NOT_ACTIVE',
+          });
+        }
+
+        if (current.bill?.status === BillStatus.PAID) {
+          throw new BadRequestException(
+            'La cuenta ya fue pagada; no puede marcarse como abandonada. Cierra la mesa.',
+          );
+        }
+
+        await settleLiveSessionOrders(
+          tx,
+          await findLiveSessionOrders(tx, existingSession.id),
+          {
+            cancelNotStarted: true,
+            reason: closeReason,
+            actorStaffUserId: context.staffUserId,
+          },
+        );
+
+        const closedAt = new Date();
+
+        const updatedSession = await tx.tableSession.update({
           where: {
-            id: existingSession.bill.id,
+            id: existingSession.id,
           },
           data: {
-            status: BillStatus.ABANDONED,
-            resolvedByStaffUserId: context.staffUserId,
+            status: TableSessionStatus.ABANDONED,
+            closedByStaffUserId: context.staffUserId,
             closeReason,
             closedAt,
           },
         });
-      }
 
-      if (!existingSession.isCounter) {
-        await tx.table.update({
-          where: {
-            id: existingSession.tableId,
-          },
-          data: {
-            status: TableStatus.AVAILABLE,
-          },
-        });
-      }
+        if (existingSession.bill) {
+          await tx.bill.update({
+            where: {
+              id: existingSession.bill.id,
+            },
+            data: {
+              status: BillStatus.ABANDONED,
+              resolvedByStaffUserId: context.staffUserId,
+              closeReason,
+              closedAt,
+            },
+          });
+        }
 
-      return updatedSession;
-    });
+        if (!existingSession.isCounter) {
+          await tx.table.update({
+            where: {
+              id: existingSession.tableId,
+            },
+            data: {
+              status: TableStatus.AVAILABLE,
+            },
+          });
+        }
+
+        return updatedSession;
+      }),
+    );
 
     return {
       tableSessionId: abandonedSession.id,

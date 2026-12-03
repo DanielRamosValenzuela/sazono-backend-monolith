@@ -1,0 +1,126 @@
+import {
+  OrderItemStatus,
+  OrderStatus,
+  type PaymentPolicy,
+  type Prisma,
+} from '@prisma/client';
+import { cancelOrderInTx } from '../../orders/application/cancel-order-in-tx';
+import {
+  PRE_PRODUCTION_ORDER_STATUSES,
+  QUEUED_NOT_STARTED_ORDER_STATUSES,
+} from '../../orders/domain/order-status-groups';
+
+export type SessionLiveOrder = {
+  id: string;
+  billId: string;
+  status: OrderStatus;
+  paymentPolicy: PaymentPolicy;
+  orderItems: Array<{
+    id: string;
+    nameSnapshot: string;
+    status: OrderItemStatus;
+  }>;
+};
+
+export const ORDERS_NOT_DELIVERED_CODE = 'ORDERS_NOT_DELIVERED';
+
+export function findLiveSessionOrders(
+  tx: Prisma.TransactionClient,
+  tableSessionId: string,
+): Promise<SessionLiveOrder[]> {
+  return tx.order.findMany({
+    where: {
+      tableSessionId,
+      status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+    },
+    select: {
+      id: true,
+      billId: true,
+      status: true,
+      paymentPolicy: true,
+      orderItems: { select: { id: true, nameSnapshot: true, status: true } },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+export function ordersInKitchen(
+  orders: SessionLiveOrder[],
+): SessionLiveOrder[] {
+  return orders.filter(
+    (order) => !PRE_PRODUCTION_ORDER_STATUSES.includes(order.status),
+  );
+}
+
+export function kitchenItemNames(orders: SessionLiveOrder[]): string[] {
+  const names = ordersInKitchen(orders).flatMap((order) =>
+    order.orderItems
+      .filter((item) => item.status !== OrderItemStatus.CANCELLED)
+      .map((item) => item.nameSnapshot),
+  );
+
+  return [...new Set(names)];
+}
+
+export async function settleLiveSessionOrders(
+  tx: Prisma.TransactionClient,
+  orders: SessionLiveOrder[],
+  options: {
+    cancelNotStarted: boolean;
+    reason: string | null;
+    actorStaffUserId: string | null;
+  },
+): Promise<void> {
+  const unpaidIds = orders
+    .filter((order) => PRE_PRODUCTION_ORDER_STATUSES.includes(order.status))
+    .map((order) => order.id);
+
+  if (unpaidIds.length > 0) {
+    await tx.order.updateMany({
+      where: {
+        id: { in: unpaidIds },
+        status: { in: PRE_PRODUCTION_ORDER_STATUSES },
+      },
+      data: { status: OrderStatus.CANCELLED },
+    });
+    await tx.orderItem.updateMany({
+      where: { orderId: { in: unpaidIds } },
+      data: { status: OrderItemStatus.CANCELLED },
+    });
+  }
+
+  const producedIds: string[] = [];
+
+  for (const order of ordersInKitchen(orders)) {
+    if (
+      options.cancelNotStarted &&
+      QUEUED_NOT_STARTED_ORDER_STATUSES.includes(order.status)
+    ) {
+      await cancelOrderInTx(
+        tx,
+        order,
+        options.reason,
+        options.actorStaffUserId,
+      );
+    } else {
+      producedIds.push(order.id);
+    }
+  }
+
+  if (producedIds.length > 0) {
+    await tx.order.updateMany({
+      where: {
+        id: { in: producedIds },
+        status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+      },
+      data: { status: OrderStatus.DELIVERED },
+    });
+    await tx.orderItem.updateMany({
+      where: {
+        orderId: { in: producedIds },
+        status: { not: OrderItemStatus.CANCELLED },
+      },
+      data: { status: OrderItemStatus.DELIVERED },
+    });
+  }
+}

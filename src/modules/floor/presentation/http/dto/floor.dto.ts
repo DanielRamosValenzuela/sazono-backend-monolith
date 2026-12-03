@@ -104,6 +104,14 @@ export class CloseTableSessionDto {
   @IsString()
   @MaxLength(250)
   closeReason?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Confirma el cierre aunque queden ordenes sin entregar en cocina: se marcan como entregadas. Requiere rol ADMIN, SUPERVISOR o CASHIER.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }
 
 export class AbandonTableSessionDto {

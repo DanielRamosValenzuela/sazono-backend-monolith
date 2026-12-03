@@ -1,5 +1,13 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { BillStatus, Prisma, Role, TableSessionStatus } from '@prisma/client';
+import {
+  BillStatus,
+  OrderItemStatus,
+  OrderStatus,
+  PaymentPolicy,
+  Prisma,
+  Role,
+  TableSessionStatus,
+} from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -7,12 +15,32 @@ import { AbandonStaleCounterSessionsService } from './abandon-stale-counter-sess
 import { AbandonTableSessionService } from './abandon-table-session.service';
 import { CloseTableSessionService } from './close-table-session.service';
 
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+
 const authUser = {
   sub: 'auth-1',
   profileType: LoginProfileType.STAFF,
   profileId: 'staff-1',
   restaurantId: 'restaurant-1',
 };
+
+const liveOrder = (status: OrderStatus, id = 'order-1') => ({
+  id,
+  billId: 'bill-1',
+  status,
+  paymentPolicy: PaymentPolicy.POSTPAID,
+  orderItems: [
+    {
+      id: `${id}-item`,
+      nameSnapshot: 'Papas',
+      status: OrderItemStatus.PENDING,
+    },
+  ],
+});
+
+const sweepFindManyMock = jest.fn();
 
 const baseSession = {
   id: 'session-1',
@@ -44,12 +72,13 @@ describe('counter session lifecycle', () => {
   const tx = {
     tableSession: {
       update: jest.fn(),
-      findMany: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       updateMany: jest.fn(),
     },
     bill: { update: jest.fn(), updateMany: jest.fn() },
     table: { update: jest.fn() },
-    order: { count: jest.fn() },
+    order: { findMany: jest.fn(), updateMany: jest.fn() },
+    orderItem: { updateMany: jest.fn() },
   };
 
   beforeEach(() => {
@@ -61,6 +90,16 @@ describe('counter session lifecycle', () => {
       ...baseSession,
       status: TableSessionStatus.CLOSED,
     });
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+      status: TableSessionStatus.OPEN,
+      bill: {
+        remainingAmount: new Prisma.Decimal('0'),
+        status: BillStatus.OPEN,
+      },
+    });
+    tx.order.findMany.mockResolvedValue([]);
+    tx.order.updateMany.mockResolvedValue({ count: 0 });
+    tx.orderItem.updateMany.mockResolvedValue({ count: 0 });
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       restaurantId: 'restaurant-1',
@@ -74,23 +113,24 @@ describe('counter session lifecycle', () => {
 
     it('rejects with 409 while an order is still not delivered', async () => {
       findUniqueMock.mockResolvedValue(baseSession);
-      tx.order.count.mockResolvedValue(1);
+      tx.order.findMany.mockResolvedValue([liveOrder(OrderStatus.ROUTED)]);
 
       await expect(
         service.execute(authUser, 'session-1', {}),
       ).rejects.toBeInstanceOf(ConflictException);
-      expect(tx.order.count).toHaveBeenCalledWith({
-        where: {
-          tableSessionId: 'session-1',
-          status: { notIn: ['CANCELLED', 'DELIVERED'] },
-        },
-      });
+      expect(tx.order.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            tableSessionId: 'session-1',
+            status: { notIn: ['CANCELLED', 'DELIVERED'] },
+          },
+        }),
+      );
       expect(tx.tableSession.update).not.toHaveBeenCalled();
     });
 
     it('closes without touching the virtual table once everything is delivered', async () => {
       findUniqueMock.mockResolvedValue(baseSession);
-      tx.order.count.mockResolvedValue(0);
 
       await service.execute(authUser, 'session-1', {});
 
@@ -130,30 +170,55 @@ describe('counter session lifecycle', () => {
     });
   });
 
-  describe('stale auto-abandon', () => {
-    const service = new AbandonStaleCounterSessionsService(prisma);
+  describe('stale sweep', () => {
     const now = new Date('2026-07-08T12:00:00.000Z');
+    const cutoff = new Date('2026-07-08T00:00:00.000Z');
+    const prismaWithSweep = {
+      tableSession: { findMany: sweepFindManyMock },
+      $transaction: transactionMock,
+    } as unknown as PrismaService;
+    const service = new AbandonStaleCounterSessionsService(prismaWithSweep);
 
-    it('abandons session and bill for counter sessions open for more than 12h', async () => {
-      tx.tableSession.findMany.mockResolvedValue([{ id: 's1' }, { id: 's2' }]);
-      tx.tableSession.updateMany.mockResolvedValue({ count: 2 });
+    const candidate = (id: string) => ({ id, bill: { id: `bill-${id}` } });
 
-      const count = await service.execute(now);
+    beforeEach(() => {
+      sweepFindManyMock.mockReset();
+    });
 
-      expect(count).toBe(2);
-      expect(tx.tableSession.findMany).toHaveBeenCalledWith({
+    it('only selects stale counter sessions without a recently updated live order', async () => {
+      sweepFindManyMock.mockResolvedValue([]);
+
+      expect(await service.execute(now)).toBe(0);
+      expect(sweepFindManyMock).toHaveBeenCalledWith({
         where: {
           isCounter: true,
           status: {
             in: [TableSessionStatus.OPEN, TableSessionStatus.PAYMENT_COMPLETED],
           },
-          openedAt: { lt: new Date('2026-07-08T00:00:00.000Z') },
+          openedAt: { lt: cutoff },
+          orders: {
+            none: {
+              status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+              updatedAt: { gte: cutoff },
+            },
+          },
         },
-        select: { id: true },
+        select: { id: true, bill: { select: { id: true } } },
       });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('abandons an unpaid session and its bill', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s1')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.OPEN },
+      });
+
+      expect(await service.execute(now)).toBe(1);
       expect(tx.tableSession.updateMany).toHaveBeenCalledWith({
         where: {
-          id: { in: ['s1', 's2'] },
+          id: 's1',
           status: {
             in: [TableSessionStatus.OPEN, TableSessionStatus.PAYMENT_COMPLETED],
           },
@@ -166,7 +231,7 @@ describe('counter session lifecycle', () => {
       });
       expect(tx.bill.updateMany).toHaveBeenCalledWith({
         where: {
-          tableSessionId: { in: ['s1', 's2'] },
+          tableSessionId: 's1',
           status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
         },
         data: {
@@ -177,11 +242,117 @@ describe('counter session lifecycle', () => {
       });
     });
 
-    it('does nothing when no session is stale', async () => {
-      tx.tableSession.findMany.mockResolvedValue([]);
+    it('closes a fully paid ticket instead of marking it abandoned and keeps the bill PAID', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s2')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+        bill: { status: BillStatus.PAID },
+      });
 
-      expect(await service.execute(now)).toBe(0);
+      expect(await service.execute(now)).toBe(1);
+      expect(tx.tableSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            status: TableSessionStatus.CLOSED,
+            closeReason: 'auto-closed',
+            closedAt: now,
+          },
+        }),
+      );
+      expect(tx.bill.updateMany).toHaveBeenCalledWith({
+        where: {
+          tableSessionId: 's2',
+          status: BillStatus.PAID,
+          closedAt: null,
+        },
+        data: { closeReason: 'auto-closed', closedAt: now },
+      });
+    });
+
+    it('abandons a PAYMENT_COMPLETED ticket whose bill is not paid', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s3')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+        bill: { status: BillStatus.PARTIALLY_PAID },
+      });
+
+      await service.execute(now);
+
+      expect(tx.tableSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: TableSessionStatus.ABANDONED,
+          }),
+        }),
+      );
+    });
+
+    it('cancels queued orders of an abandoned ticket and delivers produced ones', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s4')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.OPEN },
+      });
+      tx.order.findMany.mockResolvedValue([
+        liveOrder(OrderStatus.AWAITING_PAYMENT, 'order-a'),
+        liveOrder(OrderStatus.IN_PREPARATION, 'order-b'),
+      ]);
+
+      await service.execute(now);
+
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['order-b'] },
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+        },
+        data: { status: OrderStatus.DELIVERED },
+      });
+    });
+
+    it('delivers the orders of a paid ticket instead of cancelling them', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s5')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+        bill: { status: BillStatus.PAID },
+      });
+      tx.order.findMany.mockResolvedValue([
+        liveOrder(OrderStatus.ROUTED, 'order-c'),
+      ]);
+
+      await service.execute(now);
+
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['order-c'] },
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+        },
+        data: { status: OrderStatus.DELIVERED },
+      });
+    });
+
+    it('skips a session somebody else already closed', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s6')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.CLOSED,
+        bill: { status: BillStatus.PAID },
+      });
+
+      await service.execute(now);
+
       expect(tx.tableSession.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps sweeping when one session fails', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('bad'), candidate('ok')]);
+      tx.tableSession.findUniqueOrThrow
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValueOnce({
+          status: TableSessionStatus.OPEN,
+          bill: { status: BillStatus.OPEN },
+        });
+
+      expect(await service.execute(now)).toBe(1);
+      expect(tx.tableSession.updateMany).toHaveBeenCalledTimes(1);
     });
   });
 });
