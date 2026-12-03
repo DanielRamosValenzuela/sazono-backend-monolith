@@ -73,6 +73,8 @@ describe('AbandonTableSessionService', () => {
     });
     const billUpdateMock = jest.fn().mockResolvedValue({});
     const tableUpdateMock = jest.fn().mockResolvedValue({});
+    const orderUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
+    const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
 
     transactionMock.mockImplementation(
       (callback: (tx: unknown) => Promise<unknown>) =>
@@ -80,6 +82,8 @@ describe('AbandonTableSessionService', () => {
           tableSession: { update: sessionUpdateMock },
           bill: { update: billUpdateMock },
           table: { update: tableUpdateMock },
+          order: { updateMany: orderUpdateManyMock },
+          paymentAttempt: { updateMany: attemptUpdateManyMock },
         }),
     );
 
@@ -90,5 +94,13 @@ describe('AbandonTableSessionService', () => {
     expect(result.status).toBe(TableSessionStatus.ABANDONED);
     expect(billUpdateMock).toHaveBeenCalled();
     expect(tableUpdateMock).toHaveBeenCalled();
+    expect(orderUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        tableSessionId: 'session-1',
+        status: { in: ['AWAITING_PAYMENT', 'PAYMENT_FAILED'] },
+      },
+      data: { status: 'CANCELLED' },
+    });
+    expect(attemptUpdateManyMock).toHaveBeenCalledTimes(1);
   });
 });

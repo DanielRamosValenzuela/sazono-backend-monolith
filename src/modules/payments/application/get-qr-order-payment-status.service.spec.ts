@@ -3,6 +3,7 @@ import {
   OrderStatus,
   PaymentAttemptStatus,
   PaymentStatus,
+  TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -70,6 +71,44 @@ describe('GetQrOrderPaymentStatusService', () => {
       failureReason: null,
       updatedAt: '2026-07-27T12:00:00.000Z',
     });
+  });
+
+  it.each([OrderStatus.AWAITING_PAYMENT, OrderStatus.PAYMENT_FAILED])(
+    'reports a %s order of a closed session as CANCELLED with the closed-table message',
+    async (orderStatus) => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue({
+        ...order,
+        status: orderStatus,
+        tableSession: {
+          tableId: 'table-1',
+          status: TableSessionStatus.CLOSED,
+        },
+      });
+      paymentAttemptFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute('token-1', 'order-1');
+
+      expect(result).toMatchObject({
+        orderId: 'order-1',
+        orderStatus: OrderStatus.CANCELLED,
+        failureReason:
+          'La mesa ya fue cerrada. Escanea el QR de nuevo para hacer un pedido nuevo.',
+      });
+    },
+  );
+
+  it('keeps reporting a routed order of a closed session as routed', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue({
+      ...order,
+      tableSession: { tableId: 'table-1', status: TableSessionStatus.CLOSED },
+    });
+    paymentAttemptFindFirstMock.mockResolvedValue(null);
+
+    const result = await service.execute('token-1', 'order-1');
+
+    expect(result.orderStatus).toBe(OrderStatus.ROUTED);
   });
 
   it('reports the latest attempt and its linked payment status', async () => {

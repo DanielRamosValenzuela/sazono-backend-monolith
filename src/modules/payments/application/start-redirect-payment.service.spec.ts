@@ -6,6 +6,7 @@ import {
   PaymentAttemptStatus,
   PaymentGatewayProvider,
   Prisma,
+  TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -88,7 +89,10 @@ describe('StartRedirectPaymentService', () => {
       billId: 'bill-1',
       branchId: 'branch-1',
       status: OrderStatus.AWAITING_PAYMENT,
-      tableSession: { tableId: 'table-1' },
+      tableSession: {
+        tableId: 'table-1',
+        status: TableSessionStatus.OPEN,
+      },
       branch: {
         restaurantId: 'restaurant-1',
         restaurant: { currency: 'CLP' },
@@ -154,6 +158,28 @@ describe('StartRedirectPaymentService', () => {
         expiresAt: expiresAt.toISOString(),
       });
     });
+
+    it.each([TableSessionStatus.CLOSED, TableSessionStatus.ABANDONED])(
+      'rejects with TABLE_SESSION_CLOSED when the session is %s and creates no attempt',
+      async (sessionStatus) => {
+        tableFindUniqueMock.mockResolvedValue(table);
+        orderFindUniqueMock.mockResolvedValue({
+          ...awaitingOrder,
+          tableSession: { tableId: 'table-1', status: sessionStatus },
+        });
+
+        await expect(
+          service.startForQrOrder('qr-token-1', 'order-1', {
+            provider: PaymentGatewayProvider.TRANSBANK,
+          }),
+        ).rejects.toMatchObject({
+          response: { code: 'TABLE_SESSION_CLOSED' },
+        });
+
+        expect(attemptCreateMock).not.toHaveBeenCalled();
+        expect(chargeMock).not.toHaveBeenCalled();
+      },
+    );
 
     it('rejects when the requested provider has no connected redirect gateway', async () => {
       tableFindUniqueMock.mockResolvedValue(table);

@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
-import { OrderStatus, TableStatus } from '@prisma/client';
+import { OrderStatus, TableSessionStatus, TableStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { ORDER_CREATED_EVENT } from '../../orders/domain/order-events';
 import type { ChargePaymentService } from './charge-payment.service';
@@ -53,7 +53,7 @@ describe('PayQrOrderService order created event', () => {
     billId: 'bill-1',
     branchId: 'branch-1',
     status: OrderStatus.AWAITING_PAYMENT,
-    tableSession: { tableId: 'table-1' },
+    tableSession: { tableId: 'table-1', status: TableSessionStatus.OPEN },
     branch: { restaurantId: 'r-1', restaurant: { currency: 'CLP' } },
     orderItems: [],
   };

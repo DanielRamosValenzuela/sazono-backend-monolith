@@ -5,6 +5,7 @@ import {
   PaymentAttemptStatus,
   PaymentStatus,
   Prisma,
+  TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
@@ -124,6 +125,7 @@ describe('PayQrOrderService', () => {
     status: OrderStatus.AWAITING_PAYMENT,
     tableSession: {
       tableId: 'table-1',
+      status: TableSessionStatus.OPEN,
     },
     branch: {
       restaurantId: 'restaurant-1',
@@ -404,6 +406,48 @@ describe('PayQrOrderService', () => {
     await expect(
       service.execute('qr-token-1', 'order-1', {}),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it.each([TableSessionStatus.CLOSED, TableSessionStatus.ABANDONED])(
+    'rejects with TABLE_SESSION_CLOSED when the session is %s without reserving or charging',
+    async (sessionStatus) => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue({
+        ...awaitingOrder,
+        tableSession: { tableId: 'table-1', status: sessionStatus },
+      });
+      const chargeSpy = jest.spyOn(chargePaymentService, 'execute');
+
+      await expect(
+        service.execute('qr-token-1', 'order-1', {}),
+      ).rejects.toMatchObject({ response: { code: 'TABLE_SESSION_CLOSED' } });
+
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+      expect(chargeSpy).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still pays an order whose session is PAYMENT_COMPLETED', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    orderFindUniqueMock.mockResolvedValue({
+      ...awaitingOrder,
+      tableSession: {
+        tableId: 'table-1',
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+      },
+    });
+    jest.mocked(reservePaymentAttempt).mockRejectedValueOnce(
+      new ConflictException({
+        message: 'Ya hay un pago en curso para esta cuenta.',
+        code: 'PAYMENT_IN_PROGRESS',
+      }),
+    );
+
+    await expect(
+      service.execute('qr-token-1', 'order-1', {}),
+    ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_PROGRESS' } });
+    expect(reservePaymentAttempt).toHaveBeenCalledTimes(1);
   });
 
   it('does not charge when another payment is already in flight for the order', async () => {

@@ -59,7 +59,8 @@ describe('counter session lifecycle', () => {
     },
     bill: { update: jest.fn(), updateMany: jest.fn() },
     table: { update: jest.fn() },
-    order: { count: jest.fn() },
+    order: { count: jest.fn(), updateMany: jest.fn() },
+    paymentAttempt: { updateMany: jest.fn() },
   };
 
   beforeEach(() => {
