@@ -8,6 +8,11 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { API_V1_PREFIX } from './common/http/api-version';
+import {
+  gzipJsonResponses,
+  noStoreResponses,
+} from './common/http/response-headers.middleware';
 import { startTelemetry } from './common/observability/tracing';
 
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -49,6 +54,9 @@ async function bootstrap() {
       credentials: true,
     });
   }
+
+  app.use(gzipJsonResponses);
+  app.use(`/${apiPrefix}/${API_V1_PREFIX}/reports`, noStoreResponses);
 
   app.setGlobalPrefix(apiPrefix, {
     exclude: [{ path: '', method: RequestMethod.GET }],

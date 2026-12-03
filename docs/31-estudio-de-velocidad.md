@@ -168,7 +168,7 @@ El cliente generado hoy **no expone** `relationLoadStrategy` (no está activado 
 
 ### 4.6 Payload, compresión y keep-alive
 
-- Compresión: el backend no comprime (no hay middleware `compression`), pero **no hace falta**: Render pasa por Cloudflare, que entrega `br`. Lo que sí pesa es el tamaño bruto en CPU de serialización y memoria: `kitchen/station-tickets` 28,8 KB, `reports/.../sales-by-order` 30,8 KB, `reports/.../payments` 27,4 KB, `floor/counter-sessions` 15,1 KB, `billing/.../open-bills` 13,7 KB, carta 11,9 KB.
+- Compresión: Render pasa por Cloudflare, que entrega `br`, pero el backend comprime por sí mismo para no depender del borde (hosting sin borde, salto proxy de la UI al backend): `src/common/http/response-headers.middleware.ts` aplica gzip a las respuestas `application/json` de 1 KB o más cuando el cliente envía `Accept-Encoding: gzip` (medido en local: `sales-by-order` de 200 filas 141,8 KB a 10,8 KB, `payments` 115,6 KB a 16,9 KB, `sales-by-time` diario 48,2 KB a 1,9 KB). Las descargas CSV son streams y no se comprimen. Todas las rutas `/reports` responden `Cache-Control: private, no-store` (datos financieros). Lo que sí pesa es el tamaño bruto en CPU de serialización y memoria: `kitchen/station-tickets` 28,8 KB, `reports/.../sales-by-order` 30,8 KB, `reports/.../payments` 27,4 KB, `floor/counter-sessions` 15,1 KB, `billing/.../open-bills` 13,7 KB, carta 11,9 KB.
 - Keep-alive: Node cierra conexiones inactivas a los 5 s por defecto, menos que el tiempo de inactividad habitual de los proxies (Render y Cloudflare), lo que puede generar reconexiones y 502 esporádicos. Se fija `keepAliveTimeout` en 65 s y `headersTimeout` en 66 s (ver sección 5).
 - `ValidationPipe` con `transform` y `enableImplicitConversion`: costo de microsegundos por request, sin impacto medible. Sin interceptores globales. El logger (`pino-http`) está en nivel `info` en desarrollo y `LOG_LEVEL` configurable; no se midió impacto.
 - ETag débil de Express activo (`etag: W/"..."`): permite respuestas 304 si el cliente reenvía `If-None-Match`, pero no ahorra consultas.
@@ -278,7 +278,7 @@ Reglas respetadas: sin comentarios en el código nuevo, sin tocar `menus`, `repo
 
 ### 5.4 Keep-alive HTTP (`src/main.ts`)
 
-`keepAliveTimeout = 65000` y `headersTimeout = 66000` en el servidor HTTP, por encima del tiempo de inactividad de los proxies. No se agregó compresión (ya la hace el borde de Render).
+`keepAliveTimeout = 65000` y `headersTimeout = 66000` en el servidor HTTP, por encima del tiempo de inactividad de los proxies. La compresión gzip de JSON se agregó después como middleware propio (sección 4.6).
 
 ### 5.5 Gancho de invalidación en dos servicios fuera de `src/common`
 
@@ -325,7 +325,7 @@ Orden sugerido: 6.1 completo, luego A cuando haya presupuesto, sin pasar por B.
 1. No añadir Redis "para ir más rápido": con la base a 2 a 5 ms no baja nada y agrega un servicio y fallos nuevos.
 2. No comprar réplicas de lectura ni subir el cómputo de la base: las tablas tienen ~60 filas.
 3. No mover solo el backend a otra región sin mover la base (cada consulta pasaría a costar el RTT entre regiones).
-4. No agregar el middleware `compression`: Cloudflare ya entrega `br`.
+4. No instalar el paquete `compression`: el gzip de JSON ya vive en `response-headers.middleware.ts` (sección 4.6) y Cloudflare entrega `br` por delante.
 5. No subir `max` del pool ni tocar el modo del pooler: no reducen el RTT y la base permite solo 60 conexiones.
 6. No cachear datos mutables sin invalidación explícita; no cachear respuestas autenticadas en el borde.
 7. No optimizar SQL ni crear índices para la latencia actual (el cómputo en la base es despreciable); los índices de 4.7 son para cuando crezca el volumen.
