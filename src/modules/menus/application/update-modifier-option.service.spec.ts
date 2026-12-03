@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -48,7 +48,7 @@ describe('UpdateModifierOptionService', () => {
 
     await expect(
       service.execute(authUser, 'missing', { name: 'x' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(updateMock).not.toHaveBeenCalled();
   });
 

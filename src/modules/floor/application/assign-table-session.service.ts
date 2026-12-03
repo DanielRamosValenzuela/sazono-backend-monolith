@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { BranchRoleStatus, StaffUserStatus } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
@@ -39,7 +40,10 @@ export class AssignTableSessionService {
     });
 
     if (!existingSession) {
-      throw new BadRequestException('La sesion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La sesión indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     if (existingSession.isCounter) {

@@ -2,6 +2,7 @@
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   OrderItemStatus,
@@ -41,7 +42,10 @@ export class DeliverOrderService {
     });
 
     if (!order) {
-      throw new BadRequestException('La orden indicada no existe.');
+      throw new NotFoundException({
+        message: 'La orden indicada no existe.',
+        code: 'ORDER_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, order.branchId, [

@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+﻿import { ConflictException, NotFoundException } from '@nestjs/common';
 import {
   MenuStatus,
   PreparationStationStatus,
@@ -172,6 +172,6 @@ describe('RemoveMenuItemImageService', () => {
 
     await expect(
       service.execute(authUser, 'missing-item'),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

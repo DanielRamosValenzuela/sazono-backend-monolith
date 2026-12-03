@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   BillStatus,
@@ -74,7 +75,10 @@ export class CloseTableSessionService {
     });
 
     if (!existingSession) {
-      throw new BadRequestException('La sesion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La sesión indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     if (!ACTIVE_TABLE_SESSION_STATUSES.includes(existingSession.status)) {

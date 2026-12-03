@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
@@ -32,7 +32,10 @@ export class DeleteMenuService {
     });
 
     if (!menu) {
-      throw new BadRequestException('La carta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La carta indicada no existe.',
+        code: 'MENU_NOT_FOUND',
+      });
     }
 
     const context = await this.branchAccessService.ensureAccess(

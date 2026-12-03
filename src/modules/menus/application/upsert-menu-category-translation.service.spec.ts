@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+﻿import { ConflictException, NotFoundException } from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -101,6 +101,6 @@ describe('UpsertMenuCategoryTranslationService', () => {
 
     await expect(
       service.execute(authUser, 'missing-category', 'en', { name: 'Mains' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

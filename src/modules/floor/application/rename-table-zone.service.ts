@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -34,7 +34,10 @@ export class RenameTableZoneService {
     });
 
     if (!zone) {
-      throw new BadRequestException('La zona indicada no existe.');
+      throw new NotFoundException({
+        message: 'La zona indicada no existe.',
+        code: 'ZONE_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, zone.branchId, [

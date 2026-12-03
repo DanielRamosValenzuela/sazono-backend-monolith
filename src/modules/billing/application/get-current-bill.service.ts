@@ -31,7 +31,10 @@ export class GetCurrentBillService {
     });
 
     if (!tableSession) {
-      throw new NotFoundException('La sesion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La sesión indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

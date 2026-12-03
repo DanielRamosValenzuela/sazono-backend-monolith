@@ -1,8 +1,8 @@
 ﻿import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
 import type { Prisma } from '@prisma/client';
@@ -64,7 +64,10 @@ export class CancelOrderService {
     });
 
     if (!order) {
-      throw new BadRequestException('La orden indicada no existe.');
+      throw new NotFoundException({
+        message: 'La orden indicada no existe.',
+        code: 'ORDER_NOT_FOUND',
+      });
     }
 
     const context = await this.branchAccessService.ensureAccess(

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { SupabaseService } from '../../../common/supabase/supabase.service';
@@ -91,7 +91,7 @@ describe('RemoveModifierOptionImageService', () => {
     findUniqueMock.mockResolvedValue(null);
 
     await expect(service.execute(authUser, 'missing')).rejects.toBeInstanceOf(
-      BadRequestException,
+      NotFoundException,
     );
   });
 

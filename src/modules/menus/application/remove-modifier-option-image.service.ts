@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { SupabaseService } from '../../../common/supabase/supabase.service';
@@ -26,9 +26,10 @@ export class RemoveModifierOptionImageService {
     });
 
     if (!option) {
-      throw new BadRequestException(
-        'La opcion de modificador indicada no existe.',
-      );
+      throw new NotFoundException({
+        message: 'La opción de modificador indicada no existe.',
+        code: 'MODIFIER_OPTION_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

@@ -2,6 +2,7 @@
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { Role, MenuStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -72,7 +73,10 @@ export class UploadMenuItemImageService {
     });
 
     if (!item) {
-      throw new BadRequestException('El item indicado no existe.');
+      throw new NotFoundException({
+        message: 'El ítem indicado no existe.',
+        code: 'MENU_ITEM_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

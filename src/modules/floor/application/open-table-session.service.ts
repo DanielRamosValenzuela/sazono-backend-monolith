@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   BillStatus,
@@ -38,7 +39,10 @@ export class OpenTableSessionService {
     });
 
     if (!table) {
-      throw new BadRequestException('La mesa indicada no existe.');
+      throw new NotFoundException({
+        message: 'La mesa indicada no existe.',
+        code: 'TABLE_NOT_FOUND',
+      });
     }
 
     if (table.isVirtual) {

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -27,7 +27,10 @@ export class UpdateMenuService {
     });
 
     if (!menu) {
-      throw new BadRequestException('La carta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La carta indicada no existe.',
+        code: 'MENU_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, menu.branchId, [

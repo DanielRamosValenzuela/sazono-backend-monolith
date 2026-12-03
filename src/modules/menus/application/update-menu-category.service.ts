@@ -1,7 +1,7 @@
 ﻿import {
-  BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { Role, MenuStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -35,7 +35,10 @@ export class UpdateMenuCategoryService {
     });
 
     if (!category) {
-      throw new BadRequestException('La categoria indicada no existe.');
+      throw new NotFoundException({
+        message: 'La categoría indicada no existe.',
+        code: 'MENU_CATEGORY_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

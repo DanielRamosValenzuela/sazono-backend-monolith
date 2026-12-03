@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { SupabaseService } from '../../../common/supabase/supabase.service';
@@ -145,7 +149,7 @@ describe('UploadModifierOptionImageService', () => {
 
     await expect(
       service.execute(authUser, 'missing', validFile),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rejects a user without ADMIN access to the branch', async () => {

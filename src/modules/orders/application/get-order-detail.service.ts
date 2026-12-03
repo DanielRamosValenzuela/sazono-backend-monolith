@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Injectable } from '@nestjs/common';
+﻿import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -25,7 +25,10 @@ export class GetOrderDetailService {
     });
 
     if (!order) {
-      throw new BadRequestException('La orden indicada no existe.');
+      throw new NotFoundException({
+        message: 'La orden indicada no existe.',
+        code: 'ORDER_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, order.branchId, [

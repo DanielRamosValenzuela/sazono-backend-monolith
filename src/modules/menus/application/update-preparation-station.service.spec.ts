@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import {
   PreparationStationStatus,
   PreparationStationType,
@@ -74,7 +74,7 @@ describe('UpdatePreparationStationService', () => {
 
     await expect(
       service.execute(authUser, 'missing-station', { name: 'X' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(ensureAccessMock).not.toHaveBeenCalled();
   });
 

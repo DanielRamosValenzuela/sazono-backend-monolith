@@ -39,7 +39,10 @@ export class SetMenuItemModifierGroupsService {
     });
 
     if (!item) {
-      throw new BadRequestException('El item indicado no existe.');
+      throw new NotFoundException({
+        message: 'El ítem indicado no existe.',
+        code: 'MENU_ITEM_NOT_FOUND',
+      });
     }
 
     const branchId = item.menuCategory.menu.branchId;

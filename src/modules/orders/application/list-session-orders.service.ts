@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Injectable } from '@nestjs/common';
+﻿import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -27,7 +27,10 @@ export class ListSessionOrdersService {
     });
 
     if (!tableSession) {
-      throw new BadRequestException('La sesion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La sesión indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

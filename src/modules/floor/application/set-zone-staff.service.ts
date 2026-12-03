@@ -33,7 +33,10 @@ export class SetZoneStaffService {
     });
 
     if (!zone) {
-      throw new BadRequestException('La zona indicada no existe.');
+      throw new NotFoundException({
+        message: 'La zona indicada no existe.',
+        code: 'ZONE_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, zone.branchId, [

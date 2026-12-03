@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -59,7 +59,7 @@ describe('DeleteTableZoneService', () => {
     findUniqueMock.mockResolvedValue(null);
 
     await expect(service.execute(authUser, 'zone-1')).rejects.toBeInstanceOf(
-      BadRequestException,
+      NotFoundException,
     );
     expect(transactionMock).not.toHaveBeenCalled();
   });

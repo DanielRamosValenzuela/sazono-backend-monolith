@@ -1,4 +1,8 @@
-﻿import { BadRequestException, ConflictException } from '@nestjs/common';
+﻿import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -107,6 +111,6 @@ describe('ReorderMenuItemsService', () => {
       service.execute(authUser, 'missing-category', {
         orderedItemIds: ['item-a'],
       }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

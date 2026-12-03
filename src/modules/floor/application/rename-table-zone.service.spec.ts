@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { RenameTableZoneService } from './rename-table-zone.service';
@@ -97,6 +97,6 @@ describe('RenameTableZoneService', () => {
 
     await expect(
       service.execute(authUser, 'zone-9', { name: 'Patio' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

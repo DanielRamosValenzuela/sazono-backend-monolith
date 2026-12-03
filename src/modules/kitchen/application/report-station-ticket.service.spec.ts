@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { Role, StationTicketStatus } from '@prisma/client';
@@ -133,7 +133,7 @@ describe('ReportStationTicketService', () => {
 
     await expect(
       service.execute(authUser, 'ticket-1', { reason: 'Pedido duplicado' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('propagates the access error for roles outside the kitchen set', async () => {

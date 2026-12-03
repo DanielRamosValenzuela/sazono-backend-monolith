@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ModifierSelectionType, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -32,9 +36,10 @@ export class UpdateModifierGroupService {
     });
 
     if (!group) {
-      throw new BadRequestException(
-        'El grupo de modificadores indicado no existe.',
-      );
+      throw new NotFoundException({
+        message: 'El grupo de modificadores indicado no existe.',
+        code: 'MODIFIER_GROUP_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, group.branchId, [

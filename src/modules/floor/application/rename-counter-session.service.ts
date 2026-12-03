@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -27,9 +31,10 @@ export class RenameCounterSessionService {
     });
 
     if (!existing || !existing.isCounter) {
-      throw new BadRequestException(
-        'La sesion de mesa virtual indicada no existe.',
-      );
+      throw new NotFoundException({
+        message: 'La sesión de mesa virtual indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
@@ -55,7 +56,10 @@ export class CreateWaiterOrderService {
     });
 
     if (!tableSession) {
-      throw new BadRequestException('La sesion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La sesión indicada no existe.',
+        code: 'TABLE_SESSION_NOT_FOUND',
+      });
     }
 
     if (!ACTIVE_TABLE_SESSION_STATUSES.includes(tableSession.status)) {

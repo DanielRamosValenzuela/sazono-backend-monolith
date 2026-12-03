@@ -47,7 +47,10 @@ export class GetMenuDetailService {
     });
 
     if (!menu) {
-      throw new NotFoundException('La carta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La carta indicada no existe.',
+        code: 'MENU_NOT_FOUND',
+      });
     }
 
     const branchSettings = await this.prisma.branchSettings.findUniqueOrThrow({

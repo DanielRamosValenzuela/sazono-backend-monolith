@@ -67,8 +67,11 @@ type Reply = { status: number; body: unknown };
 function build(replies: Reply[]) {
   const calls: { url: string; init: RequestInit }[] = [];
   const queue = [...replies];
-  const fetchMock = jest.fn((url: string, init?: RequestInit) => {
-    calls.push({ url, init: init ?? {} });
+  const fetchMock = jest.fn((url: URL | RequestInfo, init?: RequestInit) => {
+    calls.push({
+      url: url instanceof Request ? url.url : String(url),
+      init: init ?? {},
+    });
     const reply = queue.shift();
 
     if (!reply) {

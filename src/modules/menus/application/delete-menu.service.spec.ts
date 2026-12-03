@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
@@ -153,7 +153,7 @@ describe('DeleteMenuService', () => {
     findUniqueMock.mockResolvedValue(null);
 
     await expect(service.execute(authUser, 'nope')).rejects.toThrow(
-      BadRequestException,
+      NotFoundException,
     );
   });
 });
