@@ -7,7 +7,7 @@ Diseno: `docs/41-diseno-opciones-anidadas.md` del repo raiz. Aqui solo el contra
 - `ModifierGroup.parentOptionId` (nullable, inmutable): un grupo hijo se abre al elegir su opcion padre. Maximo 3 niveles (`MODIFIER_MAX_DEPTH`). `PATCH` de grupo rechaza `parentOptionId` (el ValidationPipe usa `forbidNonWhitelisted`).
 - `POST /menus/modifier-groups` acepta `parentOptionId`: la opcion debe existir en la misma sucursal y el nivel resultante no puede pasar de 3 (400).
 - `PUT` de grupos de un item rechaza grupos con padre (400). `GET /menus/modifier-groups` devuelve solo raices con `childGroups` anidados.
-- Borrado: `DELETE /menus/modifier-groups/:modifierGroupId` y `DELETE /menus/modifier-options/:modifierOptionId` (solo `ADMIN`, 204; reglas y conflictos `MODIFIER_GROUP_IN_USE` y `MODIFIER_OPTION_REQUIRED` en el doc 10). Eliminar una opcion elimina en cascada sus sub-grupos (y las opciones de estos). Si no se quiere borrar, la disponibilidad se maneja con `isAvailable` (ver abajo).
+- Borrado: `DELETE /menus/modifier-groups/:modifierGroupId` y `DELETE /menus/modifier-options/:modifierOptionId` (solo `ADMIN`, 204; reglas y conflictos `MODIFIER_GROUP_IN_USE` y `MODIFIER_OPTION_REQUIRED` en el doc 10). Eliminar una opción elimina en cascada sus sub-grupos (y las opciones de estos). Si no se quiere borrar, la disponibilidad se maneja con `isAvailable` (ver abajo).
 - Duplicar carta no cambia: copia enlaces a grupos raiz y los sub-grupos viajan con la opcion padre (spec lo fija). Editar un sub-grupo afecta a todas las cartas.
 
 ## Respuestas de carta (aditivas)

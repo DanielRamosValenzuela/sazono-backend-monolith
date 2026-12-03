@@ -124,8 +124,8 @@ que `payment-config`. En el frontend, `split-payment.tsx` usa
 `qrApi.startSplitParticipantRedirectPayment` (`.../pay/redirect`) para
 Transbank.
 
-Diagnostico original, anterior a la correccion (el punto 2 ya no describe el
-codigo del backend; el punto 3 describia el frontend de entonces):
+Diagnóstico original, anterior a la corrección (el punto 2 ya no describe el
+código del backend; el punto 3 describía el frontend de entonces):
 
 1. **Backend, cobro**: `POST split-participants/:token/pay/redirect`
    (`StartRedirectPaymentService.startForSplitParticipant`) funciona igual
@@ -155,15 +155,14 @@ codigo del backend; el punto 3 describia el frontend de entonces):
    de un solo proveedor, heredado de antes de Transbank, en vez del shape
    `options[]` que ya usa `QrPaymentConfigResponse`.
 
-Este gap esta documentado con este nivel de detalle en
-`src/modules/payments/README.md` (seccion "Transbank Webpay Plus Mall") y
-resumido en doc 12 y doc 22; del lado frontend, ver
-`sazono-ui/docs/03-frontend-ai-context.md` y
-`sazono-ui/docs/19-transbank-y-checkout-multi-proveedor.md` para el estado
-real (ninguno de los dos debe describir split como soportado para
-Transbank).
+Este gap estuvo documentado con este nivel de detalle en
+`src/modules/payments/README.md` (sección "Transbank Webpay Plus Mall") y
+resumido en doc 12 y doc 22; hoy ese README, el doc 12, el doc 22 y el doc 13
+lo dan por resuelto. Del lado frontend, `sazono-ui/docs/03-frontend-ai-context.md` y
+`sazono-ui/docs/19-transbank-y-checkout-multi-proveedor.md` son la referencia
+del estado real y no se verifican desde este repo.
 
-El arreglo requeria trabajo en los dos repos: exponer `options[]` en el
+El arreglo requería trabajo en los dos repos: exponer `options[]` en el
 detalle del participante en este backend (hecho, ver
 `docs/13-payments-split-and-resolution.md`) y reusar `PaymentMethodOptions`/el
 flujo de redirect ya existente en el frontend (la matriz de arriba lo da por
@@ -183,7 +182,7 @@ para tener el panorama completo.
 
 1. ~~**Split bill no soporta Transbank de punta a punta**~~ — resuelto el
    2026-10-06, ver la matriz de capacidad arriba. Ya no queda en esta lista
-   ningun gap funcional del descubrimiento de pasarelas.
+   ningún gap funcional del descubrimiento de pasarelas.
 2. **Reconciliacion incompleta tras un crash entre `binary_mode` y
    finalize**: en el caso rarisimo de que el proceso se caiga entre el
    `charge()` sincrono de Mercado Pago y el `finalize` del mismo request, el

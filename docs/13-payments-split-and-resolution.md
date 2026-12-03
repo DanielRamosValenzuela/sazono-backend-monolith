@@ -20,7 +20,7 @@ Este slice cierra los flujos operativos finales del MVP backend:
 
 - `GET /api/v1/qr/split-participants/:participantToken`: detalle y contexto de la parte (ver "Detalle del participante")
 - `POST /api/v1/qr/split-participants/:participantToken/pay`: cobro con pasarela embebida (Mercado Pago)
-- `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: cobro con pasarela de redireccion (Transbank)
+- `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: cobro con pasarela de redirección (Transbank)
 
 ## Endpoints orders (staff)
 
@@ -45,25 +45,25 @@ Este slice cierra los flujos operativos finales del MVP backend:
 
 ### Detalle del participante (`GET /api/v1/qr/split-participants/:participantToken`)
 
-Endpoint publico, sin JWT: el `participantToken` que entrega el personal en el enlace `/split/<token>` identifica la parte. Un token inexistente responde 404 (`El participante del split indicado no existe.`). La respuesta (`BillSplitParticipantDetailResponseDto`) trae todo lo que necesita la pagina publica de pago, sin otra llamada:
+Endpoint público, sin JWT: el `participantToken` que entrega el personal en el enlace `/split/<token>` identifica la parte. Un token inexistente responde 404 (`El participante del split indicado no existe.`). La respuesta (`BillSplitParticipantDetailResponseDto`) trae todo lo que necesita la página pública de pago, sin otra llamada:
 
-| Campo | Descripcion |
+| Campo | Descripción |
 | --- | --- |
 | `participantId`, `displayName` | Id del participante y su nombre (`string \| null`) |
-| `allocatedAmount`, `paidAmount`, `status` | Su parte, lo que ya pago (strings) y su estado (`PENDING`, `PARTIALLY_PAID`, `PAID`, `FAILED`, `CANCELLED`) |
+| `allocatedAmount`, `paidAmount`, `status` | Su parte, lo que ya pagó (strings) y su estado (`PENDING`, `PARTIALLY_PAID`, `PAID`, `FAILED`, `CANCELLED`) |
 | `currency` | Moneda del restaurante (por ejemplo `CLP`) |
 | `restaurantName`, `branchName` | Nombre del restaurante y de la sucursal |
-| `tableLabel` | Codigo de la mesa (por ejemplo `M01`); `null` cuando la cuenta es de una mesa virtual de mostrador |
+| `tableLabel` | Código de la mesa (por ejemplo `M01`); `null` cuando la cuenta es de una mesa virtual de mostrador |
 | `billStatus` | Estado de la cuenta (`BillStatus`) |
-| `billTotal` | Total de la cuenta que se esta dividiendo |
+| `billTotal` | Total de la cuenta que se está dividiendo |
 | `groupPaidAmount` | Lo ya pagado de la cuenta completa: `billTotal` menos el saldo, nunca menor que 0 |
 | `payableAmount` | Lo que puede pagar ahora (ver abajo) |
-| `outOfSync` | `true` si la cuenta cambio despues de dividirla (ver abajo) |
+| `outOfSync` | `true` si la cuenta cambió después de dividirla (ver abajo) |
 | `options[]` | Pasarelas disponibles para pagar (ver abajo) |
 
-- `payableAmount` es `min(parte pendiente, saldo de la cuenta)`. La parte pendiente es `allocatedAmount - paidAmount` (nunca menor que 0) solo si el participante esta en `PENDING`, `PARTIALLY_PAID` o `FAILED`; en `PAID` o `CANCELLED` es 0.
-- `outOfSync` es `true` cuando la parte pendiente supera el saldo real de la cuenta (la cuenta cambio despues de dividirla). El pago se rechaza con 409 `SPLIT_OUT_OF_SYNC` (trae `remainingAmount`) y hay que pedir un enlace nuevo al personal.
-- `options[]` son las cuentas de pasarela `CONNECTED` del restaurante, ordenadas por `displayPriority` descendente, luego `connectedAt` y `id`. Cada opcion trae `provider`, `checkoutMode` (`embedded` o `redirect`), `publicKey` (solo en las embebidas), `environment` e `isPreferred` (la primera de la lista). Una pasarela embebida sin llave publica se omite. Si no queda ninguna, el arreglo va vacio y solo se puede pagar con el personal. Tiene la misma forma que `GET /qr/tables/:qrToken/payment-config` (se arma con `buildPaymentOptions`): una opcion `embedded` se cobra con `POST .../pay` y una `redirect`, con `POST .../pay/redirect`.
+- `payableAmount` es `min(parte pendiente, saldo de la cuenta)`. La parte pendiente es `allocatedAmount - paidAmount` (nunca menor que 0) solo si el participante está en `PENDING`, `PARTIALLY_PAID` o `FAILED`; en `PAID` o `CANCELLED` es 0.
+- `outOfSync` es `true` cuando la parte pendiente supera el saldo real de la cuenta (la cuenta cambió después de dividirla). El pago se rechaza con 409 `SPLIT_OUT_OF_SYNC` (trae `remainingAmount`) y hay que pedir un enlace nuevo al personal.
+- `options[]` son las cuentas de pasarela `CONNECTED` del restaurante, ordenadas por `displayPriority` descendente, luego `connectedAt` y `id`. Cada opción trae `provider`, `checkoutMode` (`embedded` o `redirect`), `publicKey` (solo en las embebidas), `environment` e `isPreferred` (la primera de la lista). Una pasarela embebida sin llave pública se omite. Si no queda ninguna, el arreglo va vacío y solo se puede pagar con el personal. Tiene la misma forma que `GET /qr/tables/:qrToken/payment-config` (se arma con `buildPaymentOptions`): una opción `embedded` se cobra con `POST .../pay` y una `redirect`, con `POST .../pay/redirect`.
 
 ### Entrega
 
@@ -96,10 +96,10 @@ para el detalle.
 
 Pasarelas en el pago del participante: el detalle del participante lista en
 `options[]` todas las pasarelas conectadas (Mercado Pago embebido y
-Transbank por redireccion) y el cobro con redireccion es
-`POST split-participants/:token/pay/redirect`. El gap que describia este
-parrafo (el detalle resolvia solo Mercado Pago) esta resuelto en el backend;
-la matriz de capacidad esta en `docs/24-pagos-vision-general.md`.
+Transbank por redirección) y el cobro con redirección es
+`POST split-participants/:token/pay/redirect`. El gap que describía este
+párrafo (el detalle resolvía solo Mercado Pago) está resuelto en el backend;
+la matriz de capacidad está en `docs/24-pagos-vision-general.md`.
 
 ## Definition of Done alcanzada
 

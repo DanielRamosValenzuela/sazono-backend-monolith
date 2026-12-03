@@ -17,7 +17,7 @@ El modulo `floor` cubre la operacion basica del salon:
 - `DELETE /api/v1/floor/tables/:tableId` (solo ADMIN, solo mesas que nunca tuvieron cuenta)
 - `GET /api/v1/floor/tables` (cada mesa trae `assistanceRequests`, ver "Avisos del comensal")
 - `POST /api/v1/floor/tables/:tableId/assistance/acknowledge` (marca atendido el aviso del comensal, ver "Avisos del comensal")
-- `POST /api/v1/qr/tables/:qrToken/assistance` (publico: el comensal llama al mesero o pide la cuenta, ver "Avisos del comensal")
+- `POST /api/v1/qr/tables/:qrToken/assistance` (público: el comensal llama al mesero o pide la cuenta, ver "Avisos del comensal")
 - `POST /api/v1/floor/table-sessions/open`
 - `GET /api/v1/floor/tables/:tableId/current-session`
 - `POST /api/v1/floor/table-sessions/:tableSessionId/close`

@@ -203,7 +203,7 @@ Terminado y verificado en esta fase:
   conciliacion.
 - El lado frontend de prepago de pedido QR y pago de cuenta abierta
   (selector de pasarela, form-POST, pagina de retorno) — ver doc frontend
-  19. El de split bill se resolvio despues (2026-10-06), ver abajo.
+  19. El de split bill se resolvió después (2026-10-06), ver abajo.
 
 Lo que queda para una fase siguiente (fuera del alcance de esta):
 
@@ -215,7 +215,7 @@ Lo que queda para una fase siguiente (fuera del alcance de esta):
   (`GetBillSplitParticipantService`) ya no resuelve un solo proveedor: arma
   `options[]` con todas las cuentas `CONNECTED` del restaurante
   (`buildPaymentOptions` + `PaymentGatewayRegistry`, igual que
-  `GetQrPaymentConfigService`) y el cobro con redireccion es
+  `GetQrPaymentConfigService`) y el cobro con redirección es
   `POST split-participants/:token/pay/redirect`. Ver
   `docs/13-payments-split-and-resolution.md` y la matriz de capacidad de
   `docs/24-pagos-vision-general.md`.
