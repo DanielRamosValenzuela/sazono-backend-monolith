@@ -239,6 +239,18 @@ class EnvironmentVariables {
   @IsBoolean()
   COUNTER_SESSIONS_SWEEP_ENABLED = true;
 
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  READY_ORDERS_AUTO_DELIVER_ENABLED = true;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  QR_UNPAID_ORDERS_EXPIRE_ENABLED = true;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  PAYMENTS_MAINTENANCE_ENABLED = true;
+
   @IsIn(['payments', 'orders'])
   MERCADOPAGO_API_MODE: 'payments' | 'orders' = 'payments';
 

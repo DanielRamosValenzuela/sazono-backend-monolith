@@ -4,6 +4,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { AutoDeliverReadyOrdersService } from '../application/auto-deliver-ready-orders.service';
 import { AUTO_DELIVER_SWEEP_INTERVAL_MS } from '../domain/auto-delivery';
@@ -20,9 +21,17 @@ export class AutoDeliverReadyOrdersScheduler
   constructor(
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly autoDeliverReadyOrdersService: AutoDeliverReadyOrdersService,
+    private readonly configService: ConfigService,
   ) {}
 
   onModuleInit(): void {
+    if (!(
+      this.configService.get<boolean>('READY_ORDERS_AUTO_DELIVER_ENABLED') ??
+      true
+    )) {
+      return;
+    }
+
     const interval = setInterval(() => {
       void this.run();
     }, AUTO_DELIVER_SWEEP_INTERVAL_MS);

@@ -1,3 +1,4 @@
+import type { ConfigService } from '@nestjs/config';
 import type { SchedulerRegistry } from '@nestjs/schedule';
 import type { AutoDeliverReadyOrdersService } from '../application/auto-deliver-ready-orders.service';
 import { AUTO_DELIVER_SWEEP_INTERVAL_MS } from '../domain/auto-delivery';
@@ -8,6 +9,7 @@ describe('AutoDeliverReadyOrdersScheduler', () => {
   const deleteIntervalMock = jest.fn();
   const doesExistMock = jest.fn();
   const executeMock = jest.fn();
+  const configGetMock = jest.fn();
   const scheduler = new AutoDeliverReadyOrdersScheduler(
     {
       addInterval: addIntervalMock,
@@ -15,10 +17,12 @@ describe('AutoDeliverReadyOrdersScheduler', () => {
       doesExist: doesExistMock,
     } as unknown as SchedulerRegistry,
     { execute: executeMock } as unknown as AutoDeliverReadyOrdersService,
+    { get: configGetMock } as unknown as ConfigService,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    configGetMock.mockReturnValue(true);
     jest.useFakeTimers();
   });
 
@@ -58,6 +62,17 @@ describe('AutoDeliverReadyOrdersScheduler', () => {
 
     expect(executeMock).toHaveBeenCalledTimes(2);
     clearInterval(addIntervalMock.mock.calls[0][1] as NodeJS.Timeout);
+  });
+
+  it('does not register the interval when the flag is off', () => {
+    configGetMock.mockReturnValue(false);
+
+    scheduler.onModuleInit();
+
+    expect(configGetMock).toHaveBeenCalledWith(
+      'READY_ORDERS_AUTO_DELIVER_ENABLED',
+    );
+    expect(addIntervalMock).not.toHaveBeenCalled();
   });
 
   it('removes the interval on destroy only when registered', () => {

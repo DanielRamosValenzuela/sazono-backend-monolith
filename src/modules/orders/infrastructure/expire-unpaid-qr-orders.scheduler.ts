@@ -4,6 +4,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import {
   ExpireUnpaidQrOrdersService,
@@ -21,9 +22,16 @@ export class ExpireUnpaidQrOrdersScheduler
   constructor(
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly expireUnpaidQrOrdersService: ExpireUnpaidQrOrdersService,
+    private readonly configService: ConfigService,
   ) {}
 
   onModuleInit(): void {
+    if (!(
+      this.configService.get<boolean>('QR_UNPAID_ORDERS_EXPIRE_ENABLED') ?? true
+    )) {
+      return;
+    }
+
     const interval = setInterval(() => {
       void this.run();
     }, QR_UNPAID_SWEEP_INTERVAL_MS);

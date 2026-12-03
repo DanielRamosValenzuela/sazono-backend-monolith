@@ -27,7 +27,10 @@ export class PaymentsMaintenanceScheduler
   ) {}
 
   onModuleInit(): void {
-    if (this.configService.get<string>('NODE_ENV') === 'test') {
+    if (
+      this.configService.get<string>('NODE_ENV') === 'test' ||
+      !(this.configService.get<boolean>('PAYMENTS_MAINTENANCE_ENABLED') ?? true)
+    ) {
       return;
     }
 

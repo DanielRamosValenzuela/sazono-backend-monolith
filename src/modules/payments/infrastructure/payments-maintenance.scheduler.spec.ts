@@ -43,6 +43,15 @@ describe('PaymentsMaintenanceScheduler', () => {
     expect(addInterval).not.toHaveBeenCalled();
   });
 
+  it('is disabled when PAYMENTS_MAINTENANCE_ENABLED is false', () => {
+    build({
+      NODE_ENV: 'production',
+      PAYMENTS_MAINTENANCE_ENABLED: false,
+    }).onModuleInit();
+
+    expect(addInterval).not.toHaveBeenCalled();
+  });
+
   it('runs both jobs every six hours', async () => {
     build({ NODE_ENV: 'production' }).onModuleInit();
 
