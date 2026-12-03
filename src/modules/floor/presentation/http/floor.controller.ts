@@ -3,7 +3,9 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -23,6 +25,7 @@ import { AssignTableSessionService } from '../../application/assign-table-sessio
 import { CreateTableService } from '../../application/create-table.service';
 import { CreateTableZoneService } from '../../application/create-table-zone.service';
 import { CloseTableSessionService } from '../../application/close-table-session.service';
+import { DeleteTableService } from '../../application/delete-table.service';
 import { DeleteTableZoneService } from '../../application/delete-table-zone.service';
 import { GetCurrentTableSessionService } from '../../application/get-current-table-session.service';
 import { ListBranchStaffService } from '../../application/list-branch-staff.service';
@@ -33,8 +36,10 @@ import { OpenCounterSessionService } from '../../application/open-counter-sessio
 import { RenameCounterSessionService } from '../../application/rename-counter-session.service';
 import { OpenTableSessionService } from '../../application/open-table-session.service';
 import { RenameTableZoneService } from '../../application/rename-table-zone.service';
+import { RotateTableQrService } from '../../application/rotate-table-qr.service';
 import { SetTableZoneService } from '../../application/set-table-zone.service';
 import { SetZoneStaffService } from '../../application/set-zone-staff.service';
+import { UpdateTableService } from '../../application/update-table.service';
 import {
   AbandonTableSessionDto,
   AssignTableSessionDto,
@@ -56,6 +61,7 @@ import {
   TableSessionResponseDto,
   TableZoneResponseDto,
 } from './dto/floor.dto';
+import { UpdateTableDto } from './dto/table-management.dto';
 
 @ApiTags('floor')
 @ApiBearerAuth()
@@ -79,6 +85,9 @@ export class FloorController {
     private readonly openCounterSessionService: OpenCounterSessionService,
     private readonly listCounterSessionsService: ListCounterSessionsService,
     private readonly renameCounterSessionService: RenameCounterSessionService,
+    private readonly updateTableService: UpdateTableService,
+    private readonly rotateTableQrService: RotateTableQrService,
+    private readonly deleteTableService: DeleteTableService,
   ) {}
 
   @Post('tables')
@@ -253,6 +262,50 @@ export class FloorController {
     @Body() dto: SetTableZoneDto,
   ): Promise<TableResponseDto> {
     return this.setTableZoneService.execute(authUser, tableId, dto);
+  }
+
+  @Patch('tables/:tableId')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Edita código, nombre y capacidad de una mesa, o la deshabilita y rehabilita (ADMIN o SUPERVISOR). Cambiar el código o deshabilitar exige que no tenga una cuenta abierta (409 TABLE_HAS_ACTIVE_SESSION).',
+  })
+  updateTable(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
+    @Body() dto: UpdateTableDto,
+  ): Promise<TableResponseDto> {
+    return this.updateTableService.execute(authUser, tableId, dto);
+  }
+
+  @Post('tables/:tableId/rotate-qr')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Genera un nuevo QR para la mesa (solo ADMIN). El QR impreso anterior deja de funcionar.',
+  })
+  rotateTableQr(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
+  ): Promise<TableResponseDto> {
+    return this.rotateTableQrService.execute(authUser, tableId);
+  }
+
+  @Delete('tables/:tableId')
+  @HttpCode(204)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina una mesa que nunca tuvo cuentas (solo ADMIN). Si ya tiene historial responde 409 TABLE_HAS_HISTORY: deshabilítala.',
+  })
+  deleteTable(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
+  ): Promise<void> {
+    return this.deleteTableService.execute(authUser, tableId);
   }
 
   @Put('zones/:zoneId/staff')
