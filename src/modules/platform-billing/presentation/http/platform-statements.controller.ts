@@ -12,10 +12,12 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
+import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
 import {
   PlatformStatementsService,
   type FinalizeResponse,
@@ -80,8 +82,24 @@ export class PlatformStatementsController {
     summary:
       'Congela el mes como ISSUED para todos los restaurantes activos. Idempotente.',
   })
-  finalize(@Param('period') period: string): Promise<FinalizeResponse> {
-    return this.service.finalize(period);
+  finalize(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('period') period: string,
+  ): Promise<FinalizeResponse> {
+    return this.service.finalize(period, authUser.profileId);
+  }
+
+  @Post(':restaurantId/:period/reissue')
+  @ApiOperation({
+    summary:
+      'Reemite como ISSUED un estado de cuenta anulado de un mes cerrado, recalculado con los datos actuales.',
+  })
+  reissue(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
+    @Param('period') period: string,
+  ): Promise<StatementRow> {
+    return this.service.reissue(restaurantId, period, authUser.profileId);
   }
 
   @Patch(':restaurantId/:period')
@@ -89,6 +107,7 @@ export class PlatformStatementsController {
     summary: 'Marca un estado de cuenta emitido como PAID, WAIVED o VOID.',
   })
   updateStatus(
+    @CurrentAuthUser() authUser: JwtPayload,
     @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
     @Param('period') period: string,
     @Body() dto: UpdateStatementStatusDto,
@@ -98,6 +117,7 @@ export class PlatformStatementsController {
       period,
       dto.status,
       dto.notes,
+      authUser.profileId,
     );
   }
 }

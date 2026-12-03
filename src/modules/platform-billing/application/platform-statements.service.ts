@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, PlatformFeeStatementStatus } from '@prisma/client';
+import {
+  Prisma,
+  PlatformFeeStatementStatus,
+  RestaurantStatus,
+} from '@prisma/client';
 import { Readable } from 'node:stream';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   DEFAULT_RESTAURANT_TIMEZONE,
@@ -14,9 +20,12 @@ import {
 import { csvStream, type CsvCell } from '../../reports/application/report-csv';
 import {
   computeFee,
+  foldCarryOver,
   isPeriod,
   periodBounds,
   shiftPeriod,
+  type FrozenPeriodFigures,
+  type LivePeriodFigures,
 } from '../domain/fee-calculation';
 
 const ZERO = new Prisma.Decimal(0);
@@ -63,6 +72,8 @@ type RestaurantRecord = {
   taxId: string | null;
   timezone: string;
   platformFeeBps: number;
+  status: RestaurantStatus;
+  createdAt: Date;
 };
 
 type Figures = {
@@ -86,6 +97,18 @@ type PaymentAggregateRow = {
 };
 
 type RefundAggregateRow = { key: string; refunds: Prisma.Decimal.Value };
+
+type MonthlyPaymentRow = {
+  key: string;
+  month: string;
+  gross: Prisma.Decimal.Value;
+};
+
+type MonthlyRefundRow = {
+  key: string;
+  month: string;
+  refunds: Prisma.Decimal.Value;
+};
 
 type DiscountAggregateRow = {
   key: string;
@@ -120,6 +143,7 @@ export type StatementRow = {
   restaurantName: string;
   legalName: string | null;
   taxId: string | null;
+  restaurantStatus: RestaurantStatus;
   period: string;
   branches: { branchId: string; name: string; netSales: string }[];
   grossSales: string;
@@ -202,7 +226,10 @@ function sumDecimals(values: Prisma.Decimal[]): Prisma.Decimal {
 
 @Injectable()
 export class PlatformStatementsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   currentPeriod(now = new Date()): string {
     return zonedDateKey(now, DEFAULT_RESTAURANT_TIMEZONE).slice(0, 7);
@@ -210,7 +237,7 @@ export class PlatformStatementsService {
 
   async list(period: string): Promise<StatementsListResponse> {
     this.assertPeriod(period);
-    const restaurants = await this.loadRestaurants(period);
+    const restaurants = await this.loadBillableRestaurants(period);
     const stored = await this.loadStored(period, restaurants);
     const live = await this.computeLive(
       restaurants.filter((r) => !this.isFrozen(stored.get(r.id))),
@@ -246,50 +273,80 @@ export class PlatformStatementsService {
       };
     }
 
-    const { live, breakdown } = await this.computeWithBreakdown(
-      restaurant,
-      period,
-    );
+    const live = (await this.computeLive([restaurant], period)).get(
+      restaurant.id,
+    ) as LiveStatement;
+    const breakdown = await this.buildBreakdown(restaurant, period, live);
 
     return { statement: live.row, ...breakdown };
   }
 
-  async finalize(period: string): Promise<FinalizeResponse> {
+  async finalize(
+    period: string,
+    actorPlatformAdminId: string,
+  ): Promise<FinalizeResponse> {
     this.assertPeriod(period);
-
-    if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
-      throw new BadRequestException(
-        'El mes aun no termina; solo se pueden finalizar meses cerrados.',
-      );
-    }
+    this.assertClosed(period);
 
     const restaurants = await this.loadBillableRestaurants(period);
-    let finalized = 0;
+    const stored = await this.loadStored(period, restaurants);
+    const pending = restaurants.filter(
+      (restaurant) => !this.isFrozen(stored.get(restaurant.id)),
+    );
+    const live = await this.computeLive(pending, period);
+    const issuedIds: string[] = [];
 
-    for (const restaurant of restaurants) {
-      const { live, breakdown } = await this.computeWithBreakdown(
+    for (const restaurant of pending) {
+      const statement = live.get(restaurant.id) as LiveStatement;
+      const breakdown = await this.buildBreakdown(
         restaurant,
         period,
+        statement,
       );
-      finalized += await this.upsertStatement(
+      const written = await this.upsertStatement(
         restaurant,
         period,
-        live,
+        statement,
         'ISSUED',
         breakdown,
       );
+
+      if (written > 0) {
+        issuedIds.push(restaurant.id);
+      }
     }
 
-    return { period, finalized, alreadyFrozen: restaurants.length - finalized };
+    const finalized = issuedIds.length;
+    const alreadyFrozen = restaurants.length - finalized;
+
+    if (finalized > 0) {
+      await this.audit.record(null, {
+        restaurantId: null,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENTS_FINALIZED',
+        entityType: 'PlatformFeeStatementPeriod',
+        entityId: period,
+        after: { period, finalized, alreadyFrozen, restaurantIds: issuedIds },
+      });
+    }
+
+    return { period, finalized, alreadyFrozen };
   }
 
   async createDrafts(period: string): Promise<number> {
     this.assertPeriod(period);
     const restaurants = await this.loadBillableRestaurants(period);
-    const live = await this.computeLive(restaurants, period);
+    const existing = await this.loadStored(period, restaurants);
+    const missing = restaurants.filter(
+      (restaurant) => !existing.has(restaurant.id),
+    );
+    const live = await this.computeLive(missing, period);
     let created = 0;
 
-    for (const restaurant of restaurants) {
+    for (const restaurant of missing) {
       created += await this.upsertStatement(
         restaurant,
         period,
@@ -307,6 +364,7 @@ export class PlatformStatementsService {
     period: string,
     status: PlatformFeeStatementStatus,
     notes: string | undefined,
+    actorPlatformAdminId: string,
   ): Promise<StatementRow> {
     this.assertPeriod(period);
     const restaurant = await this.requireRestaurant(restaurantId);
@@ -321,13 +379,13 @@ export class PlatformStatementsService {
 
     if (!stored) {
       throw new NotFoundException(
-        'No existe un estado de cuenta emitido para ese periodo.',
+        'No existe un estado de cuenta emitido para ese período.',
       );
     }
 
     if (!ALLOWED_TRANSITIONS[stored.status].includes(status)) {
       throw new BadRequestException(
-        `Transicion no permitida: ${stored.status} -> ${status}.`,
+        `Transición no permitida: ${stored.status} -> ${status}.`,
       );
     }
 
@@ -339,13 +397,143 @@ export class PlatformStatementsService {
       );
     }
 
-    const updated = await this.prisma.platformFeeStatement.update({
-      where: { id: stored.id },
-      data: {
-        status,
-        notes: trimmed || stored.notes,
-        paidAt: status === 'PAID' ? new Date() : stored.paidAt,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.platformFeeStatement.updateMany({
+        where: { id: stored.id, status: stored.status },
+        data: {
+          status,
+          notes: trimmed || stored.notes,
+          paidAt: status === 'PAID' ? new Date() : stored.paidAt,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          'El estado de cuenta cambió mientras lo editabas. Recarga e inténtalo de nuevo.',
+        );
+      }
+
+      const row = await tx.platformFeeStatement.findUniqueOrThrow({
+        where: { id: stored.id },
+      });
+      await this.audit.record(tx, {
+        restaurantId,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+        entityType: 'PlatformFeeStatement',
+        entityId: stored.id,
+        before: {
+          period,
+          status: stored.status,
+          notes: stored.notes,
+          paidAt: stored.paidAt?.toISOString() ?? null,
+        },
+        after: {
+          period,
+          status: row.status,
+          notes: row.notes,
+          paidAt: row.paidAt?.toISOString() ?? null,
+        },
+        reason: trimmed ?? null,
+      });
+
+      return row;
+    });
+
+    return this.rowFromStored(restaurant, period, updated);
+  }
+
+  async reissue(
+    restaurantId: string,
+    period: string,
+    actorPlatformAdminId: string,
+  ): Promise<StatementRow> {
+    this.assertPeriod(period);
+    this.assertClosed(period);
+    const restaurant = await this.requireRestaurant(restaurantId);
+    const stored = await this.prisma.platformFeeStatement.findUnique({
+      where: {
+        restaurantId_periodMonth: {
+          restaurantId,
+          periodMonth: periodMonthDate(period),
+        },
       },
+    });
+
+    if (!stored) {
+      throw new NotFoundException(
+        'No existe un estado de cuenta emitido para ese período.',
+      );
+    }
+
+    if (stored.status !== 'VOID') {
+      throw new BadRequestException(
+        'Solo se puede reemitir un estado de cuenta anulado.',
+      );
+    }
+
+    const live = (await this.computeLive([restaurant], period)).get(
+      restaurant.id,
+    ) as LiveStatement;
+    const breakdown = await this.buildBreakdown(restaurant, period, live);
+    const { figures } = live;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.platformFeeStatement.updateMany({
+        where: { id: stored.id, status: 'VOID' },
+        data: {
+          grossSales: figures.gross,
+          tipsTotal: figures.tips,
+          discounts: figures.discounts,
+          refundsTotal: figures.refunds,
+          carryOverIn: figures.carryOver,
+          netSales: figures.net,
+          feeBps: restaurant.platformFeeBps,
+          feeAmount: figures.fee,
+          status: 'ISSUED',
+          breakdown,
+          notes: null,
+          issuedAt: new Date(),
+          paidAt: null,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          'El estado de cuenta cambió mientras lo editabas. Recarga e inténtalo de nuevo.',
+        );
+      }
+
+      const row = await tx.platformFeeStatement.findUniqueOrThrow({
+        where: { id: stored.id },
+      });
+      await this.audit.record(tx, {
+        restaurantId,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENT_REISSUED',
+        entityType: 'PlatformFeeStatement',
+        entityId: stored.id,
+        before: {
+          period,
+          status: stored.status,
+          notes: stored.notes,
+          netSales: money(stored.netSales),
+          feeAmount: money(stored.feeAmount),
+        },
+        after: {
+          period,
+          status: row.status,
+          netSales: money(row.netSales),
+          feeAmount: money(row.feeAmount),
+        },
+      });
+
+      return row;
     });
 
     return this.rowFromStored(restaurant, period, updated);
@@ -381,7 +569,19 @@ export class PlatformStatementsService {
 
   private assertPeriod(period: string): void {
     if (!isPeriod(period)) {
-      throw new BadRequestException('El periodo debe tener formato YYYY-MM.');
+      throw new BadRequestException('El período debe tener formato YYYY-MM.');
+    }
+
+    if (period > this.currentPeriod()) {
+      throw new BadRequestException('El período no puede ser futuro.');
+    }
+  }
+
+  private assertClosed(period: string): void {
+    if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
+      throw new BadRequestException(
+        'El mes aún no termina; solo se pueden finalizar meses cerrados.',
+      );
     }
   }
 
@@ -409,46 +609,42 @@ export class PlatformStatementsService {
     taxId: true,
     timezone: true,
     platformFeeBps: true,
+    status: true,
+    createdAt: true,
   } as const;
-
-  private loadRestaurants(period: string): Promise<RestaurantRecord[]> {
-    return this.prisma.restaurant.findMany({
-      where: {
-        OR: [
-          { status: 'ACTIVE' },
-          {
-            feeStatements: {
-              some: { periodMonth: periodMonthDate(period) },
-            },
-          },
-        ],
-      },
-      select: this.restaurantSelect,
-      orderBy: { name: 'asc' },
-    });
-  }
 
   private async loadBillableRestaurants(
     period: string,
   ): Promise<RestaurantRecord[]> {
     const all = await this.prisma.restaurant.findMany({
-      select: { ...this.restaurantSelect, status: true },
+      select: {
+        ...this.restaurantSelect,
+        feeStatements: {
+          where: { periodMonth: periodMonthDate(period) },
+          select: { id: true },
+          take: 1,
+        },
+      },
       orderBy: { name: 'asc' },
     });
-    const keep = new Set(
-      all.filter((r) => r.status === 'ACTIVE').map((r) => r.id),
-    );
-    const inactive = all.filter((r) => !keep.has(r.id));
-    const byTimezone = new Map<string, RestaurantRecord[]>();
+    const keep = new Set<string>();
+    const unproven: RestaurantRecord[] = [];
 
-    for (const restaurant of inactive) {
-      byTimezone.set(restaurant.timezone, [
-        ...(byTimezone.get(restaurant.timezone) ?? []),
-        restaurant,
-      ]);
+    for (const restaurant of all) {
+      const existed =
+        restaurant.createdAt < periodBounds(period, restaurant.timezone).end;
+
+      if (
+        restaurant.feeStatements.length > 0 ||
+        (restaurant.status === 'ACTIVE' && existed)
+      ) {
+        keep.add(restaurant.id);
+      } else {
+        unproven.push(restaurant);
+      }
     }
 
-    for (const [timezone, group] of byTimezone) {
+    for (const [timezone, group] of this.groupByTimezone(unproven)) {
       const { start, end } = periodBounds(period, timezone);
       const withActivity = await this.prisma.restaurant.findMany({
         where: {
@@ -505,6 +701,21 @@ export class PlatformStatementsService {
     return new Map(rows.map((row) => [row.restaurantId, row]));
   }
 
+  private groupByTimezone(
+    restaurants: RestaurantRecord[],
+  ): Map<string, RestaurantRecord[]> {
+    const byTimezone = new Map<string, RestaurantRecord[]>();
+
+    for (const restaurant of restaurants) {
+      byTimezone.set(restaurant.timezone, [
+        ...(byTimezone.get(restaurant.timezone) ?? []),
+        restaurant,
+      ]);
+    }
+
+    return byTimezone;
+  }
+
   private async branchFigures(
     restaurants: RestaurantRecord[],
     period: string,
@@ -520,23 +731,15 @@ export class PlatformStatementsService {
       select: { id: true, name: true, restaurantId: true },
       orderBy: { name: 'asc' },
     });
-    const byTimezone = new Map<string, RestaurantRecord[]>();
-
-    for (const restaurant of restaurants) {
-      byTimezone.set(restaurant.timezone, [
-        ...(byTimezone.get(restaurant.timezone) ?? []),
-        restaurant,
-      ]);
-    }
-
     const totalsByBranch = new Map<string, Figures>();
     const discountsByBranch = new Map<string, Prisma.Decimal>();
 
-    for (const [timezone, group] of byTimezone) {
+    for (const [timezone, group] of this.groupByTimezone(restaurants)) {
       const { start, end } = periodBounds(period, timezone);
       const ids = group.map((r) => r.id);
-      const payments = await this.prisma.$queryRaw<PaymentAggregateRow[]>(
-        Prisma.sql`
+      const [payments, refunds, discounts] = await Promise.all([
+        this.prisma.$queryRaw<PaymentAggregateRow[]>(
+          Prisma.sql`
           SELECT b.branch_id::text AS key,
                  COALESCE(SUM(p.amount - p.tip_amount), 0) AS gross,
                  COALESCE(SUM(p.tip_amount), 0) AS tips
@@ -548,9 +751,9 @@ export class PlatformStatementsService {
             AND br.restaurant_id = ANY(${ids}::uuid[])
           GROUP BY b.branch_id
         `,
-      );
-      const refunds = await this.prisma.$queryRaw<RefundAggregateRow[]>(
-        Prisma.sql`
+        ),
+        this.prisma.$queryRaw<RefundAggregateRow[]>(
+          Prisma.sql`
           SELECT r.branch_id::text AS key,
                  COALESCE(SUM(r.amount - r.tip_amount), 0) AS refunds
           FROM refunds r
@@ -560,10 +763,9 @@ export class PlatformStatementsService {
             AND br.restaurant_id = ANY(${ids}::uuid[])
           GROUP BY r.branch_id
         `,
-      );
-
-      const discounts = await this.prisma.$queryRaw<DiscountAggregateRow[]>(
-        Prisma.sql`
+        ),
+        this.prisma.$queryRaw<DiscountAggregateRow[]>(
+          Prisma.sql`
           SELECT b.branch_id::text AS key,
                  COALESCE(SUM(b.discount_amount), 0) AS discounts
           FROM bills b
@@ -583,7 +785,8 @@ export class PlatformStatementsService {
             AND eff.effective_at < ${end}
           GROUP BY b.branch_id
         `,
-      );
+        ),
+      ]);
 
       for (const row of discounts) {
         discountsByBranch.set(row.key, toDecimal(row.discounts));
@@ -635,50 +838,134 @@ export class PlatformStatementsService {
     return result;
   }
 
+  private async monthlyFigures(
+    group: RestaurantRecord[],
+    timezone: string,
+    firstPeriod: string,
+    period: string,
+  ): Promise<Map<string, Map<string, LivePeriodFigures>>> {
+    const start = periodBounds(firstPeriod, timezone).start;
+    const end = periodBounds(period, timezone).start;
+    const ids = group.map((r) => r.id);
+    const [payments, refunds] = await Promise.all([
+      this.prisma.$queryRaw<MonthlyPaymentRow[]>(
+        Prisma.sql`
+          SELECT br.restaurant_id::text AS key,
+                 to_char(p.paid_at AT TIME ZONE ${timezone}::text, 'YYYY-MM') AS month,
+                 COALESCE(SUM(p.amount - p.tip_amount), 0) AS gross
+          FROM payments p
+          JOIN bills b ON b.id = p.bill_id
+          JOIN branches br ON br.id = b.branch_id
+          WHERE p.status = 'PAID'
+            AND p.paid_at >= ${start} AND p.paid_at < ${end}
+            AND br.restaurant_id = ANY(${ids}::uuid[])
+          GROUP BY 1, 2
+        `,
+      ),
+      this.prisma.$queryRaw<MonthlyRefundRow[]>(
+        Prisma.sql`
+          SELECT br.restaurant_id::text AS key,
+                 to_char(r.completed_at AT TIME ZONE ${timezone}::text, 'YYYY-MM') AS month,
+                 COALESCE(SUM(r.amount - r.tip_amount), 0) AS refunds
+          FROM refunds r
+          JOIN branches br ON br.id = r.branch_id
+          WHERE r.status = 'SUCCEEDED'
+            AND r.completed_at >= ${start} AND r.completed_at < ${end}
+            AND br.restaurant_id = ANY(${ids}::uuid[])
+          GROUP BY 1, 2
+        `,
+      ),
+    ]);
+    const result = new Map<string, Map<string, LivePeriodFigures>>();
+    const slot = (key: string, month: string): LivePeriodFigures => {
+      const months = result.get(key) ?? new Map<string, LivePeriodFigures>();
+      const figures = months.get(month) ?? { gross: ZERO, refunds: ZERO };
+      months.set(month, figures);
+      result.set(key, months);
+
+      return figures;
+    };
+
+    for (const row of payments) {
+      slot(row.key, row.month).gross = toDecimal(row.gross);
+    }
+
+    for (const row of refunds) {
+      slot(row.key, row.month).refunds = toDecimal(row.refunds);
+    }
+
+    return result;
+  }
+
   private async carryOvers(
     restaurants: RestaurantRecord[],
     period: string,
-    depth = 0,
   ): Promise<Map<string, Prisma.Decimal>> {
     const carry = new Map<string, Prisma.Decimal>();
 
-    if (restaurants.length === 0 || depth >= MAX_CARRY_MONTHS) {
+    if (restaurants.length === 0) {
       return carry;
     }
 
-    const previous = shiftPeriod(period, -1);
-    const stored = await this.loadStored(previous, restaurants);
-    const pending: RestaurantRecord[] = [];
+    const periods = Array.from({ length: MAX_CARRY_MONTHS }, (_, index) =>
+      shiftPeriod(period, index - MAX_CARRY_MONTHS),
+    );
+    const [frozenRows, monthlyGroups] = await Promise.all([
+      this.prisma.platformFeeStatement.findMany({
+        where: {
+          restaurantId: { in: restaurants.map((r) => r.id) },
+          periodMonth: {
+            gte: periodMonthDate(periods[0]),
+            lt: periodMonthDate(period),
+          },
+          status: { not: 'DRAFT' },
+        },
+        select: {
+          restaurantId: true,
+          periodMonth: true,
+          status: true,
+          netSales: true,
+        },
+      }),
+      Promise.all(
+        [...this.groupByTimezone(restaurants)].map(([timezone, group]) =>
+          this.monthlyFigures(group, timezone, periods[0], period),
+        ),
+      ),
+    ]);
+    const frozenByRestaurant = new Map<
+      string,
+      Map<string, FrozenPeriodFigures>
+    >();
 
-    for (const restaurant of restaurants) {
-      const row = stored.get(restaurant.id);
+    for (const row of frozenRows) {
+      const months =
+        frozenByRestaurant.get(row.restaurantId) ??
+        new Map<string, FrozenPeriodFigures>();
+      months.set(row.periodMonth.toISOString().slice(0, 7), {
+        status: row.status,
+        netSales: row.netSales,
+      });
+      frozenByRestaurant.set(row.restaurantId, months);
+    }
 
-      if (row && row.status !== 'DRAFT') {
-        carry.set(
-          restaurant.id,
-          row.status !== 'VOID' && row.netSales.isNegative()
-            ? row.netSales
-            : ZERO,
-        );
-      } else {
-        pending.push(restaurant);
+    const liveByRestaurant = new Map<string, Map<string, LivePeriodFigures>>();
+
+    for (const group of monthlyGroups) {
+      for (const [key, months] of group) {
+        liveByRestaurant.set(key, months);
       }
     }
 
-    const figures = await this.branchFigures(pending, previous);
-    const earlier = await this.carryOvers(pending, previous, depth + 1);
-
-    for (const restaurant of pending) {
-      const branches = figures.get(restaurant.id) ?? [];
+    for (const restaurant of restaurants) {
       carry.set(
         restaurant.id,
-        computeFee({
-          gross: sumDecimals(branches.map((b) => b.gross)),
-          refunds: sumDecimals(branches.map((b) => b.refunds)),
-          discounts: ZERO,
-          carryOverIn: earlier.get(restaurant.id) ?? ZERO,
+        foldCarryOver({
+          periods,
+          frozen: frozenByRestaurant.get(restaurant.id) ?? new Map(),
+          live: liveByRestaurant.get(restaurant.id) ?? new Map(),
           feeBps: restaurant.platformFeeBps,
-        }).carryOverOut,
+        }),
       );
     }
 
@@ -739,6 +1026,7 @@ export class PlatformStatementsService {
         restaurantName: restaurant.name,
         legalName: restaurant.legalName,
         taxId: restaurant.taxId,
+        restaurantStatus: restaurant.status,
         period,
         branches: branches.map((b) => ({
           branchId: b.branchId,
@@ -774,6 +1062,7 @@ export class PlatformStatementsService {
       restaurantName: restaurant.name,
       legalName: restaurant.legalName,
       taxId: restaurant.taxId,
+      restaurantStatus: restaurant.status,
       period,
       branches: breakdown.branches.map((b) => ({
         branchId: b.branchId,
@@ -806,16 +1095,16 @@ export class PlatformStatementsService {
     };
   }
 
-  private async computeWithBreakdown(
+  private async buildBreakdown(
     restaurant: RestaurantRecord,
     period: string,
-  ): Promise<{ live: LiveStatement; breakdown: StoredBreakdown }> {
-    const live = (await this.computeLive([restaurant], period)).get(
-      restaurant.id,
-    ) as LiveStatement;
+    live: LiveStatement,
+  ): Promise<StoredBreakdown> {
     const { start, end } = periodBounds(period, restaurant.timezone);
-    const days = await this.groupedFigures(restaurant, start, end, 'day');
-    const methods = await this.groupedFigures(restaurant, start, end, 'method');
+    const [days, methods] = await Promise.all([
+      this.groupedFigures(restaurant, start, end, 'day'),
+      this.groupedFigures(restaurant, start, end, 'method'),
+    ]);
     const toGroup = (group: GroupedFigures): StatementGroup => ({
       key: group.key,
       grossSales: money(group.gross),
@@ -825,19 +1114,16 @@ export class PlatformStatementsService {
     });
 
     return {
-      live,
-      breakdown: {
-        branches: live.branches.map((b) => ({
-          branchId: b.branchId,
-          name: b.name,
-          grossSales: money(b.gross),
-          tipsTotal: money(b.tips),
-          refunds: money(b.refunds),
-          netSales: money(b.gross.minus(b.refunds)),
-        })),
-        days: days.map(toGroup),
-        methods: methods.map(toGroup),
-      },
+      branches: live.branches.map((b) => ({
+        branchId: b.branchId,
+        name: b.name,
+        grossSales: money(b.gross),
+        tipsTotal: money(b.tips),
+        refunds: money(b.refunds),
+        netSales: money(b.gross.minus(b.refunds)),
+      })),
+      days: days.map(toGroup),
+      methods: methods.map(toGroup),
     };
   }
 
@@ -855,8 +1141,9 @@ export class PlatformStatementsService {
       by === 'day'
         ? Prisma.sql`to_char(r.completed_at AT TIME ZONE ${restaurant.timezone}::text, 'YYYY-MM-DD')`
         : Prisma.sql`COALESCE(p.method::text, 'SIN_CLASIFICAR')`;
-    const payments = await this.prisma.$queryRaw<PaymentAggregateRow[]>(
-      Prisma.sql`
+    const [payments, refunds] = await Promise.all([
+      this.prisma.$queryRaw<PaymentAggregateRow[]>(
+        Prisma.sql`
         SELECT ${paymentKey} AS key,
                COALESCE(SUM(p.amount - p.tip_amount), 0) AS gross,
                COALESCE(SUM(p.tip_amount), 0) AS tips
@@ -868,9 +1155,9 @@ export class PlatformStatementsService {
           AND br.restaurant_id = ${restaurant.id}::uuid
         GROUP BY 1
       `,
-    );
-    const refunds = await this.prisma.$queryRaw<RefundAggregateRow[]>(
-      Prisma.sql`
+      ),
+      this.prisma.$queryRaw<RefundAggregateRow[]>(
+        Prisma.sql`
         SELECT ${refundKey} AS key,
                COALESCE(SUM(r.amount - r.tip_amount), 0) AS refunds
         FROM refunds r
@@ -881,7 +1168,8 @@ export class PlatformStatementsService {
           AND br.restaurant_id = ${restaurant.id}::uuid
         GROUP BY 1
       `,
-    );
+      ),
+    ]);
     const groups = new Map<string, GroupedFigures>();
     const entry = (key: string): GroupedFigures =>
       groups.get(key) ?? { key, gross: ZERO, tips: ZERO, refunds: ZERO };

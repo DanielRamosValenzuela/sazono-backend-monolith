@@ -34,11 +34,10 @@ export function isDraftRunDue(
   const dateKey = zonedDateKey(now, DEFAULT_RESTAURANT_TIMEZONE);
   const previous = shiftPeriod(dateKey.slice(0, 7), -1);
 
+  const pastRunTime = !dateKey.endsWith('-01') || localHour(now) >= RUN_HOUR;
+
   return {
-    due:
-      dateKey.endsWith('-01') &&
-      localHour(now) >= RUN_HOUR &&
-      lastRunPeriod !== previous,
+    due: pastRunTime && lastRunPeriod !== previous,
     period: previous,
   };
 }
@@ -69,7 +68,7 @@ export class PlatformStatementsScheduler
     }, CHECK_INTERVAL_MS);
     this.schedulerRegistry.addInterval(JOB_NAME, interval);
     this.logger.log(
-      'Job de borradores mensuales de comision programado (dia 1, 03:00 America/Santiago).',
+      'Job de borradores mensuales de comision programado (desde el dia 1, 03:00 America/Santiago; se recupera si el dia 1 no corrio).',
     );
   }
 

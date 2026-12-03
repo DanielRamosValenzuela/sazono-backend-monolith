@@ -1,7 +1,17 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
-import { isDraftRunDue } from '../infrastructure/platform-statements.scheduler';
+import type { AuditService } from '../../../common/audit/audit.service';
+import type { ConfigService } from '@nestjs/config';
+import type { SchedulerRegistry } from '@nestjs/schedule';
+import {
+  PlatformStatementsScheduler,
+  isDraftRunDue,
+} from '../infrastructure/platform-statements.scheduler';
 import { PlatformStatementsService } from './platform-statements.service';
 
 const RESTAURANT = {
@@ -11,7 +21,11 @@ const RESTAURANT = {
   taxId: '76.123.456-7',
   timezone: 'America/Santiago',
   platformFeeBps: 100,
+  status: 'ACTIVE',
+  createdAt: new Date('2019-01-01T00:00:00.000Z'),
+  feeStatements: [],
 };
+const ADMIN_ID = '99999999-9999-4999-8999-999999999999';
 const BRANCH = { id: 'branch-1', name: 'Centro', restaurantId: RESTAURANT.id };
 
 function build(options: {
@@ -27,9 +41,7 @@ function build(options: {
     .mockResolvedValue([]);
   const prisma = {
     restaurant: {
-      findMany: jest
-        .fn()
-        .mockResolvedValue([{ ...RESTAURANT, status: 'ACTIVE' }]),
+      findMany: jest.fn().mockResolvedValue([RESTAURANT]),
       findUnique: jest.fn().mockResolvedValue(RESTAURANT),
     },
     branch: { findMany: jest.fn().mockResolvedValue([BRANCH]) },
@@ -39,15 +51,25 @@ function build(options: {
         .mockResolvedValueOnce(options.stored ?? [])
         .mockResolvedValue(options.previous ?? []),
       findUnique: jest.fn(),
-      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: jest.fn(),
     },
     $queryRaw: queryRaw,
     $executeRaw: jest.fn().mockResolvedValue(1),
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
+    work(prisma),
+  );
+  const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
   return {
     prisma,
-    service: new PlatformStatementsService(prisma as unknown as PrismaService),
+    audit,
+    service: new PlatformStatementsService(
+      prisma as unknown as PrismaService,
+      audit as unknown as AuditService,
+    ),
   };
 }
 
@@ -137,8 +159,12 @@ describe('PlatformStatementsService', () => {
       .mockResolvedValueOnce([{ key: 'branch-1', gross: '100000', tips: '0' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', gross: '10000', tips: '0' }])
-      .mockResolvedValueOnce([{ key: 'branch-1', refunds: '30000' }])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', gross: '10000' },
+      ])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', refunds: '30000' },
+      ])
       .mockResolvedValue([]);
 
     const result = await service.list('2026-10');
@@ -155,17 +181,81 @@ describe('PlatformStatementsService', () => {
       .mockResolvedValueOnce([{ key: 'branch-1', gross: '100000', tips: '0' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', gross: '10000', tips: '0' }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', refunds: '50000' }])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', gross: '10000' },
+      ])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-08', refunds: '50000' },
+      ])
       .mockResolvedValue([]);
 
     const result = await service.list('2026-10');
 
     expect(result.rows[0].carryOver).toBe('-40000.00');
     expect(result.rows[0].netSales).toBe('60000.00');
+  });
+
+  it('computes carry-over with a fixed number of queries and no recursion', async () => {
+    const { service, prisma } = build({});
+
+    await service.list('2026-10');
+
+    expect(prisma.$queryRaw.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(prisma.platformFeeStatement.findMany).toHaveBeenCalledTimes(2);
+    expect(
+      prisma.platformFeeStatement.findMany.mock.calls[1][0].where,
+    ).toMatchObject({
+      status: { not: 'DRAFT' },
+      periodMonth: {
+        gte: new Date('2025-10-01T00:00:00.000Z'),
+        lt: new Date('2026-10-01T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('finalizes every restaurant from one live computation', async () => {
+    const { service, prisma } = build({});
+    prisma.restaurant.findMany.mockResolvedValue(
+      [1, 2, 3].map((n) => ({
+        ...RESTAURANT,
+        id: `11111111-1111-4111-8111-11111111111${n}`,
+        name: `Bistro ${n}`,
+        status: 'ACTIVE',
+      })),
+    );
+
+    const result = await service.finalize('2020-01', ADMIN_ID);
+
+    expect(result).toEqual({
+      period: '2020-01',
+      finalized: 3,
+      alreadyFrozen: 0,
+    });
+    expect(prisma.branch.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.platformFeeStatement.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not recompute restaurants that are already frozen when finalizing', async () => {
+    const { service, prisma } = build({ stored: [stored({})] });
+    prisma.restaurant.findMany.mockResolvedValue([
+      { ...RESTAURANT, status: 'ACTIVE' },
+      {
+        ...RESTAURANT,
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Cafe',
+        status: 'ACTIVE',
+      },
+    ]);
+
+    const result = await service.finalize('2020-01', ADMIN_ID);
+
+    expect(result).toEqual({
+      period: '2020-01',
+      finalized: 1,
+      alreadyFrozen: 1,
+    });
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
   });
 
   it('includes inactive restaurants with sales when creating drafts', async () => {
@@ -220,7 +310,7 @@ describe('PlatformStatementsService', () => {
     const next = new Date();
     const period = service.currentPeriod(next);
 
-    await expect(service.finalize(period)).rejects.toBeInstanceOf(
+    await expect(service.finalize(period, ADMIN_ID)).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
@@ -229,7 +319,7 @@ describe('PlatformStatementsService', () => {
     const { service, prisma } = build({});
     prisma.$executeRaw.mockResolvedValueOnce(0);
 
-    const result = await service.finalize('2020-01');
+    const result = await service.finalize('2020-01', ADMIN_ID);
 
     expect(result).toEqual({
       period: '2020-01',
@@ -250,12 +340,138 @@ describe('PlatformStatementsService', () => {
     expect(sql).toContain('DO NOTHING');
   });
 
-  describe('updateStatus', () => {
-    it('marks ISSUED as PAID', async () => {
+  describe('restaurant selection', () => {
+    const OTHER = {
+      ...RESTAURANT,
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'Zeta',
+    };
+
+    it('lists an inactive restaurant that has activity in the period', async () => {
       const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([{ ...RESTAURANT, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: RESTAURANT.id }]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0].restaurantStatus).toBe('INACTIVE');
+    });
+
+    it('lists an inactive restaurant that already has a statement without an activity query', async () => {
+      const { service, prisma } = build({ stored: [stored({})] });
+      prisma.restaurant.findMany.mockReset().mockResolvedValue([
+        {
+          ...RESTAURANT,
+          status: 'INACTIVE',
+          feeStatements: [{ id: 'st-1' }],
+        },
+      ]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(1);
+      expect(prisma.restaurant.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides an inactive restaurant with neither statement nor activity', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([{ ...RESTAURANT, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(0);
+    });
+
+    it('shows the same restaurants in list and finalize', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([RESTAURANT, { ...OTHER, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: OTHER.id }])
+        .mockResolvedValueOnce([RESTAURANT, { ...OTHER, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: OTHER.id }]);
+
+      const listed = await service.list('2020-01');
+      const finalized = await service.finalize('2020-01', ADMIN_ID);
+
+      expect(listed.rows).toHaveLength(2);
+      expect(finalized.finalized + finalized.alreadyFrozen).toBe(2);
+    });
+
+    it('does not bill an active restaurant created after the period ended', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([
+          { ...RESTAURANT, createdAt: new Date('2026-12-01T10:00:00.000Z') },
+        ])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.finalize('2026-01', ADMIN_ID);
+
+      expect(result).toEqual({
+        period: '2026-01',
+        finalized: 0,
+        alreadyFrozen: 0,
+      });
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('keeps an active restaurant created before the period ended', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany.mockReset().mockResolvedValueOnce([
+        {
+          ...RESTAURANT,
+          createdAt: new Date('2026-01-31T10:00:00.000Z'),
+        },
+      ]);
+
+      const result = await service.finalize('2026-01', ADMIN_ID);
+
+      expect(result.finalized).toBe(1);
+    });
+  });
+
+  describe('period validation', () => {
+    it('rejects future periods in list, detail and export', async () => {
+      const { service } = build({});
+      const next = service.currentPeriod(
+        new Date(Date.now() + 40 * 24 * 60 * 60 * 1000),
+      );
+
+      await expect(service.list(next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(service.detail(RESTAURANT.id, next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(service.exportCsv(next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('accepts the current period', async () => {
+      const { service } = build({});
+
+      await expect(
+        service.list(service.currentPeriod()),
+      ).resolves.toMatchObject({ rows: expect.any(Array) });
+    });
+  });
+
+  describe('updateStatus', () => {
+    it('marks ISSUED as PAID with a status predicate and one audit row', async () => {
+      const { service, prisma, audit } = build({});
+      const paidAt = new Date('2026-12-02T10:00:00.000Z');
       prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
-      prisma.platformFeeStatement.update.mockResolvedValue(
-        stored({ status: 'PAID', paidAt: new Date() }),
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({ status: 'PAID', paidAt }),
       );
 
       const row = await service.updateStatus(
@@ -263,30 +479,103 @@ describe('PlatformStatementsService', () => {
         '2026-10',
         'PAID',
         undefined,
+        ADMIN_ID,
       );
 
       expect(row.status).toBe('PAID');
-      expect(prisma.platformFeeStatement.update).toHaveBeenCalled();
+      expect(prisma.platformFeeStatement.updateMany).toHaveBeenCalledWith({
+        where: { id: 'st-1', status: 'ISSUED' },
+        data: expect.objectContaining({ status: 'PAID' }),
+      });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({
+          restaurantId: RESTAURANT.id,
+          actorPlatformAdminId: ADMIN_ID,
+          actorStaffUserId: null,
+          action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+          entityType: 'PlatformFeeStatement',
+          entityId: 'st-1',
+          before: expect.objectContaining({ status: 'ISSUED', paidAt: null }),
+          after: expect.objectContaining({
+            status: 'PAID',
+            paidAt: paidAt.toISOString(),
+          }),
+        }),
+      );
     });
 
-    it('rejects invalid transitions', async () => {
-      const { service, prisma } = build({});
+    it('keeps the waive note in the audit before of a later void', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(
+        stored({ status: 'WAIVED', notes: 'Cortesía de lanzamiento' }),
+      );
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({ status: 'VOID', notes: 'Emitido por error' }),
+      );
+
+      await service.updateStatus(
+        RESTAURANT.id,
+        '2026-10',
+        'VOID',
+        ' Emitido por error ',
+        ADMIN_ID,
+      );
+
+      expect(audit.record.mock.calls[0][1]).toMatchObject({
+        before: { status: 'WAIVED', notes: 'Cortesía de lanzamiento' },
+        after: { status: 'VOID', notes: 'Emitido por error' },
+        reason: 'Emitido por error',
+      });
+    });
+
+    it('answers 409 and records nothing when the statement changed meanwhile', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
+      prisma.platformFeeStatement.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'WAIVED',
+          'Cortesía',
+          ADMIN_ID,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(audit.record).not.toHaveBeenCalled();
+      expect(
+        prisma.platformFeeStatement.findUniqueOrThrow,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid transitions without auditing', async () => {
+      const { service, prisma, audit } = build({});
       prisma.platformFeeStatement.findUnique.mockResolvedValue(
         stored({ status: 'VOID' }),
       );
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'PAID', undefined),
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'PAID',
+          undefined,
+          ADMIN_ID,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
 
     it('requires notes to waive', async () => {
-      const { service, prisma } = build({});
+      const { service, prisma, audit } = build({});
       prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'WAIVED', ' '),
+        service.updateStatus(RESTAURANT.id, '2026-10', 'WAIVED', ' ', ADMIN_ID),
       ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
 
     it('404s when nothing was issued', async () => {
@@ -294,8 +583,150 @@ describe('PlatformStatementsService', () => {
       prisma.platformFeeStatement.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'PAID', undefined),
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'PAID',
+          undefined,
+          ADMIN_ID,
+        ),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('reissue', () => {
+    const voided = (overrides: Record<string, unknown> = {}) =>
+      stored({ status: 'VOID', notes: 'Emitido por error', ...overrides });
+
+    it('re-bills a VOID statement from live figures with one audit row', async () => {
+      const { service, prisma, audit } = build({
+        payments: [{ key: 'branch-1', gross: '1000000', tips: '0' }],
+      });
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(voided());
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({
+          status: 'ISSUED',
+          notes: null,
+          netSales: new Prisma.Decimal(1000000),
+          feeAmount: new Prisma.Decimal(10000),
+        }),
+      );
+
+      const row = await service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID);
+
+      expect(row.status).toBe('ISSUED');
+      expect(prisma.platformFeeStatement.updateMany).toHaveBeenCalledWith({
+        where: { id: 'st-1', status: 'VOID' },
+        data: expect.objectContaining({
+          status: 'ISSUED',
+          notes: null,
+          paidAt: null,
+          feeAmount: new Prisma.Decimal(10000),
+          grossSales: new Prisma.Decimal(1000000),
+        }),
+      });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record.mock.calls[0][1]).toMatchObject({
+        action: 'PLATFORM_STATEMENT_REISSUED',
+        actorPlatformAdminId: ADMIN_ID,
+        before: { status: 'VOID', notes: 'Emitido por error' },
+        after: { status: 'ISSUED', feeAmount: '10000.00' },
+      });
+    });
+
+    it('only reissues VOID statements', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.platformFeeStatement.updateMany).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('404s without a statement and refuses an unfinished month', async () => {
+      const { service, prisma } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.reissue(RESTAURANT.id, service.currentPeriod(), ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('answers 409 when the statement was touched concurrently', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(voided());
+      prisma.platformFeeStatement.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.reissue(RESTAURANT.id, '2026-10', ADMIN_ID),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+  });
+
+  it('creates drafts only for restaurants without a statement', async () => {
+    const { service, prisma } = build({ stored: [stored({})] });
+    prisma.restaurant.findMany.mockResolvedValue([
+      RESTAURANT,
+      {
+        ...RESTAURANT,
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Cafe',
+      },
+    ]);
+
+    const created = await service.createDrafts('2026-10');
+
+    expect(created).toBe(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  describe('finalize audit', () => {
+    it('records one audit row with actor and counts when rows were issued', async () => {
+      const { service, audit } = build({});
+
+      await service.finalize('2020-01', ADMIN_ID);
+
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({
+          restaurantId: null,
+          actorPlatformAdminId: ADMIN_ID,
+          action: 'PLATFORM_STATEMENTS_FINALIZED',
+          entityType: 'PlatformFeeStatementPeriod',
+          entityId: '2020-01',
+          after: {
+            period: '2020-01',
+            finalized: 1,
+            alreadyFrozen: 0,
+            restaurantIds: [RESTAURANT.id],
+          },
+        }),
+      );
+    });
+
+    it('records nothing on an idempotent re-run', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.$executeRaw.mockResolvedValueOnce(0);
+
+      await service.finalize('2020-01', ADMIN_ID);
+
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('records nothing when finalize is refused', async () => {
+      const { service, audit } = build({});
+
+      await expect(
+        service.finalize(service.currentPeriod(), ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
   });
 
@@ -329,15 +760,63 @@ describe('isDraftRunDue', () => {
     });
   });
 
-  it('is not due before 03:00 local, mid-month or when already run', () => {
+  it('is not due before 03:00 local on day 1 or when already run', () => {
     expect(isDraftRunDue(new Date('2026-11-01T05:00:00Z'), null).due).toBe(
-      false,
-    );
-    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), null).due).toBe(
       false,
     );
     expect(isDraftRunDue(new Date('2026-11-01T07:00:00Z'), '2026-10').due).toBe(
       false,
     );
+  });
+
+  it('catches up later in the month when the day-1 run was missed', () => {
+    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), null)).toEqual({
+      due: true,
+      period: '2026-10',
+    });
+    expect(isDraftRunDue(new Date('2026-11-15T12:00:00Z'), '2026-10').due).toBe(
+      false,
+    );
+    expect(isDraftRunDue(new Date('2026-12-02T12:00:00Z'), '2026-10')).toEqual({
+      due: true,
+      period: '2026-11',
+    });
+  });
+});
+
+describe('PlatformStatementsScheduler.tick', () => {
+  const build = (createDrafts: jest.Mock) => {
+    const statements = { createDrafts } as unknown as PlatformStatementsService;
+
+    return new PlatformStatementsScheduler(
+      {} as SchedulerRegistry,
+      statements,
+      {} as ConfigService,
+    );
+  };
+
+  it('creates the previous month drafts once after a missed day 1', async () => {
+    const createDrafts = jest.fn().mockResolvedValue(2);
+    const scheduler = build(createDrafts);
+
+    await scheduler.tick(new Date('2026-11-15T12:00:00Z'));
+    await scheduler.tick(new Date('2026-11-15T12:15:00Z'));
+
+    expect(createDrafts).toHaveBeenCalledTimes(1);
+    expect(createDrafts).toHaveBeenCalledWith('2026-10');
+  });
+
+  it('retries on the next tick when creating drafts fails', async () => {
+    const createDrafts = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('db'))
+      .mockResolvedValue(1);
+    const scheduler = build(createDrafts);
+
+    await scheduler.tick(new Date('2026-11-01T07:00:00Z'));
+    await scheduler.tick(new Date('2026-11-01T07:15:00Z'));
+    await scheduler.tick(new Date('2026-11-01T07:30:00Z'));
+
+    expect(createDrafts).toHaveBeenCalledTimes(2);
   });
 });
