@@ -60,7 +60,7 @@ describe('UploadMenuItemImageService', () => {
   };
 
   const validFile = {
-    buffer: Buffer.from('fake-image-bytes'),
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
     mimetype: 'image/png',
     size: 1024,
   };
@@ -110,14 +110,27 @@ describe('UploadMenuItemImageService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('rejects a disallowed mime type', async () => {
+  it('rejects a disallowed file type', async () => {
     await expect(
       service.execute(authUser, 'item-1', {
-        buffer: Buffer.from('x'),
+        buffer: Buffer.from('%PDF-1.7'),
         mimetype: 'application/pdf',
         size: 100,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(itemFindUniqueMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects bytes that are not an image even when declared as image/png', async () => {
+    await expect(
+      service.execute(authUser, 'item-1', {
+        buffer: Buffer.from('B'.repeat(300)),
+        mimetype: 'image/png',
+        size: 300,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(itemFindUniqueMock).not.toHaveBeenCalled();
+    expect(uploadMock).not.toHaveBeenCalled();
   });
 
   it('rejects a file larger than 5MB', async () => {
@@ -173,6 +186,13 @@ describe('UploadMenuItemImageService', () => {
       { contentType: 'image/png', cacheControl: '31536000', upsert: true },
     );
     expect(removeMock).not.toHaveBeenCalled();
+    expect(mediaCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        url: expect.stringMatching(
+          /^https:\/\/cdn\.example\.com\/menu-media\/menu-items\/item-1\/[0-9a-f]{16}\.png\?v=\d+$/,
+        ),
+      }) as unknown,
+    });
     expect(result.imageUrl).toBe(
       'https://cdn.example.com/menu-items/item-1/primary',
     );
@@ -194,7 +214,9 @@ describe('UploadMenuItemImageService', () => {
     await service.execute(authUser, 'item-1', validFile);
     await service.execute(authUser, 'item-1', {
       ...validFile,
-      buffer: Buffer.from('other-image-bytes'),
+      buffer: Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01,
+      ]),
     });
 
     const [firstPath] = uploadMock.mock.calls[0] as [string];
@@ -254,6 +276,32 @@ describe('UploadMenuItemImageService', () => {
     await service.execute(authUser, 'item-1', validFile);
 
     expect(removeMock).not.toHaveBeenCalled();
+  });
+
+  it('stores the sniffed content type instead of the declared mime type', async () => {
+    itemFindUniqueMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategory: {
+        id: 'category-1',
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      },
+      media: [],
+    });
+    uploadMock.mockResolvedValue({ error: { message: 'stop here' } });
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+    await expect(
+      service.execute(authUser, 'item-1', {
+        buffer: jpeg,
+        mimetype: 'image/png',
+        size: jpeg.length,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(uploadMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^menu-items\/item-1\/[0-9a-f]{16}\.jpg$/),
+      jpeg,
+      { contentType: 'image/jpeg', cacheControl: '31536000', upsert: true },
+    );
   });
 
   it('surfaces a storage upload error as a BadRequestException', async () => {

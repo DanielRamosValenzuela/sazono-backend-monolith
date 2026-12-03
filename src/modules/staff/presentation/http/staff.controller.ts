@@ -82,7 +82,7 @@ export class StaffController {
   })
   update(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('staffUserId') staffUserId: string,
+    @Param('staffUserId', ParseUUIDPipe) staffUserId: string,
     @Body() dto: UpdateStaffUserDto,
   ): Promise<StaffUserResponseDto> {
     return this.updateStaffUserService.execute(authUser, staffUserId, dto);

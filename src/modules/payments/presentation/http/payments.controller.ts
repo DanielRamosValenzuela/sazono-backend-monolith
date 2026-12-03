@@ -88,7 +88,7 @@ export class PaymentsController {
   })
   listBillPayments(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
   ): Promise<PaymentSummaryResponseDto[]> {
     return this.listBillPaymentsService.execute(authUser, billId);
   }
@@ -102,7 +102,7 @@ export class PaymentsController {
   })
   createBillSplit(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
     @Body() dto: CreateBillSplitDto,
   ): Promise<BillSplitResponseDto> {
     return this.createBillSplitService.executeForStaff(authUser, billId, dto);
@@ -116,7 +116,7 @@ export class PaymentsController {
   })
   getCurrentBillSplit(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
   ): Promise<BillSplitResponseDto | null> {
     return this.getCurrentBillSplitService.executeForStaff(authUser, billId);
   }
@@ -131,7 +131,7 @@ export class PaymentsController {
   })
   cancelCurrentBillSplit(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
   ): Promise<BillSplitResponseDto> {
     return this.cancelBillSplitService.execute(authUser, billId);
   }

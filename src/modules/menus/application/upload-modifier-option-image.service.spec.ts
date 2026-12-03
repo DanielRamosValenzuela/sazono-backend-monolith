@@ -72,7 +72,7 @@ describe('UploadModifierOptionImageService', () => {
   });
 
   const validFile = {
-    buffer: Buffer.from('fake'),
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
     mimetype: 'image/png',
     size: 1024,
   };
@@ -124,14 +124,46 @@ describe('UploadModifierOptionImageService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('rejects an unsupported mime type', async () => {
+  it('rejects an unsupported file type', async () => {
     await expect(
       service.execute(authUser, 'option-1', {
         ...validFile,
+        buffer: Buffer.from('GIF89a......'),
         mimetype: 'image/gif',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects bytes that are not an image even when declared as image/png', async () => {
+    await expect(
+      service.execute(authUser, 'option-1', {
+        ...validFile,
+        buffer: Buffer.from('B'.repeat(300)),
+        size: 300,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(findUniqueMock).not.toHaveBeenCalled();
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it('uploads with the sniffed content type instead of the declared mime type', async () => {
+    updateMock.mockImplementation(({ data }: { data: { imageUrl: string } }) =>
+      Promise.resolve(updatedRow(data.imageUrl)),
+    );
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+    await service.execute(authUser, 'option-1', {
+      buffer: jpeg,
+      mimetype: 'image/png',
+      size: jpeg.length,
+    });
+
+    expect(uploadMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^modifier-options\/option-1\/[0-9a-f]{16}\.jpg$/),
+      jpeg,
+      { contentType: 'image/jpeg', cacheControl: '31536000', upsert: true },
+    );
   });
 
   it('rejects a file over 5MB', async () => {

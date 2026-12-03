@@ -76,7 +76,11 @@ const authUser = {
   restaurantId: 'restaurant-1',
 };
 
-const IMAGE = { buffer: Buffer.alloc(1), mimetype: 'image/png', size: 1 };
+const IMAGE = {
+  buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+  mimetype: 'image/png',
+  size: 9,
+};
 
 const CASES: Array<[new (...args: never[]) => object, string, string]> = [
   [GetCurrentBillService, 'execute', 'TABLE_SESSION_NOT_FOUND'],

@@ -161,6 +161,10 @@ Si una migracion toca una de estas tablas hay que revisar a mano que el indice s
 4. Cada modulo debe conocer bien su responsabilidad.
 5. Las transiciones de estado deben vivir en application/domain, no repartidas al azar.
 
+## Migraciones de base de datos
+
+Toda migracion que cree una tabla en el esquema public debe incluir `ALTER TABLE "<tabla>" ENABLE ROW LEVEL SECURITY;` sin politicas: el backend se conecta con el rol propietario (que ignora RLS) y el rol anon de Supabase queda sin acceso por PostgREST. Las migraciones de card_terminals y terminal_charges lo omitieron y se corrigen con una migracion aparte que aprueba el dueño.
+
 ## Recomendacion arquitectonica final
 
 Si me preguntas de forma directa:
