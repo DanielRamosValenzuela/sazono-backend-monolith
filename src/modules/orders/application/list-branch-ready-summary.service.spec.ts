@@ -1,4 +1,4 @@
-import { OrderStatus, Role } from '@prisma/client';
+import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -33,8 +33,10 @@ describe('ListBranchReadySummaryService', () => {
     id: string,
     sessionId: string,
     session: Record<string, unknown>,
+    status: OrderStatus = OrderStatus.READY,
   ) => ({
     id,
+    status,
     tableSessionId: sessionId,
     tableSession: {
       tableId: 'table-1',
@@ -65,6 +67,7 @@ describe('ListBranchReadySummaryService', () => {
     settingsMock.mockResolvedValue({
       autoDeliverAfterMinutes: 5,
       tableAssignmentEnabled: false,
+      partialDeliveryEnabled: true,
     });
   });
 
@@ -108,6 +111,45 @@ describe('ListBranchReadySummaryService', () => {
         assignedStaffUserId: null,
         readyUndeliveredCount: 2,
       },
+    ]);
+  });
+
+  it('also lists partially ready orders with a ready item when partial delivery is on, without auto-delivering them', async () => {
+    orderFindManyMock.mockResolvedValue([
+      readyOrder('o-partial', 's-partial', {}, OrderStatus.PARTIALLY_READY),
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(orderFindManyMock.mock.calls[0][0].where.OR).toEqual([
+      { status: OrderStatus.READY },
+      {
+        status: OrderStatus.PARTIALLY_READY,
+        orderItems: { some: { status: OrderItemStatus.READY } },
+      },
+    ]);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(result).toEqual([
+      expect.objectContaining({
+        tableSessionId: 's-partial',
+        tableCode: 'M01',
+        readyUndeliveredCount: 1,
+      }),
+    ]);
+  });
+
+  it('keeps listing only fully ready orders when partial delivery is off', async () => {
+    settingsMock.mockResolvedValue({
+      autoDeliverAfterMinutes: null,
+      tableAssignmentEnabled: false,
+      partialDeliveryEnabled: false,
+    });
+    orderFindManyMock.mockResolvedValue([]);
+
+    await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(orderFindManyMock.mock.calls[0][0].where.OR).toEqual([
+      { status: OrderStatus.READY },
     ]);
   });
 });

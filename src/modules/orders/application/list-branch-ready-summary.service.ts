@@ -32,23 +32,40 @@ export class ListBranchReadySummaryService {
 
     const branchSettings = await this.prisma.branchSettings.findUnique({
       where: { branchId: query.branchId },
-      select: { autoDeliverAfterMinutes: true, tableAssignmentEnabled: true },
+      select: {
+        autoDeliverAfterMinutes: true,
+        tableAssignmentEnabled: true,
+        partialDeliveryEnabled: true,
+      },
     });
     const autoDeliverAfterMinutes =
       branchSettings?.autoDeliverAfterMinutes ?? null;
     const isTableAssignmentEnabled =
       branchSettings?.tableAssignmentEnabled ?? false;
+    const isPartialDeliveryEnabled =
+      branchSettings?.partialDeliveryEnabled ?? true;
 
     const readyOrders = await this.prisma.order.findMany({
       where: {
         branchId: query.branchId,
-        status: OrderStatus.READY,
+        OR: [
+          { status: OrderStatus.READY },
+          ...(isPartialDeliveryEnabled
+            ? [
+                {
+                  status: OrderStatus.PARTIALLY_READY,
+                  orderItems: { some: { status: OrderItemStatus.READY } },
+                },
+              ]
+            : []),
+        ],
         tableSession: {
           status: { in: ACTIVE_TABLE_SESSION_STATUSES },
         },
       },
       select: {
         id: true,
+        status: true,
         tableSessionId: true,
         tableSession: {
           select: {
@@ -89,6 +106,7 @@ export class ListBranchReadySummaryService {
       const minutesReady = readyAt ? (now - readyAt.getTime()) / 60_000 : 0;
 
       if (
+        order.status === OrderStatus.READY &&
         !order.tableSession.isCounter &&
         autoDeliverAfterMinutes !== null &&
         readyAt &&
