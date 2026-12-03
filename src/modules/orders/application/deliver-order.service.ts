@@ -3,12 +3,25 @@
   ConflictException,
   Injectable,
 } from '@nestjs/common';
-import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
+import {
+  OrderItemStatus,
+  OrderStatus,
+  Role,
+  StationTicketStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
-import type { OrderResponseDto } from '../presentation/http/dto/orders.dto';
+import type {
+  DeliverOrderDto,
+  OrderResponseDto,
+} from '../presentation/http/dto/orders.dto';
+
+const PARTIAL_DELIVERY_STATUSES: OrderStatus[] = [
+  OrderStatus.PARTIALLY_READY,
+  OrderStatus.READY,
+];
 
 @Injectable()
 export class DeliverOrderService {
@@ -19,6 +32,7 @@ export class DeliverOrderService {
   async execute(
     authUser: JwtPayload,
     orderId: string,
+    dto?: DeliverOrderDto,
   ): Promise<OrderResponseDto> {
     const order = await this.prisma.order.findUnique({
       where: {
@@ -40,12 +54,12 @@ export class DeliverOrderService {
     ]);
 
     if (order.status === OrderStatus.DELIVERED) {
-      return mapOrder(
-        await this.prisma.order.findUniqueOrThrow({
-          where: { id: order.id },
-          include: ORDER_INCLUDE,
-        }),
-      );
+      return this.loadOrder(order.id);
+    }
+
+    if (dto?.stationTicketIds?.length) {
+      await this.deliverStations(order, dto.stationTicketIds);
+      return this.loadOrder(order.id);
     }
 
     if (order.status !== OrderStatus.READY) {
@@ -84,13 +98,117 @@ export class DeliverOrderService {
       });
     });
 
-    const deliveredOrder = await this.prisma.order.findUniqueOrThrow({
+    return this.loadOrder(order.id);
+  }
+
+  private async deliverStations(
+    order: { id: string; branchId: string; status: OrderStatus },
+    stationTicketIds: string[],
+  ): Promise<void> {
+    const settings = await this.prisma.branchSettings.findUnique({
+      where: { branchId: order.branchId },
+      select: { partialDeliveryEnabled: true },
+    });
+
+    if (!(settings?.partialDeliveryEnabled ?? true)) {
+      throw new ConflictException(
+        'La entrega parcial no está activada en esta sucursal.',
+      );
+    }
+
+    if (!PARTIAL_DELIVERY_STATUSES.includes(order.status)) {
+      throw new ConflictException(
+        'Solo se pueden entregar estaciones de una orden que tenga estaciones listas.',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.order.update({
+        where: { id: order.id },
+        data: { updatedAt: new Date() },
+        select: { status: true },
+      });
+
+      if (locked.status === OrderStatus.DELIVERED) {
+        return;
+      }
+
+      if (!PARTIAL_DELIVERY_STATUSES.includes(locked.status)) {
+        throw new ConflictException(
+          'Solo se pueden entregar estaciones de una orden que tenga estaciones listas.',
+        );
+      }
+
+      const tickets = await tx.stationTicket.findMany({
+        where: { orderId: order.id, id: { in: stationTicketIds } },
+        select: {
+          id: true,
+          status: true,
+          stationTicketItems: { select: { orderItemId: true } },
+        },
+      });
+
+      if (tickets.length !== stationTicketIds.length) {
+        throw new BadRequestException(
+          'Alguno de los tickets indicados no pertenece a la orden.',
+        );
+      }
+
+      if (
+        tickets.some((ticket) => ticket.status !== StationTicketStatus.READY)
+      ) {
+        throw new ConflictException(
+          'Solo se pueden entregar tickets que ya están listos.',
+        );
+      }
+
+      await tx.stationTicketItem.updateMany({
+        where: {
+          stationTicketId: { in: stationTicketIds },
+          status: OrderItemStatus.READY,
+        },
+        data: { status: OrderItemStatus.DELIVERED },
+      });
+
+      await tx.orderItem.updateMany({
+        where: {
+          id: {
+            in: tickets.flatMap((ticket) =>
+              ticket.stationTicketItems.map((item) => item.orderItemId),
+            ),
+          },
+          status: OrderItemStatus.READY,
+        },
+        data: { status: OrderItemStatus.DELIVERED },
+      });
+
+      const undelivered = await tx.orderItem.count({
+        where: {
+          orderId: order.id,
+          status: {
+            notIn: [OrderItemStatus.DELIVERED, OrderItemStatus.CANCELLED],
+          },
+        },
+      });
+
+      if (undelivered === 0) {
+        await tx.order.update({
+          where: { id: order.id },
+          data: { status: OrderStatus.DELIVERED },
+        });
+      }
+    });
+  }
+
+  private async loadOrder(orderId: string): Promise<OrderResponseDto> {
+    const order = await this.prisma.order.findUniqueOrThrow({
+      relationLoadStrategy: 'join',
       where: {
-        id: order.id,
+        id: orderId,
       },
       include: ORDER_INCLUDE,
     });
 
-    return mapOrder(deliveredOrder);
+    return mapOrder(order);
   }
 }

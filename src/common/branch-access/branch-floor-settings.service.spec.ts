@@ -16,11 +16,13 @@ describe('BranchFloorSettingsService', () => {
     const { service, findUnique } = build({
       tableAssignmentEnabled: true,
       autoDeliverAfterMinutes: 15,
+      partialDeliveryEnabled: false,
     });
 
     await expect(service.find('branch-1')).resolves.toEqual({
       tableAssignmentEnabled: true,
       autoDeliverAfterMinutes: 15,
+      partialDeliveryEnabled: false,
     });
     await service.find('branch-1');
     await service.find('branch-1');
@@ -28,7 +30,11 @@ describe('BranchFloorSettingsService', () => {
     expect(findUnique).toHaveBeenCalledTimes(1);
     expect(findUnique).toHaveBeenCalledWith({
       where: { branchId: 'branch-1' },
-      select: { tableAssignmentEnabled: true, autoDeliverAfterMinutes: true },
+      select: {
+        tableAssignmentEnabled: true,
+        autoDeliverAfterMinutes: true,
+        partialDeliveryEnabled: true,
+      },
     });
   });
 
@@ -38,6 +44,7 @@ describe('BranchFloorSettingsService', () => {
     await expect(service.find('branch-1')).resolves.toEqual({
       tableAssignmentEnabled: false,
       autoDeliverAfterMinutes: null,
+      partialDeliveryEnabled: true,
     });
   });
 

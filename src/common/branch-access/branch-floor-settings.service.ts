@@ -9,6 +9,7 @@ export const BRANCH_FLOOR_SETTINGS_CACHE_TTL_MS = 30_000;
 export type BranchFloorSettings = {
   tableAssignmentEnabled: boolean;
   autoDeliverAfterMinutes: number | null;
+  partialDeliveryEnabled: boolean;
 };
 
 const branchFloorSettingsCacheKey = (branchId: string) =>
@@ -32,12 +33,14 @@ export class BranchFloorSettingsService {
           select: {
             tableAssignmentEnabled: true,
             autoDeliverAfterMinutes: true,
+            partialDeliveryEnabled: true,
           },
         });
 
         return {
           tableAssignmentEnabled: settings?.tableAssignmentEnabled ?? false,
           autoDeliverAfterMinutes: settings?.autoDeliverAfterMinutes ?? null,
+          partialDeliveryEnabled: settings?.partialDeliveryEnabled ?? true,
         };
       },
     );

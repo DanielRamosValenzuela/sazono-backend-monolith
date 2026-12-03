@@ -8,4 +8,18 @@ export interface StationTicketReadyEvent {
   isCounter?: boolean;
   openedByStaffUserId?: string | null;
   assignedStaffUserId?: string | null;
+  stationName?: string;
+  partial?: boolean;
+}
+
+export const STATION_TICKET_REPORTED_EVENT = 'station-ticket.reported';
+
+export interface StationTicketReportedEvent {
+  stationTicketId: string;
+  orderId: string;
+  branchId: string;
+  label: string;
+  stationName: string;
+  reason: string;
+  reportedByStaffUserId: string;
 }

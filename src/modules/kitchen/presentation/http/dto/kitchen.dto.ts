@@ -2,10 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   OrderItemStatus,
   OrderSource,
+  PaymentPolicy,
   StationTicketStatus,
   PreparationStationType,
 } from '@prisma/client';
-import { IsEnum, IsOptional, IsUUID } from 'class-validator';
+import { Transform, type TransformFnParams } from 'class-transformer';
+import { IsEnum, IsOptional, IsUUID, Length } from 'class-validator';
 
 export class ListStationTicketsQueryDto {
   @ApiProperty({ format: 'uuid' })
@@ -33,6 +35,26 @@ export class UpdateStationTicketStatusDto {
   })
   @IsEnum(StationTicketStatus)
   status!: StationTicketStatus;
+}
+
+export class ReportStationTicketDto {
+  @ApiProperty({
+    example: 'Pedido duplicado, la mesa ya estaba cerrada.',
+    minLength: 3,
+    maxLength: 250,
+  })
+  @Transform(({ value }: TransformFnParams): unknown =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @Length(3, 250, {
+    message: 'El motivo es obligatorio (entre 3 y 250 caracteres).',
+  })
+  reason!: string;
+}
+
+export class ReportStationTicketResponseDto {
+  @ApiProperty({ example: true })
+  reported!: boolean;
 }
 
 class StationTicketItemResponseDto {
@@ -102,6 +124,16 @@ export class StationTicketResponseDto {
 
   @ApiProperty({ enum: OrderSource, enumName: 'OrderSource' })
   orderSource!: OrderSource;
+
+  @ApiProperty({ enum: PaymentPolicy, enumName: 'PaymentPolicy' })
+  paymentPolicy!: PaymentPolicy;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'Verdadero cuando el ticket cancelado pertenece a una orden prepagada: la cuenta sigue cobrada y el reembolso se hace desde Caja.',
+  })
+  refundRequired!: boolean;
 
   @ApiProperty({ example: 'M01' })
   tableCode!: string;

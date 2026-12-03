@@ -40,6 +40,56 @@ function aggregate(
 
 type PrintStatusClient = Pick<PrismaClient, 'printJob' | 'printerStation'>;
 
+export type PrintJobRow = {
+  id: string;
+  printerId: string;
+  status: PrintJobStatus;
+};
+
+export function buildTicketPrintState(
+  jobsNewestFirst: PrintJobRow[],
+  printerOffline: boolean,
+): StationTicketPrintDto {
+  const latestByPrinter = new Map<string, PrintJobRow>();
+
+  for (const job of jobsNewestFirst) {
+    if (!latestByPrinter.has(job.printerId)) {
+      latestByPrinter.set(job.printerId, job);
+    }
+  }
+
+  const latest = [...latestByPrinter.values()];
+  const status = aggregate(latest.map((job) => mapStatus(job.status)));
+  const job = latest.find((row) => mapStatus(row.status) === status);
+
+  return { status, lastJobId: job?.id ?? null, printerOffline };
+}
+
+export async function loadOfflineStationIds(
+  prisma: Pick<PrismaClient, 'printerStation'>,
+  branchId: string,
+): Promise<Set<string>> {
+  try {
+    const offline = await prisma.printerStation.findMany({
+      where: {
+        preparationStation: { branchId },
+        printer: { active: true, status: PrinterStatus.OFFLINE },
+      },
+      select: { preparationStationId: true },
+    });
+
+    return new Set(offline.map((row) => row.preparationStationId));
+  } catch (error) {
+    logger.warn(
+      `No se pudo cargar el estado de impresoras: ${
+        error instanceof Error ? error.message : 'error desconocido'
+      }`,
+    );
+
+    return new Set();
+  }
+}
+
 export async function loadTicketPrintStates(
   prisma: PrintStatusClient,
   tickets: Array<{ id: string; preparationStationId: string }>,
@@ -88,15 +138,13 @@ export async function loadTicketPrintStates(
     }
 
     for (const ticket of tickets) {
-      const list = byTicket.get(ticket.id) ?? [];
-      const status = aggregate(list.map((j) => mapStatus(j.status)));
-      const job = list.find((j) => mapStatus(j.status) === status);
-
-      states.set(ticket.id, {
-        status,
-        lastJobId: job?.id ?? null,
-        printerOffline: offlineStations.has(ticket.preparationStationId),
-      });
+      states.set(
+        ticket.id,
+        buildTicketPrintState(
+          byTicket.get(ticket.id) ?? [],
+          offlineStations.has(ticket.preparationStationId),
+        ),
+      );
     }
   } catch (error) {
     logger.warn(

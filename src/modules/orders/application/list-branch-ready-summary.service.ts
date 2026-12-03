@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { OrderStatus, Role } from '@prisma/client';
+import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -38,13 +38,20 @@ export class ListBranchReadySummaryService {
       this.prisma.order.findMany({
         where: {
           branchId: query.branchId,
-          status: OrderStatus.READY,
+          OR: [
+            { status: OrderStatus.READY },
+            {
+              status: OrderStatus.PARTIALLY_READY,
+              orderItems: { some: { status: OrderItemStatus.READY } },
+            },
+          ],
           tableSession: {
             status: { in: ACTIVE_TABLE_SESSION_STATUSES },
           },
         },
         select: {
           id: true,
+          status: true,
           tableSessionId: true,
           tableSession: {
             select: {
@@ -68,6 +75,7 @@ export class ListBranchReadySummaryService {
     const {
       autoDeliverAfterMinutes,
       tableAssignmentEnabled: isTableAssignmentEnabled,
+      partialDeliveryEnabled: isPartialDeliveryEnabled,
     } = floorSettings;
     const now = Date.now();
 
@@ -75,6 +83,14 @@ export class ListBranchReadySummaryService {
 
     for (const order of readyOrders) {
       if (
+        order.status === OrderStatus.PARTIALLY_READY &&
+        !isPartialDeliveryEnabled
+      ) {
+        continue;
+      }
+
+      if (
+        order.status === OrderStatus.READY &&
         isAutoDeliveryDue({
           isCounter: order.tableSession.isCounter,
           autoDeliverAfterMinutes,

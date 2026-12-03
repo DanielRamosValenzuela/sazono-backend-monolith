@@ -1,6 +1,8 @@
 import type {
   OrderItemStatus,
   OrderSource,
+  OrderStatus,
+  PaymentPolicy,
   Prisma,
   PreparationStationType,
   StationTicketStatus,
@@ -27,12 +29,19 @@ export type StationTicketWithRelations = {
     stationType: PreparationStationType;
   };
   order: {
+    id: string;
+    billId: string;
+    status: OrderStatus;
+    paymentPolicy: PaymentPolicy;
     source: OrderSource;
     notes: string | null;
+    createdByStaffUserId: string | null;
     tableSession: {
       isCounter: boolean;
       ticketNumber: number | null;
       customerLabel: string | null;
+      openedByStaffUserId: string | null;
+      assignedStaffUserId: string | null;
       table: {
         code: string;
       };
@@ -57,34 +66,82 @@ export type StationTicketWithRelations = {
   }>;
 };
 
-export const STATION_TICKET_INCLUDE = {
-  preparationStation: true,
+export const STATION_TICKET_SELECT = {
+  id: true,
+  orderId: true,
+  branchId: true,
+  preparationStationId: true,
+  status: true,
+  displayNumber: true,
+  sentAt: true,
+  startedAt: true,
+  completedAt: true,
+  preparationStation: {
+    select: { name: true, stationType: true },
+  },
   order: {
-    include: {
+    select: {
+      id: true,
+      billId: true,
+      status: true,
+      paymentPolicy: true,
+      source: true,
+      notes: true,
+      createdByStaffUserId: true,
       tableSession: {
-        include: {
-          table: true,
+        select: {
+          isCounter: true,
+          ticketNumber: true,
+          customerLabel: true,
+          openedByStaffUserId: true,
+          assignedStaffUserId: true,
+          table: { select: { code: true } },
         },
       },
     },
   },
   stationTicketItems: {
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
-    include: {
+    select: {
+      id: true,
+      orderItemId: true,
+      quantity: true,
+      status: true,
       orderItem: {
-        include: {
+        select: {
+          nameSnapshot: true,
+          notes: true,
           modifiers: {
             orderBy: [
               { depth: 'asc' as const },
               { createdAt: 'asc' as const },
               { id: 'asc' as const },
             ],
+            select: {
+              id: true,
+              parentOrderItemModifierId: true,
+              depth: true,
+              pathSnapshot: true,
+              nameSnapshot: true,
+            },
           },
         },
       },
     },
   },
-} satisfies Prisma.StationTicketInclude;
+} satisfies Prisma.StationTicketSelect;
+
+export const formatTicketLabel = (
+  tableSession: Pick<
+    StationTicketWithRelations['order']['tableSession'],
+    'isCounter' | 'ticketNumber' | 'customerLabel' | 'table'
+  >,
+): string =>
+  tableSession.isCounter
+    ? [`#${tableSession.ticketNumber}`, tableSession.customerLabel]
+        .filter(Boolean)
+        .join(' ')
+    : tableSession.table.code;
 
 export const mapStationTicket = (
   ticket: StationTicketWithRelations,
@@ -104,6 +161,9 @@ export const mapStationTicket = (
   displayNumber: ticket.displayNumber ?? null,
   print,
   orderSource: ticket.order.source,
+  paymentPolicy: ticket.order.paymentPolicy,
+  refundRequired:
+    ticket.status === 'CANCELLED' && ticket.order.paymentPolicy === 'PREPAID',
   tableCode: ticket.order.tableSession.isCounter
     ? COUNTER_TABLE_CODE
     : ticket.order.tableSession.table.code,

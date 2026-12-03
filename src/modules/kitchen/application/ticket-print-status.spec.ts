@@ -1,4 +1,8 @@
-import { loadTicketPrintStates } from './ticket-print-status';
+import {
+  buildTicketPrintState,
+  loadOfflineStationIds,
+  loadTicketPrintStates,
+} from './ticket-print-status';
 
 function build(jobs: unknown[], offline: unknown[] = []) {
   return {
@@ -87,5 +91,68 @@ describe('loadTicketPrintStates', () => {
     expect((await loadTicketPrintStates(prisma as never, tickets)).size).toBe(
       0,
     );
+  });
+});
+
+describe('buildTicketPrintState', () => {
+  const job = (id: string, printerId: string, status: string) =>
+    ({ id, printerId, status }) as never;
+
+  it('returns NONE without jobs and keeps the offline flag', () => {
+    expect(buildTicketPrintState([], true)).toEqual({
+      status: 'NONE',
+      lastJobId: null,
+      printerOffline: true,
+    });
+  });
+
+  it('only counts the newest job of every printer', () => {
+    expect(
+      buildTicketPrintState(
+        [job('new', 'p1', 'PRINTED'), job('old', 'p1', 'FAILED')],
+        false,
+      ),
+    ).toEqual({ status: 'PRINTED', lastJobId: 'new', printerOffline: false });
+  });
+
+  it('ranks FAILED over PENDING over PRINTED across printers', () => {
+    expect(
+      buildTicketPrintState(
+        [
+          job('a', 'p1', 'PRINTED'),
+          job('b', 'p2', 'CLAIMED'),
+          job('c', 'p3', 'FAILED'),
+        ],
+        false,
+      ),
+    ).toMatchObject({ status: 'FAILED', lastJobId: 'c' });
+    expect(
+      buildTicketPrintState(
+        [job('a', 'p1', 'PRINTED'), job('b', 'p2', 'PENDING')],
+        false,
+      ),
+    ).toMatchObject({ status: 'PENDING', lastJobId: 'b' });
+  });
+});
+
+describe('loadOfflineStationIds', () => {
+  it('returns the stations of the branch whose active printer is offline', async () => {
+    const prisma = build([], [{ preparationStationId: 's1' }]);
+
+    const ids = await loadOfflineStationIds(prisma as never, 'branch-1');
+
+    expect([...ids]).toEqual(['s1']);
+    expect(prisma.printerStation.findMany.mock.calls[0][0].where).toEqual({
+      preparationStation: { branchId: 'branch-1' },
+      printer: { active: true, status: 'OFFLINE' },
+    });
+  });
+
+  it('falls back to an empty set when the lookup fails', async () => {
+    const prisma = build([]);
+
+    prisma.printerStation.findMany.mockRejectedValue(new Error('db down'));
+
+    expect((await loadOfflineStationIds(prisma as never, 'b1')).size).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { STATION_TICKET_INCLUDE } from '../../modules/kitchen/application/station-ticket-mapper';
+import { STATION_TICKET_SELECT } from '../../modules/kitchen/application/station-ticket-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from '../../modules/menus/application/modifier-group-include';
 import { BILL_SPLIT_INCLUDE } from '../../modules/payments/application/bill-split-mapper';
 
@@ -22,7 +22,7 @@ describe('relation loading', () => {
       return Object.keys(list[list.length - 1] as object)[0];
     };
 
-    expect(lastKey(STATION_TICKET_INCLUDE.stationTicketItems.orderBy)).toBe(
+    expect(lastKey(STATION_TICKET_SELECT.stationTicketItems.orderBy)).toBe(
       'id',
     );
     expect(lastKey(BILL_SPLIT_INCLUDE.participants.orderBy)).toBe('id');

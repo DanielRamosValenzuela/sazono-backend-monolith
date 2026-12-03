@@ -73,7 +73,7 @@ describe('AbandonTableSessionService', () => {
       update: jest.fn(),
       findUniqueOrThrow: jest.fn(),
     },
-    billItem: { findMany: jest.fn(), updateMany: jest.fn() },
+    billItem: { count: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
     paymentAttempt: { updateMany: jest.fn() },
@@ -148,6 +148,7 @@ describe('AbandonTableSessionService', () => {
       totalAmount: decimal(15800),
       remainingAmount: decimal(15800),
     });
+    tx.billItem.count.mockResolvedValue(0);
     tx.billItem.findMany.mockResolvedValue([]);
     tx.billItem.updateMany.mockResolvedValue({ count: 1 });
     tx.table.update.mockResolvedValue({});

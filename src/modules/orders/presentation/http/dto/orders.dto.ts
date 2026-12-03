@@ -12,6 +12,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsInt,
   IsOptional,
@@ -123,6 +124,22 @@ export class BranchReadySummaryItemDto {
 
   @ApiProperty({ example: 1 })
   readyUndeliveredCount!: number;
+}
+
+export class DeliverOrderDto {
+  @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description:
+      'Tickets de estacion listos que se entregan ahora. Sin esta lista se entrega la orden completa, que debe estar lista en todas sus estaciones.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  stationTicketIds?: string[];
 }
 
 export class CancelOrderDto {

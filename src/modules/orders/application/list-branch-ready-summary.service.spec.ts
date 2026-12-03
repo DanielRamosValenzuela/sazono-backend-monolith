@@ -1,4 +1,4 @@
-import { Role } from '@prisma/client';
+import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -26,11 +26,13 @@ describe('ListBranchReadySummaryService', () => {
         const settings = (await settingsMock()) as {
           autoDeliverAfterMinutes: number | null;
           tableAssignmentEnabled: boolean;
+          partialDeliveryEnabled?: boolean;
         } | null;
 
         return {
           autoDeliverAfterMinutes: settings?.autoDeliverAfterMinutes ?? null,
           tableAssignmentEnabled: settings?.tableAssignmentEnabled ?? false,
+          partialDeliveryEnabled: settings?.partialDeliveryEnabled ?? true,
         };
       },
     } as unknown as BranchFloorSettingsService,
@@ -47,8 +49,10 @@ describe('ListBranchReadySummaryService', () => {
     sessionId: string,
     session: Record<string, unknown>,
     completedAt: Date = longAgo,
+    status: OrderStatus = OrderStatus.READY,
   ) => ({
     id,
+    status,
     tableSessionId: sessionId,
     tableSession: {
       tableId: 'table-1',
@@ -74,6 +78,7 @@ describe('ListBranchReadySummaryService', () => {
     settingsMock.mockResolvedValue({
       autoDeliverAfterMinutes: 5,
       tableAssignmentEnabled: false,
+      partialDeliveryEnabled: true,
     });
   });
 
@@ -151,5 +156,57 @@ describe('ListBranchReadySummaryService', () => {
 
     releaseSettings(null);
     await expect(pending).resolves.toEqual([]);
+  });
+
+  it('also lists partially ready orders with a ready item when partial delivery is on, without auto-delivering them', async () => {
+    orderFindManyMock.mockResolvedValue([
+      readyOrder(
+        'o-partial',
+        's-partial',
+        {},
+        longAgo,
+        OrderStatus.PARTIALLY_READY,
+      ),
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(orderFindManyMock.mock.calls[0][0].where.OR).toEqual([
+      { status: OrderStatus.READY },
+      {
+        status: OrderStatus.PARTIALLY_READY,
+        orderItems: { some: { status: OrderItemStatus.READY } },
+      },
+    ]);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(result).toEqual([
+      expect.objectContaining({
+        tableSessionId: 's-partial',
+        tableCode: 'M01',
+        readyUndeliveredCount: 1,
+      }),
+    ]);
+  });
+
+  it('hides partially ready orders when partial delivery is off', async () => {
+    settingsMock.mockResolvedValue({
+      autoDeliverAfterMinutes: null,
+      tableAssignmentEnabled: false,
+      partialDeliveryEnabled: false,
+    });
+    orderFindManyMock.mockResolvedValue([
+      readyOrder(
+        'o-partial',
+        's-partial',
+        {},
+        longAgo,
+        OrderStatus.PARTIALLY_READY,
+      ),
+      readyOrder('o-ready', 's-ready', {}),
+    ]);
+
+    const result = await service.execute(authUser, { branchId: 'branch-1' });
+
+    expect(result.map((item) => item.tableSessionId)).toEqual(['s-ready']);
   });
 });

@@ -17,6 +17,18 @@ export class StationTicketReadyListener {
     private readonly prisma: PrismaService,
   ) {}
 
+  private buildBody(event: StationTicketReadyEvent): string {
+    if (event.partial && event.stationName) {
+      return event.label
+        ? `${event.label}: ${event.stationName} listo para servir.`
+        : `${event.stationName} listo para servir.`;
+    }
+
+    return event.label
+      ? `${event.label}: tu pedido está listo para servir.`
+      : 'Tu pedido está listo para servir.';
+  }
+
   @OnEvent(STATION_TICKET_READY_EVENT)
   async handle(event: StationTicketReadyEvent): Promise<void> {
     try {
@@ -32,9 +44,7 @@ export class StationTicketReadyListener {
   private async notify(event: StationTicketReadyEvent): Promise<void> {
     const payload = {
       title: 'Pedido listo',
-      body: event.label
-        ? `${event.label}: tu pedido está listo para servir.`
-        : 'Tu pedido está listo para servir.',
+      body: this.buildBody(event),
       data: { orderId: event.orderId, type: STATION_TICKET_READY_EVENT },
     };
 

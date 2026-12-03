@@ -25,6 +25,7 @@ import {
   BranchReadySummaryItemDto,
   CancelOrderDto,
   CreateWaiterOrderDto,
+  DeliverOrderDto,
   ListBranchReadySummaryQueryDto,
   ListOrdersQueryDto,
   OrderResponseDto,
@@ -102,13 +103,14 @@ export class OrdersController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Marca como entregada una orden lista en todas sus estaciones. Roles: admin, supervisor, cajero, mesero, cocina y barra. Si ya estaba entregada responde 200 sin cambios.',
+      'Marca como entregada una orden lista en todas sus estaciones, o solo los tickets de estacion indicados cuando la sucursal permite entrega parcial. Roles: admin, supervisor, cajero, mesero, cocina y barra. Si ya estaba entregada devuelve la orden sin cambios.',
   })
   deliverOrder(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('orderId') orderId: string,
+    @Body() dto: DeliverOrderDto,
   ): Promise<OrderResponseDto> {
-    return this.deliverOrderService.execute(authUser, orderId);
+    return this.deliverOrderService.execute(authUser, orderId, dto);
   }
 
   @Post(':orderId/cancel')

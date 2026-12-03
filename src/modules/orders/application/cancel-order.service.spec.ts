@@ -88,6 +88,7 @@ describe('CancelOrderService', () => {
     orderUpdateMany: jest.fn(),
     orderFindUniqueOrThrow: jest.fn(),
     orderItemUpdateMany: jest.fn(),
+    billItemCount: jest.fn(),
     billItemFindMany: jest.fn(),
     billItemUpdateMany: jest.fn(),
     billFindUniqueOrThrow: jest.fn(),
@@ -106,6 +107,7 @@ describe('CancelOrderService', () => {
           },
           orderItem: { updateMany: txMocks.orderItemUpdateMany },
           billItem: {
+            count: txMocks.billItemCount,
             findMany: txMocks.billItemFindMany,
             updateMany: txMocks.billItemUpdateMany,
           },
@@ -160,6 +162,7 @@ describe('CancelOrderService', () => {
     useTx();
     txMocks.orderUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.orderItemUpdateMany.mockResolvedValue({ count: 1 });
+    txMocks.billItemCount.mockResolvedValue(0);
     txMocks.billItemFindMany.mockResolvedValue([]);
     txMocks.billItemUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.billUpdate.mockResolvedValue({});

@@ -7,7 +7,7 @@ export function computeOrderStatusFromTickets(
   );
 
   if (activeStatuses.length === 0) {
-    return null;
+    return ticketStatuses.length > 0 ? OrderStatus.CANCELLED : null;
   }
 
   if (activeStatuses.every((status) => status === StationTicketStatus.READY)) {

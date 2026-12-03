@@ -16,9 +16,10 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 - `GET /api/v1/orders?tableSessionId=<TABLE_SESSION_ID>`
 - `GET /api/v1/orders/branch-ready-summary?branchId=<BRANCH_ID>` — registrado antes de `GET /orders/:orderId` en el controller para no chocar con la ruta parametrizada
 - `GET /api/v1/orders/:orderId`
-- `POST /api/v1/orders/:orderId/deliver`
+- `POST /api/v1/orders/:orderId/deliver` (cuerpo opcional `{ stationTicketIds }` para entrega parcial)
 - `GET /api/v1/kitchen/station-tickets?branchId=<BRANCH_ID>`
 - `POST /api/v1/kitchen/station-tickets/:stationTicketId/status`
+- `POST /api/v1/kitchen/station-tickets/:stationTicketId/report` (`ADMIN`, `SUPERVISOR`, `KITCHEN`, `BAR`)
 
 ## Endpoints publicos QR
 
@@ -50,7 +51,12 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 ### Tickets de estacion
 
 - transiciones validas: `PENDING -> IN_PROGRESS|CANCELLED`, `IN_PROGRESS -> READY|CANCELLED` (`StationTicketStatus` ya no tiene `ACCEPTED`, ver doc 17)
-- cancelar un ticket requiere rol `ADMIN` o `SUPERVISOR`
+- cancelar un ticket requiere rol `ADMIN` o `SUPERVISOR`; repetir el mismo estado es idempotente (201 con el ticket actual, sin escribir ni auditar) y los 409 usan etiquetas en espanol
+- cancelar un ticket de una orden pospago anula sus `bill_items` y recalcula la cuenta con `voidOrderItemsFromBill` (mismo helper que `POST /orders/:id/cancel`, toma primero el lock de la cuenta); si la cuenta ya cobro mas que el nuevo total responde 409 `REFUND_REQUIRED` y no escribe nada, y con productos reembolsados 409 `ORDER_HAS_REFUNDED_ITEMS`
+- cancelar un ticket de una orden `PREPAID` (QR pagado en linea) solo descarta el ticket: la cuenta sigue cobrada, el ticket responde `refundRequired: true` y el reembolso se hace desde Caja
+- si todos los tickets de la orden quedan cancelados la orden pasa a `CANCELLED`; si el resto ya estaba entregado pasa a `DELIVERED`
+- un ticket cuyos items ya fueron entregados no se puede devolver (409)
+- `POST /kitchen/station-tickets/:id/report { reason }` (3 a 250 caracteres) avisa por push a `ADMIN` y `SUPERVISOR` de un problema en un ticket `PENDING` o `IN_PROGRESS` y deja auditoria `STATION_TICKET_REPORTED`; no cancela ni toca la cuenta (cocina y barra no pueden cancelar)
 - al avanzar un ticket se sincronizan los `station_ticket_items` y los `order_items`
 - el estado comercial de la orden se recalcula desde sus tickets: todos listos -> `READY`, algunos listos -> `PARTIALLY_READY`, alguno en progreso -> `IN_PREPARATION`
 
@@ -59,12 +65,14 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 - `GET` de tickets de estacion (`list-station-tickets.service.ts`) filtra en la query (WHERE), sin migracion: un ticket `READY` solo se ve hasta `KITCHEN_READY_VISIBLE_MINUTES` (por defecto 10, entero 1..1440) despues de `completedAt`, que se escribe al pasar a `READY`; despues desaparece solo (el tablero hace polling)
 - tickets no `READY` (pendientes, en progreso, cancelados) mas viejos que `KITCHEN_STALE_TICKET_HOURS` (por defecto 12, entero 1..720, medido desde `createdAt`) tambien se ocultan; siguen en la base de datos
 - ordenes `DELIVERED` o `CANCELLED` nunca aparecen; la entrega por pago completo no cambia
+- sin filtro `status` los tickets `CANCELLED` no se devuelven (`?status=CANCELLED` los sigue listando); la query usa `relationLoadStrategy: 'join'` con `select` y trae los trabajos de impresion en el mismo viaje (2 sentencias en vez de 10)
 - ambas variables son opcionales y se validan en `validate-environment.ts`
 
 ### Entrega y notificacion de "listo"
 
-- `POST /orders/:orderId/deliver` — marca la orden como `DELIVERED`. Roles permitidos: `ADMIN`, `SUPERVISOR`, `CASHIER`, `WAITER`, `KITCHEN`, `BAR` (`deliver-order.service.ts`; `WAITER`/`KITCHEN` se agregaron en la ronda de doc 17 y `BAR` en la auditoria 2026-12, igual que el resumen de listos). Si la orden ya estaba `DELIVERED` (por ejemplo la entrego antes la auto-entrega) responde 200 con la orden sin cambios en vez de 409
-- `GET /orders/branch-ready-summary?branchId=` — por cada `TableSession` activa de la sucursal devuelve `{ tableSessionId, tableId, tableCode, isCounter, ticketNumber, customerLabel, openedByStaffUserId, assignedStaffUserId, readyUndeliveredCount }` (cantidad de ordenes en `READY` sin entregar), en una sola query agregada. Roles: `ADMIN`, `SUPERVISOR`, `WAITER`, `CASHIER`, `KITCHEN`, `BAR`. `openedByStaffUserId` es un campo de `TableSession` que ya existia en el schema pero no se exponia en ningun DTO de respuesta; este endpoint es el primero en exponerlo (el frontend lo usa para el filtro "mis mesas")
+- `POST /orders/:orderId/deliver` — marca la orden como `DELIVERED`. Roles permitidos: `ADMIN`, `SUPERVISOR`, `CASHIER`, `WAITER`, `KITCHEN`, `BAR` (`deliver-order.service.ts`; `WAITER`/`KITCHEN` se agregaron en la ronda de doc 17 y `BAR` en la auditoria 2026-12, igual que el resumen de listos). Si la orden ya estaba `DELIVERED` (por ejemplo la entrego antes la auto-entrega) devuelve la orden sin cambios (201) en vez de 409. Con `{ stationTicketIds }` y `BranchSettings.partialDeliveryEnabled` activo (por defecto true) entrega solo esas estaciones ya listas: sus items pasan a `DELIVERED` y la orden queda `PARTIALLY_READY` hasta que todo este entregado; con el flag apagado responde 409
+- al marcar listo un ticket con entrega parcial activa y otras estaciones aun pendientes se envia el push "<etiqueta>: <estacion> listo para servir." (`station-ticket-ready.listener.ts`); sin entrega parcial el push sale solo cuando todas las estaciones estan listas, y tambien cuando una cancelacion deja la orden en `READY`
+- `GET /orders/branch-ready-summary?branchId=` — por cada `TableSession` activa de la sucursal devuelve `{ tableSessionId, tableId, tableCode, isCounter, ticketNumber, customerLabel, openedByStaffUserId, assignedStaffUserId, readyUndeliveredCount }` (cantidad de ordenes en `READY` sin entregar; con entrega parcial activa tambien cuenta las `PARTIALLY_READY` que tienen items listos), en una sola query agregada. Roles: `ADMIN`, `SUPERVISOR`, `WAITER`, `CASHIER`, `KITCHEN`, `BAR`. `openedByStaffUserId` es un campo de `TableSession` que ya existia en el schema pero no se exponia en ningun DTO de respuesta; este endpoint es el primero en exponerlo (el frontend lo usa para el filtro "mis mesas")
 - la auto-entrega (auditoria 2026-12, C188) ya no ocurre dentro del GET: `GET /orders/branch-ready-summary` es de solo lectura (lee `branch_settings` y las ordenes en paralelo y omite las ordenes `READY` que ya cumplieron el plazo). `auto-deliver-ready-orders.service.ts` + `auto-deliver-ready-orders.scheduler.ts` (cada 30 s, sin solaparse) pasan a `DELIVERED` (orden + items no cancelados, una transaccion por orden con guarda `status = READY`) toda orden `READY` de una sucursal con `BranchSettings.autoDeliverAfterMinutes` configurado (nullable, por defecto requiere confirmacion manual) cuyo ultimo `StationTicket` se completo hace mas de ese umbral, y registran la auditoria `ORDER_AUTO_DELIVERED` (sin actor). Nunca aplica a sesiones de mesa virtual (doc 26). `autoDeliverAfterMinutes` acepta 1..1440
 - push "Pedido listo" (auditoria 2026-12, C193): `station-ticket-ready.listener.ts` avisa al creador de la orden, a quien abrio la mesa y, si la asignacion formal de mesas esta activa, al mesero asignado (sin repetir usuarios); si la orden no tiene a nadie (orden QR en una mesa sin abridor) avisa a todos los `WAITER` de la sucursal. En mostrador sigue avisando a `WAITER`/`CASHIER` mas quien abrio la sesion. Un fallo de Firebase se registra y nunca rompe el cambio de estado del ticket.
 - `POST /orders/:orderId/cancel`: un `WAITER`, `KITCHEN` o `BAR` recibe 403 con el mensaje "Solo caja, supervisor o admin puede anular una orden; avisa a caja." (antes el mensaje generico de permisos)
