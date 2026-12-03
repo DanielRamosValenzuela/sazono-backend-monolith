@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { SupabaseService } from '../../../../common/supabase/supabase.service';
 import {
   AuthenticatedIdentity,
@@ -9,8 +13,24 @@ import {
 
 const GET_USER_BY_ID_RETRY_DELAY_MS = 300;
 
+export const AUTH_PROVIDER_UNAVAILABLE_CODE = 'AUTH_PROVIDER_UNAVAILABLE';
+
+function isProviderUnavailable(error: {
+  name?: string;
+  status?: number;
+}): boolean {
+  return (
+    error.name === 'AuthRetryableFetchError' ||
+    error.status === 0 ||
+    error.status === 429 ||
+    (error.status ?? 0) >= 500
+  );
+}
+
 @Injectable()
 export class SupabaseAuthProvider implements AuthProvider {
+  private readonly logger = new Logger(SupabaseAuthProvider.name);
+
   constructor(private readonly supabaseService: SupabaseService) {}
 
   async signInWithPassword(
@@ -22,6 +42,18 @@ export class SupabaseAuthProvider implements AuthProvider {
         email,
         password,
       });
+
+    if (error && isProviderUnavailable(error)) {
+      this.logger.warn(
+        `Supabase Auth no disponible al iniciar sesión (status ${error.status ?? 'n/a'}, code ${error.code ?? 'n/a'}).`,
+      );
+
+      throw new ServiceUnavailableException({
+        message:
+          'El servicio de inicio de sesión no está disponible por un momento. Intenta de nuevo en unos segundos.',
+        code: AUTH_PROVIDER_UNAVAILABLE_CODE,
+      });
+    }
 
     if (error || !data.user) {
       return null;

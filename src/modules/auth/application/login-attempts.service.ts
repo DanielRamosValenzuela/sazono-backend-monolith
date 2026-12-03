@@ -31,6 +31,18 @@ export class LoginAttemptsService {
     await this.cache.set(key, attempts + 1, LOGIN_LOCKOUT_MS);
   }
 
+  async release(email: string): Promise<void> {
+    const key = loginAttemptsKey(email);
+    const attempts = (await this.cache.get<number>(key)) ?? 0;
+
+    if (attempts > 1) {
+      await this.cache.set(key, attempts - 1, LOGIN_LOCKOUT_MS);
+      return;
+    }
+
+    await this.cache.delete(key);
+  }
+
   clear(email: string): Promise<void> {
     return this.cache.delete(loginAttemptsKey(email));
   }

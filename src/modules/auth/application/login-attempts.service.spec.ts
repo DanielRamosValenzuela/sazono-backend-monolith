@@ -61,6 +61,25 @@ describe('LoginAttemptsService', () => {
     );
   });
 
+  it('gives back one attempt when the provider was unavailable so an outage never locks the account', async () => {
+    await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+    await service.release('ana@resto.cl');
+
+    await expect(service.reserve('ana@resto.cl')).resolves.toBeUndefined();
+    await expect(service.reserve('ana@resto.cl')).rejects.toBeInstanceOf(
+      HttpException,
+    );
+  });
+
+  it('release on an account without failures is a no-op', async () => {
+    await service.release('ana@resto.cl');
+
+    await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+    await expect(service.reserve('ana@resto.cl')).rejects.toBeInstanceOf(
+      HttpException,
+    );
+  });
+
   it('unlocks once the lockout window has passed', async () => {
     await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
 

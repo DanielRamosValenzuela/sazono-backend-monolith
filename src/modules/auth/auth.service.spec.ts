@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   HttpException,
   HttpStatus,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
@@ -24,9 +25,11 @@ import type { AuthProvider } from './application/ports/auth-provider.port';
 
 const reserveAttemptMock = jest.fn().mockResolvedValue(undefined);
 const clearAttemptsMock = jest.fn().mockResolvedValue(undefined);
+const releaseAttemptMock = jest.fn().mockResolvedValue(undefined);
 const loginAttempts = {
   reserve: reserveAttemptMock,
   clear: clearAttemptsMock,
+  release: releaseAttemptMock,
 } as unknown as LoginAttemptsService;
 const auditRecordMock = jest.fn().mockResolvedValue(undefined);
 const auditService = { record: auditRecordMock } as unknown as AuditService;
@@ -79,6 +82,26 @@ describe('AuthService.login', () => {
       loginAttempts,
       auditService,
     );
+  });
+
+  it('answers 401 for wrong credentials and keeps the failed attempt counted', async () => {
+    signInWithPasswordMock.mockResolvedValue(null);
+
+    await expect(
+      service.login({ email: 'mesero@resto.cl', password: 'wrong-password' }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(releaseAttemptMock).not.toHaveBeenCalled();
+  });
+
+  it('lets a provider outage through as 503 and gives the attempt back so the account does not lock', async () => {
+    signInWithPasswordMock.mockRejectedValue(new ServiceUnavailableException());
+
+    await expect(
+      service.login({ email: 'mesero@resto.cl', password: 'Password123!' }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(reserveAttemptMock).toHaveBeenCalledWith('mesero@resto.cl');
+    expect(releaseAttemptMock).toHaveBeenCalledWith('mesero@resto.cl');
+    expect(clearAttemptsMock).not.toHaveBeenCalled();
   });
 
   it('rejects with a generic error when the restaurant slug does not exist', async () => {

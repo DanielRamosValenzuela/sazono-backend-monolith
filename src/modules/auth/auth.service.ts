@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -108,7 +109,7 @@ export class AuthService {
     await this.loginAttempts.reserve(loginDto.email);
 
     const [authenticatedIdentity, resolvedRestaurantId] = await Promise.all([
-      this.authProvider.signInWithPassword(loginDto.email, loginDto.password),
+      this.signInReleasingOnOutage(loginDto.email, loginDto.password),
       this.resolveRestaurantIdFromSlug(loginDto.restaurantSlug),
     ]);
 
@@ -463,7 +464,7 @@ export class AuthService {
 
     await this.loginAttempts.reserve(identity.email);
 
-    const verified = await this.authProvider.signInWithPassword(
+    const verified = await this.signInReleasingOnOutage(
       identity.email,
       currentPassword,
     );
@@ -478,6 +479,21 @@ export class AuthService {
     await this.loginAttempts.clear(identity.email);
 
     return identity;
+  }
+
+  private async signInReleasingOnOutage(
+    email: string,
+    password: string,
+  ): Promise<AuthenticatedIdentity | null> {
+    try {
+      return await this.authProvider.signInWithPassword(email, password);
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        await this.loginAttempts.release(email);
+      }
+
+      throw error;
+    }
   }
 
   private hasFreshPasswordProof(user: JwtPayload): boolean {
