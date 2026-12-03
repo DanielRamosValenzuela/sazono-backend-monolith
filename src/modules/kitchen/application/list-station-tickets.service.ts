@@ -1,14 +1,23 @@
 ﻿import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, Role, StationTicketStatus } from '@prisma/client';
+import {
+  OrderStatus,
+  PrintJobKind,
+  PrintJobStatus,
+  Role,
+  StationTicketStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
-  STATION_TICKET_INCLUDE,
+  STATION_TICKET_SELECT,
   mapStationTicket,
 } from './station-ticket-mapper';
-import { loadTicketPrintStates } from './ticket-print-status';
+import {
+  buildTicketPrintState,
+  loadOfflineStationIds,
+} from './ticket-print-status';
 import type {
   ListStationTicketsQueryDto,
   StationTicketResponseDto,
@@ -45,35 +54,53 @@ export class ListStationTicketsService {
           3_600_000,
     );
 
-    const tickets = await this.prisma.stationTicket.findMany({
-      where: {
-        branchId: query.branchId,
-        order: {
-          status: { notIn: [OrderStatus.DELIVERED, OrderStatus.CANCELLED] },
+    const [tickets, offlineStationIds] = await Promise.all([
+      this.prisma.stationTicket.findMany({
+        relationLoadStrategy: 'join',
+        where: {
+          branchId: query.branchId,
+          order: {
+            status: { notIn: [OrderStatus.DELIVERED, OrderStatus.CANCELLED] },
+          },
+          OR: [
+            {
+              status: StationTicketStatus.READY,
+              completedAt: { gte: readyCutoff },
+            },
+            {
+              status: { not: StationTicketStatus.READY },
+              createdAt: { gte: staleCutoff },
+            },
+          ],
+          ...(query.preparationStationId
+            ? { preparationStationId: query.preparationStationId }
+            : {}),
+          status: query.status ?? { not: StationTicketStatus.CANCELLED },
         },
-        OR: [
-          {
-            status: StationTicketStatus.READY,
-            completedAt: { gte: readyCutoff },
+        orderBy: [{ sentAt: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          ...STATION_TICKET_SELECT,
+          printJobs: {
+            where: {
+              kind: PrintJobKind.COMANDA,
+              status: { not: PrintJobStatus.CANCELLED },
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { id: true, printerId: true, status: true },
           },
-          {
-            status: { not: StationTicketStatus.READY },
-            createdAt: { gte: staleCutoff },
-          },
-        ],
-        ...(query.preparationStationId
-          ? { preparationStationId: query.preparationStationId }
-          : {}),
-        ...(query.status ? { status: query.status } : {}),
-      },
-      orderBy: [{ sentAt: 'asc' }, { createdAt: 'asc' }],
-      include: STATION_TICKET_INCLUDE,
-    });
-
-    const states = await loadTicketPrintStates(this.prisma, tickets);
+        },
+      }),
+      loadOfflineStationIds(this.prisma, query.branchId),
+    ]);
 
     return tickets.map((ticket) =>
-      mapStationTicket(ticket, states.get(ticket.id)),
+      mapStationTicket(
+        ticket,
+        buildTicketPrintState(
+          ticket.printJobs,
+          offlineStationIds.has(ticket.preparationStationId),
+        ),
+      ),
     );
   }
 }

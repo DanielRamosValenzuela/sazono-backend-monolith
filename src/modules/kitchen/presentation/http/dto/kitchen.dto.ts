@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   OrderItemStatus,
   OrderSource,
+  PaymentPolicy,
   StationTicketStatus,
   PreparationStationType,
 } from '@prisma/client';
@@ -102,6 +103,16 @@ export class StationTicketResponseDto {
 
   @ApiProperty({ enum: OrderSource, enumName: 'OrderSource' })
   orderSource!: OrderSource;
+
+  @ApiProperty({ enum: PaymentPolicy, enumName: 'PaymentPolicy' })
+  paymentPolicy!: PaymentPolicy;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'Verdadero cuando el ticket cancelado pertenece a una orden prepagada: la cuenta sigue cobrada y el reembolso se hace desde Caja.',
+  })
+  refundRequired!: boolean;
 
   @ApiProperty({ example: 'M01' })
   tableCode!: string;

@@ -54,6 +54,23 @@ describe('StationTicketReadyListener', () => {
     expect(sendToStaffUsersMock).not.toHaveBeenCalled();
   });
 
+  it('names the station when only part of the order is ready', async () => {
+    await listener.handle({
+      orderId: 'order-1',
+      createdByStaffUserId: 'staff-1',
+      branchId: 'branch-1',
+      label: 'M01',
+      isCounter: false,
+      stationName: 'Barra',
+      partial: true,
+    });
+
+    expect(sendToStaffUsersMock).toHaveBeenCalledWith(
+      ['staff-1'],
+      expect.objectContaining({ body: 'M01: Barra listo para servir.' }),
+    );
+  });
+
   it('keeps the legacy body when the event carries no label', async () => {
     await listener.handle({
       orderId: 'order-1',

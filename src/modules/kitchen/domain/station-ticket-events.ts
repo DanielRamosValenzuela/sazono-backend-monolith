@@ -7,4 +7,6 @@ export interface StationTicketReadyEvent {
   label?: string;
   isCounter?: boolean;
   openedByStaffUserId?: string | null;
+  stationName?: string;
+  partial?: boolean;
 }

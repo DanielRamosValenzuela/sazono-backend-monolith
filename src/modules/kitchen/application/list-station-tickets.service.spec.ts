@@ -1,5 +1,9 @@
 import type { ConfigService } from '@nestjs/config';
-import { OrderStatus, StationTicketStatus } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentPolicy,
+  StationTicketStatus,
+} from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { validateEnvironment } from '../../../common/config/validate-environment';
@@ -10,10 +14,12 @@ describe('ListStationTicketsService', () => {
   const NOW = new Date('2026-01-01T12:00:00.000Z');
   const findManyMock = jest.fn();
   const ensureAccessMock = jest.fn();
+  const printJobFindManyMock = jest.fn();
+  const printerStationFindManyMock = jest.fn();
   const prisma = {
     stationTicket: { findMany: findManyMock },
-    printJob: { findMany: jest.fn().mockResolvedValue([]) },
-    printerStation: { findMany: jest.fn().mockResolvedValue([]) },
+    printJob: { findMany: printJobFindManyMock },
+    printerStation: { findMany: printerStationFindManyMock },
   } as unknown as PrismaService;
   const branchAccess = {
     ensureAccess: ensureAccessMock,
@@ -36,6 +42,8 @@ describe('ListStationTicketsService', () => {
     jest.clearAllMocks();
     jest.useFakeTimers().setSystemTime(NOW);
     findManyMock.mockResolvedValue([]);
+    printJobFindManyMock.mockResolvedValue([]);
+    printerStationFindManyMock.mockResolvedValue([]);
   });
 
   afterEach(() => jest.useRealTimers());
@@ -95,6 +103,102 @@ describe('ListStationTicketsService', () => {
       OrderStatus.CANCELLED,
     ]);
     expect(findManyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('carga todo con una sola consulta con join y un select acotado', async () => {
+    await build().execute(authUser, { branchId: 'b1' });
+
+    const args = findManyMock.mock.calls[0][0];
+
+    expect(args.relationLoadStrategy).toBe('join');
+    expect(args.include).toBeUndefined();
+    expect(args.select.order.select.tableSession.select.table).toEqual({
+      select: { code: true },
+    });
+    expect(args.select.printJobs.where).toEqual({
+      kind: 'COMANDA',
+      status: { not: 'CANCELLED' },
+    });
+    expect(findManyMock).toHaveBeenCalledTimes(1);
+    expect(printJobFindManyMock).not.toHaveBeenCalled();
+    expect(printerStationFindManyMock).toHaveBeenCalledTimes(1);
+    expect(printerStationFindManyMock.mock.calls[0][0].where).toEqual({
+      preparationStation: { branchId: 'b1' },
+      printer: { active: true, status: 'OFFLINE' },
+    });
+  });
+
+  it('no devuelve tickets cancelados salvo que se pida ese estado', async () => {
+    await build().execute(authUser, { branchId: 'b1' });
+    await build().execute(authUser, {
+      branchId: 'b1',
+      status: StationTicketStatus.CANCELLED,
+    });
+    await build().execute(authUser, {
+      branchId: 'b1',
+      status: StationTicketStatus.PENDING,
+    });
+
+    expect(findManyMock.mock.calls[0][0].where.status).toEqual({
+      not: StationTicketStatus.CANCELLED,
+    });
+    expect(findManyMock.mock.calls[1][0].where.status).toBe(
+      StationTicketStatus.CANCELLED,
+    );
+    expect(findManyMock.mock.calls[2][0].where.status).toBe(
+      StationTicketStatus.PENDING,
+    );
+  });
+
+  it('arma el estado de impresion con los trabajos anidados y la impresora offline', async () => {
+    findManyMock.mockResolvedValue([
+      {
+        id: 't1',
+        orderId: 'o1',
+        branchId: 'b1',
+        preparationStationId: 'st1',
+        status: StationTicketStatus.PENDING,
+        displayNumber: '#01-001',
+        sentAt: null,
+        startedAt: null,
+        completedAt: null,
+        preparationStation: { name: 'Cocina', stationType: 'KITCHEN' },
+        order: {
+          id: 'o1',
+          billId: 'bill-1',
+          status: OrderStatus.ROUTED,
+          paymentPolicy: PaymentPolicy.PREPAID,
+          source: 'QR',
+          notes: null,
+          createdByStaffUserId: null,
+          tableSession: {
+            isCounter: false,
+            ticketNumber: null,
+            customerLabel: null,
+            openedByStaffUserId: null,
+            table: { code: 'M01' },
+          },
+        },
+        stationTicketItems: [],
+        printJobs: [
+          { id: 'j2', printerId: 'p1', status: 'FAILED' },
+          { id: 'j1', printerId: 'p1', status: 'PRINTED' },
+        ],
+      },
+    ]);
+    printerStationFindManyMock.mockResolvedValue([
+      { preparationStationId: 'st1' },
+    ]);
+
+    const [ticket] = await build().execute(authUser, { branchId: 'b1' });
+
+    expect(ticket.print).toEqual({
+      status: 'FAILED',
+      lastJobId: 'j2',
+      printerOffline: true,
+    });
+    expect(ticket.paymentPolicy).toBe(PaymentPolicy.PREPAID);
+    expect(ticket.refundRequired).toBe(false);
   });
 
   it('valida roles de acceso', async () => {

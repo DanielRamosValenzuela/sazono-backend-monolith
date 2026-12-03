@@ -2,11 +2,20 @@ import { OrderStatus, StationTicketStatus } from '@prisma/client';
 import { computeOrderStatusFromTickets } from './order-status-from-tickets';
 
 describe('computeOrderStatusFromTickets', () => {
-  it('returns null when there are no active tickets', () => {
+  it('returns null when there are no tickets at all', () => {
     expect(computeOrderStatusFromTickets([])).toBeNull();
+  });
+
+  it('returns CANCELLED when every ticket was cancelled', () => {
+    expect(computeOrderStatusFromTickets([StationTicketStatus.CANCELLED])).toBe(
+      OrderStatus.CANCELLED,
+    );
     expect(
-      computeOrderStatusFromTickets([StationTicketStatus.CANCELLED]),
-    ).toBeNull();
+      computeOrderStatusFromTickets([
+        StationTicketStatus.CANCELLED,
+        StationTicketStatus.CANCELLED,
+      ]),
+    ).toBe(OrderStatus.CANCELLED);
   });
 
   it('returns ROUTED when all active tickets are still pending', () => {
