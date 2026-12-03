@@ -4,6 +4,7 @@
   Injectable,
 } from '@nestjs/common';
 import { Role, MenuStatus } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { hasPublishableContent } from './menu-category-tree';
@@ -17,6 +18,7 @@ export class PublishMenuService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -46,9 +48,11 @@ export class PublishMenuService {
       throw new BadRequestException('La carta indicada no existe.');
     }
 
-    await this.branchAccessService.ensureAccess(authUser, menu.branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      menu.branchId,
+      [Role.ADMIN],
+    );
 
     if (menu.status !== MenuStatus.DRAFT) {
       throw new ConflictException(
@@ -95,6 +99,18 @@ export class PublishMenuService {
         data: {
           defaultMenuId: menu.id,
         },
+      });
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: menu.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'MENU_PUBLISHED',
+        entityType: 'Menu',
+        entityId: menu.id,
+        before: { status: menu.status, name: menu.name },
+        after: { status: MenuStatus.PUBLISHED, version: menu.version },
       });
 
       return tx.menu.findUniqueOrThrow({

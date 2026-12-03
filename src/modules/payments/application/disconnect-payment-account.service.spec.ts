@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { DisconnectPaymentAccountService } from './disconnect-payment-account.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -15,6 +16,9 @@ describe('DisconnectPaymentAccountService', () => {
     markDisconnected: markDisconnectedMock,
   } as unknown as RestaurantPaymentAccountRepository;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   const authUser = {} as JwtPayload;
   let service: DisconnectPaymentAccountService;
 
@@ -23,6 +27,7 @@ describe('DisconnectPaymentAccountService', () => {
     service = new DisconnectPaymentAccountService(
       branchAccessService,
       repository,
+      auditService,
     );
   });
 
@@ -71,5 +76,15 @@ describe('DisconnectPaymentAccountService', () => {
     await service.execute(authUser);
 
     expect(markDisconnectedMock).toHaveBeenCalledWith('restaurant-1');
+    expect(auditRecordMock).toHaveBeenCalledWith(null, {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'PAYMENT_ACCOUNT_DISCONNECTED',
+      entityType: 'PaymentAccount',
+      entityId: 'MERCADO_PAGO',
+      after: { provider: 'MERCADO_PAGO' },
+    });
   });
 });

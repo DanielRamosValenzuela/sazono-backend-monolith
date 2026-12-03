@@ -5,35 +5,41 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
-  IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
+
+const trim = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim() : value;
 
 export class CreateLeadDto {
-  @ApiProperty({ example: 'Ana Diaz' })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(120)
+  @ApiProperty({ example: 'Ana Diaz', maxLength: 120 })
+  @TrimmedString({ max: 120 })
   name!: string;
 
   @ApiProperty({ example: 'ana@mirestaurante.cl' })
+  @Transform(trim)
   @IsEmail()
+  @MaxLength(254)
   email!: string;
 
   @ApiPropertyOptional({ example: '+56912345678' })
   @IsOptional()
+  @Transform(trim)
   @IsString()
-  @MaxLength(30)
+  @Matches(/^(\+?[0-9 ()-]{6,30})?$/, {
+    message: 'phone debe ser un telefono valido.',
+  })
   phone?: string;
 
   @ApiPropertyOptional({ example: 'Mi Restaurante' })
   @IsOptional()
-  @IsString()
-  @MaxLength(160)
+  @TrimmedString({ max: 160, allowEmpty: true })
   businessName?: string;
 
   @ApiProperty({ enum: LeadIntent, enumName: 'LeadIntent' })
@@ -44,8 +50,7 @@ export class CreateLeadDto {
     example: 'Nos interesa probar Sazono en 2 sucursales.',
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(2000)
+  @TrimmedString({ max: 2000, allowEmpty: true })
   message?: string;
 }
 

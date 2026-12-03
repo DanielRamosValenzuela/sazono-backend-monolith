@@ -19,6 +19,8 @@ import {
 
 const API_BASE = 'https://api.mercadopago.com';
 const DEFAULT_TIMEOUT_MS = 15000;
+const TERMINAL_PAGE_SIZE = 50;
+const MAX_TERMINAL_PAGES = 4;
 
 type PointResponse = { status: number; body: unknown };
 
@@ -116,6 +118,46 @@ export class MercadoPagoPointAdapter implements CardTerminalPort {
     throw new Error(
       `Mercado Pago respondio ${response.status} al cancelar la orden.`,
     );
+  }
+
+  async terminalExists(
+    restaurantId: string,
+    externalId: string,
+  ): Promise<boolean | null> {
+    try {
+      const token = await this.accounts.getValidAccessToken(restaurantId);
+
+      if (!token) {
+        return null;
+      }
+
+      for (let page = 0; page < MAX_TERMINAL_PAGES; page += 1) {
+        const response = await this.call(
+          'GET',
+          `/terminals/v1/list?limit=${TERMINAL_PAGE_SIZE}&offset=${page * TERMINAL_PAGE_SIZE}`,
+          token,
+        );
+        const terminals = (
+          response.body as { data?: { terminals?: { id?: string }[] } } | null
+        )?.data?.terminals;
+
+        if (response.status !== 200 || !Array.isArray(terminals)) {
+          return null;
+        }
+
+        if (terminals.some((terminal) => terminal.id === externalId)) {
+          return true;
+        }
+
+        if (terminals.length < TERMINAL_PAGE_SIZE) {
+          return false;
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   private orderIdOf(request: TerminalChargeRequest): string {

@@ -17,7 +17,7 @@ describe('SearchRestaurantsService', () => {
     service = new SearchRestaurantsService(prisma);
   });
 
-  it('searches active restaurants by name prefix, limited to 5', async () => {
+  it('searches active restaurants by name fragment', async () => {
     restaurantFindManyMock.mockResolvedValue([
       { name: 'Sazono Bistro', slug: 'sazono-bistro' },
     ]);
@@ -28,7 +28,7 @@ describe('SearchRestaurantsService', () => {
       where: {
         status: RestaurantStatus.ACTIVE,
         name: {
-          startsWith: 'sazono',
+          contains: 'sazono',
           mode: 'insensitive',
         },
       },
@@ -39,9 +39,82 @@ describe('SearchRestaurantsService', () => {
       orderBy: {
         name: 'asc',
       },
-      take: 5,
+      take: 25,
     });
     expect(result).toEqual([{ name: 'Sazono Bistro', slug: 'sazono-bistro' }]);
+  });
+
+  it('finds a restaurant from the middle of its name', async () => {
+    restaurantFindManyMock.mockResolvedValue([
+      { name: 'Belifest', slug: 'belifest' },
+    ]);
+
+    const result = await service.execute('  FEST ');
+
+    expect(restaurantFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          name: { contains: 'FEST', mode: 'insensitive' },
+        }) as unknown,
+      }),
+    );
+    expect(result).toEqual([{ name: 'Belifest', slug: 'belifest' }]);
+  });
+
+  it.each([
+    ['%%', '\\%\\%'],
+    ['a_b', 'a\\_b'],
+    ['a\\b', 'a\\\\b'],
+  ])('escapes LIKE wildcards in %s', async (query, escaped) => {
+    restaurantFindManyMock.mockResolvedValue([]);
+
+    await service.execute(query);
+
+    expect(restaurantFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          name: { contains: escaped, mode: 'insensitive' },
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('keeps prefix ordering based on the literal query when it has wildcards', async () => {
+    restaurantFindManyMock.mockResolvedValue([
+      { name: 'Casa 100%', slug: 'casa-100' },
+      { name: '100% Carne', slug: '100-carne' },
+    ]);
+
+    const result = await service.execute('100%');
+
+    expect(result.map((restaurant) => restaurant.name)).toEqual([
+      '100% Carne',
+      'Casa 100%',
+    ]);
+  });
+
+  it('lists prefix matches first and returns at most 5', async () => {
+    restaurantFindManyMock.mockResolvedValue(
+      [
+        'Casa Bela',
+        'Pizzeria Bella',
+        'Bela Vista',
+        'La Bela',
+        'Belaluz',
+        'Bella Notte',
+        'Zeta Bel',
+      ].map((name) => ({ name, slug: name.toLowerCase() })),
+    );
+
+    const result = await service.execute('bel');
+
+    expect(result.map((restaurant) => restaurant.name)).toEqual([
+      'Bela Vista',
+      'Belaluz',
+      'Bella Notte',
+      'Casa Bela',
+      'Pizzeria Bella',
+    ]);
   });
 
   it('returns an empty array without querying for a query shorter than 2 characters', async () => {

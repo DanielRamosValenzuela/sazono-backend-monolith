@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -58,7 +59,7 @@ export class RestaurantsController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Busca restaurantes activos por prefijo de nombre (para encontrar tu URL de login). Sin autenticacion.',
+      'Busca restaurantes activos por fragmento de nombre, primero los que empiezan igual (para encontrar tu URL de login). Sin autenticacion.',
   })
   search(
     @Query() query: SearchRestaurantsQueryDto,
@@ -67,6 +68,7 @@ export class RestaurantsController {
   }
 
   @Get('by-slug/:slug')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({
     summary:
       'Resuelve el nombre publico de un restaurante por su slug de login. Sin autenticacion.',
@@ -107,7 +109,7 @@ export class RestaurantsController {
       'Retorna el detalle de un restaurante con sus sucursales y su staff.',
   })
   getRestaurantDetail(
-    @Param('restaurantId') restaurantId: string,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
   ): Promise<RestaurantDetailResponseDto> {
     return this.getRestaurantDetailService.execute(restaurantId);
   }
@@ -119,7 +121,7 @@ export class RestaurantsController {
     summary: 'Actualiza parcialmente los datos de un restaurante cliente.',
   })
   updateRestaurant(
-    @Param('restaurantId') restaurantId: string,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
     @Body() dto: UpdateRestaurantDto,
   ): Promise<RestaurantSummaryResponseDto> {
     return this.updateRestaurantService.execute(restaurantId, dto);

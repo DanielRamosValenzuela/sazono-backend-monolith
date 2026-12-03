@@ -8,6 +8,10 @@ import {
 } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  TABLE_ASSISTANCE_TYPES,
+  type TableAssistanceType,
+} from '../../../domain/table-assistance';
+import {
   IsArray,
   IsBoolean,
   IsIn,
@@ -51,6 +55,41 @@ class CurrentTableSessionSummaryDto {
 
   @ApiProperty({ nullable: true, required: false })
   guestCount!: number | null;
+}
+
+export class TableAssistanceRequestDto {
+  @ApiProperty({ enum: TABLE_ASSISTANCE_TYPES })
+  type!: TableAssistanceType;
+
+  @ApiProperty()
+  requestedAt!: string;
+}
+
+export class RequestAssistanceDto {
+  @ApiProperty({ enum: TABLE_ASSISTANCE_TYPES, example: 'WAITER' })
+  @IsIn(TABLE_ASSISTANCE_TYPES)
+  type!: TableAssistanceType;
+}
+
+export class AcknowledgeAssistanceDto {
+  @ApiPropertyOptional({ enum: TABLE_ASSISTANCE_TYPES })
+  @IsOptional()
+  @IsIn(TABLE_ASSISTANCE_TYPES)
+  type?: TableAssistanceType;
+}
+
+export class QrAssistanceResponseDto {
+  @ApiProperty({ enum: TABLE_ASSISTANCE_TYPES })
+  type!: TableAssistanceType;
+
+  @ApiProperty()
+  requestedAt!: string;
+
+  @ApiProperty({
+    description:
+      'true cuando ya habia un aviso reciente del mismo tipo y no se volvio a notificar al staff.',
+  })
+  alreadyRequested!: boolean;
 }
 
 export class CreateTableDto {
@@ -209,6 +248,13 @@ export class TableResponseDto {
     nullable: true,
   })
   currentSession!: CurrentTableSessionSummaryDto | null;
+
+  @ApiPropertyOptional({
+    type: [TableAssistanceRequestDto],
+    description:
+      'Avisos pendientes del comensal (llamar al mesero, pedir la cuenta) para la sesion actual.',
+  })
+  assistanceRequests?: TableAssistanceRequestDto[];
 }
 
 export class CreateTableZoneDto {

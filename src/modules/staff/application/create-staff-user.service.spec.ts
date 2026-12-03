@@ -200,7 +200,22 @@ describe('CreateStaffUserService', () => {
     expect(result.email).toBe('ana@sazonodemo.cl');
     expect(result.branchRoles).toHaveLength(1);
     expect(platformAdminFindFirstMock).not.toHaveBeenCalled();
-    expect(auditRecordMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-admin-1',
+      actorRole: Role.ADMIN,
+      action: 'STAFF_CREATED',
+      entityType: 'StaffUser',
+      entityId: 'staff-1',
+      after: {
+        email: 'ana@sazonodemo.cl',
+        firstName: 'Ana',
+        lastName: 'Diaz',
+        linkedExistingIdentity: false,
+        branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+      },
+    });
   });
 
   it('reuses an existing auth identity when the email already exists', async () => {

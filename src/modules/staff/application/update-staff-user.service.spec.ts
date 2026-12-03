@@ -5,6 +5,7 @@
   NotFoundException,
 } from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { UpdateStaffUserService } from './update-staff-user.service';
@@ -72,6 +73,9 @@ describe('UpdateStaffUserService', () => {
     invalidateStaff: invalidateStaffMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   const getUsersByIdsMock = jest.fn();
   const authProvider = {
     getUsersByIds: getUsersByIdsMock,
@@ -115,6 +119,7 @@ describe('UpdateStaffUserService', () => {
       prisma,
       branchAccessService,
       authProvider,
+      auditService,
     );
     getStaffContextMock.mockResolvedValue(adminContext);
   });
@@ -211,6 +216,61 @@ describe('UpdateStaffUserService', () => {
         role: Role.CASHIER,
       },
     ]);
+    const actions = auditRecordMock.mock.calls.map(
+      ([, input]: [unknown, { action: string }]) => input.action,
+    );
+    expect(actions).toEqual(['STAFF_UPDATED', 'STAFF_ROLES_CHANGED']);
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'STAFF_ROLES_CHANGED',
+        entityId: 'staff-1',
+        branchId: null,
+        before: {
+          branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+        },
+        after: {
+          branchRoles: [{ branchId: 'branch-1', role: Role.CASHIER }],
+        },
+      }),
+    );
+  });
+
+  it('records a status change and skips unchanged fields', async () => {
+    staffFindFirstMock.mockResolvedValue({
+      id: 'staff-1',
+      authUserId: 'auth-1',
+      restaurantId: 'restaurant-1',
+      firstName: 'Ana',
+      lastName: 'Diaz',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+    });
+    staffCountMock.mockResolvedValue(1);
+    findUniqueOrThrowMock.mockResolvedValue({
+      id: 'staff-1',
+      authUserId: 'auth-1',
+      restaurantId: 'restaurant-1',
+      firstName: 'Ana',
+      lastName: 'Diaz',
+      status: StaffUserStatus.DISABLED,
+      branchRoles: [],
+    });
+
+    await service.execute(authUser, 'staff-1', {
+      firstName: 'Ana',
+      status: StaffUserStatus.DISABLED,
+    });
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'STAFF_STATUS_CHANGED',
+        before: { status: StaffUserStatus.ACTIVE },
+        after: { status: StaffUserStatus.DISABLED },
+      }),
+    );
   });
 
   it('rejects an update without any field', async () => {

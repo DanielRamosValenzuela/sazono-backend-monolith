@@ -343,7 +343,10 @@ export const mapMenuDetail = (
 
 export const toQrMenuContent = (
   detail: MenuDetailResponseDto,
-): Omit<QrMenuResponseDto, 'qrOrderingEnabled'> => ({
+): Omit<
+  QrMenuResponseDto,
+  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
+> => ({
   ...detail,
   categories: detail.categories.map((category) => ({
     ...category,

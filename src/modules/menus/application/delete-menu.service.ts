@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -13,6 +14,7 @@ export class DeleteMenuService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(authUser: JwtPayload, menuId: string): Promise<void> {
@@ -33,9 +35,11 @@ export class DeleteMenuService {
       throw new BadRequestException('La carta indicada no existe.');
     }
 
-    await this.branchAccessService.ensureAccess(authUser, menu.branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      menu.branchId,
+      [Role.ADMIN],
+    );
 
     if (menu.status !== MenuStatus.DRAFT) {
       throw new ConflictException(
@@ -87,6 +91,22 @@ export class DeleteMenuService {
       }
 
       await tx.menu.delete({ where: { id: menu.id } });
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: menu.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'MENU_DELETED',
+        entityType: 'Menu',
+        entityId: menu.id,
+        before: {
+          name: menu.name,
+          status: menu.status,
+          categories: menu.categories.length,
+          items: itemIds.length,
+        },
+      });
     });
   }
 }

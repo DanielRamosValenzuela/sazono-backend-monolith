@@ -12,6 +12,7 @@ import {
   Role,
   StaffUserStatus,
 } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
@@ -46,6 +47,7 @@ export class UpdateStaffUserService {
     private readonly branchAccessService: BranchAccessService,
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -234,6 +236,8 @@ export class UpdateStaffUserService {
       );
     }
 
+    await this.recordChanges(tx, context, targetStaffUser, dto, nextRoles);
+
     return tx.staffUser.findUniqueOrThrow({
       where: {
         id: targetStaffUser.id,
@@ -312,6 +316,67 @@ export class UpdateStaffUserService {
       })),
       skipDuplicates: true,
     });
+  }
+
+  private async recordChanges(
+    tx: Prisma.TransactionClient,
+    context: { restaurantId: string; staffUserId: string },
+    target: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      status: StaffUserStatus;
+      branchRoles: BranchRoleAssignment[];
+    },
+    dto: UpdateStaffUserDto,
+    nextRoles: BranchRoleAssignment[] | undefined,
+  ): Promise<void> {
+    const base = {
+      restaurantId: context.restaurantId,
+      branchId: null,
+      actorStaffUserId: context.staffUserId,
+      actorRole: Role.ADMIN,
+      entityType: 'StaffUser',
+      entityId: target.id,
+    };
+    const roleKeys = (items: BranchRoleAssignment[]) =>
+      items.map((item) => `${item.branchId}:${item.role}`).sort();
+    const nameChanged =
+      (dto.firstName !== undefined && dto.firstName !== target.firstName) ||
+      (dto.lastName !== undefined && dto.lastName !== target.lastName);
+
+    if (nameChanged) {
+      await this.auditService.record(tx, {
+        ...base,
+        action: 'STAFF_UPDATED',
+        before: { firstName: target.firstName, lastName: target.lastName },
+        after: {
+          firstName: dto.firstName ?? target.firstName,
+          lastName: dto.lastName ?? target.lastName,
+        },
+      });
+    }
+
+    if (dto.status !== undefined && dto.status !== target.status) {
+      await this.auditService.record(tx, {
+        ...base,
+        action: 'STAFF_STATUS_CHANGED',
+        before: { status: target.status },
+        after: { status: dto.status },
+      });
+    }
+
+    if (
+      nextRoles &&
+      roleKeys(nextRoles).join() !== roleKeys(target.branchRoles).join()
+    ) {
+      await this.auditService.record(tx, {
+        ...base,
+        action: 'STAFF_ROLES_CHANGED',
+        before: { branchRoles: target.branchRoles },
+        after: { branchRoles: nextRoles },
+      });
+    }
   }
 
   private async assertAssignableBranches(

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -29,6 +30,9 @@ describe('DeleteMenuService', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   const calls: string[] = [];
   const translationDeleteManyMock = jest.fn();
   const categoryDeleteManyMock = jest.fn();
@@ -37,6 +41,7 @@ describe('DeleteMenuService', () => {
   const menuWith = (status: MenuStatus) => ({
     id: 'menu-1',
     branchId: 'branch-1',
+    name: 'Carta borrador',
     status,
     categories: [
       { id: 'grandchild', parentId: 'child', items: [{ id: 'item-2' }] },
@@ -51,8 +56,11 @@ describe('DeleteMenuService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     calls.length = 0;
-    service = new DeleteMenuService(prisma, branchAccessService);
-    ensureAccessMock.mockResolvedValue(undefined);
+    service = new DeleteMenuService(prisma, branchAccessService, auditService);
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+    });
     translationDeleteManyMock.mockImplementation(() => {
       calls.push('translations');
       return Promise.resolve({ count: 0 });
@@ -94,6 +102,21 @@ describe('DeleteMenuService', () => {
       'menu',
     ]);
     expect(menuDeleteMock).toHaveBeenCalledWith({ where: { id: 'menu-1' } });
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'MENU_DELETED',
+      entityType: 'Menu',
+      entityId: 'menu-1',
+      before: {
+        name: 'Carta borrador',
+        status: MenuStatus.DRAFT,
+        categories: 4,
+        items: 2,
+      },
+    });
     expect(translationDeleteManyMock.mock.calls[0][0]).toMatchObject({
       where: {
         OR: [

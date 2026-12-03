@@ -531,6 +531,14 @@ class QrMenuCategoryResponseDto extends OmitType(
   items!: QrMenuItemResponseDto[];
 }
 
+export class QrMenuTableDto {
+  @ApiProperty({ example: 'M01' })
+  code!: string;
+
+  @ApiProperty({ example: 'Mesa 1' })
+  name!: string;
+}
+
 export class QrMenuResponseDto extends OmitType(MenuDetailResponseDto, [
   'categories',
 ] as const) {
@@ -539,6 +547,15 @@ export class QrMenuResponseDto extends OmitType(MenuDetailResponseDto, [
 
   @ApiProperty()
   qrOrderingEnabled!: boolean;
+
+  @ApiProperty({ type: QrMenuTableDto })
+  table!: QrMenuTableDto;
+
+  @ApiProperty({ example: 'Sazono Bistro' })
+  restaurantName!: string;
+
+  @ApiProperty({ example: 'Providencia' })
+  branchName!: string;
 }
 
 export class CreatePreparationStationDto {

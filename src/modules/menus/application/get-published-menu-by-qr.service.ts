@@ -21,7 +21,10 @@ import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
 const QR_MENU_CACHE_TTL_MS = 30_000;
 const SUPPORTED_LOCALE_PATTERN = /^[a-z]{2}$/;
 
-type QrMenuContent = Omit<QrMenuResponseDto, 'qrOrderingEnabled'>;
+type QrMenuContent = Omit<
+  QrMenuResponseDto,
+  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
+>;
 
 @Injectable()
 export class GetPublishedMenuByQrService {
@@ -38,10 +41,13 @@ export class GetPublishedMenuByQrService {
       select: {
         isVirtual: true,
         status: true,
+        code: true,
+        name: true,
         branch: {
           select: {
+            name: true,
             status: true,
-            restaurant: { select: { status: true } },
+            restaurant: { select: { name: true, status: true } },
             settings: {
               select: {
                 qrOrderingEnabled: true,
@@ -78,7 +84,12 @@ export class GetPublishedMenuByQrService {
       );
     }
 
-    const qrOrderingEnabled = table.branch.settings?.qrOrderingEnabled ?? true;
+    const qrContext = {
+      qrOrderingEnabled: table.branch.settings?.qrOrderingEnabled ?? true,
+      table: { code: table.code, name: table.name },
+      restaurantName: table.branch.restaurant.name,
+      branchName: table.branch.name,
+    };
     const translationLocale =
       locale &&
       locale !== defaultMenu.defaultLanguage &&
@@ -89,13 +100,13 @@ export class GetPublishedMenuByQrService {
     const cached = await this.cache.get<QrMenuContent>(cacheKey);
 
     if (cached) {
-      return { ...cached, qrOrderingEnabled };
+      return { ...cached, ...qrContext };
     }
 
     const content = await this.buildMenu(defaultMenu.id, translationLocale);
     await this.cache.set(cacheKey, content, QR_MENU_CACHE_TTL_MS);
 
-    return { ...content, qrOrderingEnabled };
+    return { ...content, ...qrContext };
   }
 
   private async buildMenu(

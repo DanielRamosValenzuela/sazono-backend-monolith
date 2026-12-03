@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -35,8 +36,10 @@ import { OpenTableSessionService } from '../../application/open-table-session.se
 import { RenameTableZoneService } from '../../application/rename-table-zone.service';
 import { SetTableZoneService } from '../../application/set-table-zone.service';
 import { SetZoneStaffService } from '../../application/set-zone-staff.service';
+import { TableAssistanceService } from '../../application/table-assistance.service';
 import {
   AbandonTableSessionDto,
+  AcknowledgeAssistanceDto,
   AssignTableSessionDto,
   BranchStaffMemberResponseDto,
   CloseTableSessionDto,
@@ -52,6 +55,7 @@ import {
   RenameTableZoneDto,
   SetTableZoneDto,
   SetZoneStaffDto,
+  TableAssistanceRequestDto,
   TableResponseDto,
   TableSessionResponseDto,
   TableZoneResponseDto,
@@ -79,6 +83,7 @@ export class FloorController {
     private readonly openCounterSessionService: OpenCounterSessionService,
     private readonly listCounterSessionsService: ListCounterSessionsService,
     private readonly renameCounterSessionService: RenameCounterSessionService,
+    private readonly tableAssistanceService: TableAssistanceService,
   ) {}
 
   @Post('tables')
@@ -101,11 +106,28 @@ export class FloorController {
     summary:
       'Lista las mesas de una sucursal junto a la sesion activa, si existe.',
   })
-  listTables(
+  async listTables(
     @CurrentAuthUser() authUser: JwtPayload,
     @Query() query: ListTablesQueryDto,
   ): Promise<TableResponseDto[]> {
-    return this.listTablesService.execute(authUser, query);
+    return this.tableAssistanceService.withRequests(
+      await this.listTablesService.execute(authUser, query),
+    );
+  }
+
+  @Post('tables/:tableId/assistance/acknowledge')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Marca como atendido el aviso del comensal (llamar al mesero o pedir la cuenta). Sin type limpia ambos. Devuelve los avisos que siguen pendientes.',
+  })
+  acknowledgeAssistance(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
+    @Body() dto: AcknowledgeAssistanceDto,
+  ): Promise<TableAssistanceRequestDto[]> {
+    return this.tableAssistanceService.acknowledge(authUser, tableId, dto.type);
   }
 
   @Post('table-sessions/open')

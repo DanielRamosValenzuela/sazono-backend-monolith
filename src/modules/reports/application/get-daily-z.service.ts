@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { zonedDateKey } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -402,6 +402,11 @@ export class GetDailyZService {
       { from: day, to: day },
       { forCsv: false },
     );
+
+    if (scope.from > zonedDateKey(new Date(), scope.timeZone)) {
+      throw new BadRequestException('La fecha no puede ser futura.');
+    }
+
     const base = {
       branchId,
       date: scope.from,

@@ -581,7 +581,7 @@ export class AuthService {
 
     const restaurant = await this.prisma.restaurant.findUnique({
       where: {
-        slug: restaurantSlug,
+        slug: restaurantSlug.trim().toLowerCase(),
       },
       select: {
         id: true,

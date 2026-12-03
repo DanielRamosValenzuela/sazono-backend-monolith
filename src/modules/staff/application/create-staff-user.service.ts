@@ -152,6 +152,26 @@ export class CreateStaffUserService {
           })),
         });
 
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId: null,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'STAFF_CREATED',
+          entityType: 'StaffUser',
+          entityId: staffUser.id,
+          after: {
+            email: normalizedEmail,
+            firstName: dto.firstName,
+            lastName: dto.lastName,
+            linkedExistingIdentity: createdAuthUserId === null,
+            branchRoles: uniqueAssignments.map((assignment) => ({
+              branchId: assignment.branchId,
+              role: assignment.role,
+            })),
+          },
+        });
+
         if (!createdAuthUserId) {
           await this.auditService.record(tx, {
             restaurantId: context.restaurantId,

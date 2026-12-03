@@ -269,6 +269,42 @@ describe('AuthService.login', () => {
     });
   });
 
+  it('looks the restaurant slug up in lowercase', async () => {
+    signInWithPasswordMock.mockResolvedValue({
+      authUserId: 'auth-1',
+      email: 'mesero@resto.cl',
+    });
+    restaurantFindUniqueMock.mockResolvedValue({ id: 'restaurant-target' });
+    staffUserFindManyMock.mockResolvedValue([
+      {
+        id: 'staff-1',
+        authUserId: 'auth-1',
+        restaurantId: 'restaurant-target',
+        firstName: 'Ana',
+        lastName: 'Diaz',
+        status: StaffUserStatus.ACTIVE,
+        pinHash: null,
+        restaurant: {
+          status: RestaurantStatus.ACTIVE,
+          _count: { branches: 1 },
+        },
+        branchRoles: [],
+      },
+    ]);
+
+    await service.login({
+      email: 'mesero@resto.cl',
+      password: 'Password123!',
+      profileType: LoginProfileType.STAFF,
+      restaurantSlug: ' Mi-Restaurante ',
+    });
+
+    expect(restaurantFindUniqueMock).toHaveBeenCalledWith({
+      where: { slug: 'mi-restaurante' },
+      select: { id: true },
+    });
+  });
+
   it('logs in platform admin without needing a restaurant slug', async () => {
     signInWithPasswordMock.mockResolvedValue({
       authUserId: 'auth-admin',

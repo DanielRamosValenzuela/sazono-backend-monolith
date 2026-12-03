@@ -2,21 +2,28 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { RestaurantStatus } from '@prisma/client';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsTimeZone,
   Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
+import {
+  RESTAURANT_CURRENCIES,
+  RESTAURANT_LANGUAGES,
+  RESTAURANT_MAX_BRANCH_QUOTA,
+} from './bootstrap-restaurant.dto';
 
 export class UpdateRestaurantDto {
-  @ApiPropertyOptional({ example: 'Sazono Bistro' })
+  @ApiPropertyOptional({ example: 'Sazono Bistro', maxLength: 120 })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @TrimmedString({ max: 120 })
   name?: string;
 
   @ApiPropertyOptional({
@@ -27,6 +34,7 @@ export class UpdateRestaurantDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(60)
   @Matches(/^[a-z0-9]+(-[a-z0-9]+)*$/, {
     message: 'slug solo puede contener minusculas, numeros y guiones.',
   })
@@ -39,6 +47,7 @@ export class UpdateRestaurantDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(RESTAURANT_MAX_BRANCH_QUOTA)
   branchQuota?: number;
 
   @ApiPropertyOptional({
@@ -47,8 +56,7 @@ export class UpdateRestaurantDto {
     example: 'Sazono Bistro SpA',
   })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @TrimmedString({ max: 160 })
   legalName?: string | null;
 
   @ApiPropertyOptional({
@@ -101,22 +109,20 @@ export class UpdateRestaurantDto {
   @Max(999999)
   economicActivityCode?: number | null;
 
-  @ApiPropertyOptional({ example: 'es' })
+  @ApiPropertyOptional({ example: 'es', enum: RESTAURANT_LANGUAGES })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(RESTAURANT_LANGUAGES)
   defaultLanguage?: string;
 
   @ApiPropertyOptional({ example: 'America/Santiago' })
   @IsOptional()
   @IsString()
-  @IsNotEmpty()
+  @IsTimeZone()
   timezone?: string;
 
-  @ApiPropertyOptional({ example: 'CLP' })
+  @ApiPropertyOptional({ example: 'CLP', enum: RESTAURANT_CURRENCIES })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(RESTAURANT_CURRENCIES)
   currency?: string;
 
   @ApiPropertyOptional({ enum: RestaurantStatus, enumName: 'RestaurantStatus' })

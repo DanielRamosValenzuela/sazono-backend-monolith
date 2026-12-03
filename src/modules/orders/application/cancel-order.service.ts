@@ -5,6 +5,12 @@
   Injectable,
 } from '@nestjs/common';
 import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+import { highestRole } from '../../../common/audit/actor-role';
+import {
+  AuditService,
+  type AuditRecordInput,
+} from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
@@ -23,6 +29,16 @@ import type {
 
 const CANCEL_ORDER_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
 
+type CancelAudit = Pick<
+  AuditRecordInput,
+  | 'restaurantId'
+  | 'branchId'
+  | 'actorStaffUserId'
+  | 'actorRole'
+  | 'before'
+  | 'reason'
+>;
+
 export { REFUND_REQUIRED_CODE, refundRequiredBody } from './cancel-order-in-tx';
 
 @Injectable()
@@ -30,6 +46,7 @@ export class CancelOrderService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -63,6 +80,14 @@ export class CancelOrderService {
     }
 
     const reason = dto.reason?.trim() || null;
+    const audit = {
+      restaurantId: context.restaurantId,
+      branchId: order.branchId,
+      actorStaffUserId: context.staffUserId,
+      actorRole: highestRole(context.roles),
+      before: { status: order.status, billId: order.billId },
+      reason,
+    };
 
     const isQueuedNotStarted = QUEUED_NOT_STARTED_ORDER_STATUSES.includes(
       order.status,
@@ -70,7 +95,12 @@ export class CancelOrderService {
     const isInProduction = IN_PRODUCTION_ORDER_STATUSES.includes(order.status);
 
     if (PRE_PRODUCTION_ORDER_STATUSES.includes(order.status)) {
-      await this.cancelPreProductionOrder(order.id, order.billId, reason);
+      await this.cancelPreProductionOrder(
+        order.id,
+        order.billId,
+        reason,
+        audit,
+      );
     } else if (isQueuedNotStarted || isInProduction) {
       if (isInProduction) {
         const isSupervisor =
@@ -85,9 +115,10 @@ export class CancelOrderService {
       }
 
       await mapBillLockConflict(
-        this.prisma.$transaction((tx) =>
-          cancelOrderInTx(tx, order, reason, context.staffUserId),
-        ),
+        this.prisma.$transaction(async (tx) => {
+          await cancelOrderInTx(tx, order, reason, context.staffUserId);
+          await this.recordCancellation(tx, order.id, audit);
+        }),
       );
     } else {
       throw new ConflictException(
@@ -109,6 +140,7 @@ export class CancelOrderService {
     orderId: string,
     billId: string,
     reason: string | null,
+    audit: CancelAudit,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       const claim = await tx.order.updateMany({
@@ -146,6 +178,22 @@ export class CancelOrderService {
           status: OrderItemStatus.CANCELLED,
         },
       });
+
+      await this.recordCancellation(tx, orderId, audit);
+    });
+  }
+
+  private recordCancellation(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    audit: CancelAudit,
+  ): Promise<void> {
+    return this.auditService.record(tx, {
+      ...audit,
+      action: 'ORDER_CANCELLED',
+      entityType: 'Order',
+      entityId: orderId,
+      after: { status: OrderStatus.CANCELLED },
     });
   }
 }

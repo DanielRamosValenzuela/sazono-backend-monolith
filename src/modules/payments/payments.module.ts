@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
+import { ApprovalPinService } from '../../common/approval/approval-pin.service';
 import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -98,6 +99,7 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
     GetQrPaymentConfigService,
     PayBillService,
     ListBillPaymentsService,
+    ApprovalPinService,
     RefundPaymentService,
     RefundItemsService,
     RefundGatewayService,

@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CloseTableSessionService } from './close-table-session.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { lockBill } from '../../billing/application/lock-bill';
@@ -104,6 +105,9 @@ describe('CloseTableSessionService', () => {
     ),
   };
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: CloseTableSessionService;
 
   const closeAs = (role: Role, dto: Record<string, unknown> = {}) => {
@@ -119,7 +123,11 @@ describe('CloseTableSessionService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CloseTableSessionService(prisma, BranchAccessService);
+    service = new CloseTableSessionService(
+      prisma,
+      BranchAccessService,
+      auditService,
+    );
     transactionMock.mockImplementation(
       (callback: (client: unknown) => Promise<unknown>) => callback(tx),
     );
@@ -161,6 +169,22 @@ describe('CloseTableSessionService', () => {
       expect.objectContaining({ data: { status: TableStatus.AVAILABLE } }),
     );
     expect(result.status).toBe(TableSessionStatus.CLOSED);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: Role.WAITER,
+      action: 'TABLE_SESSION_CLOSED',
+      entityType: 'TableSession',
+      entityId: 'session-1',
+      before: {
+        status: TableSessionStatus.OPEN,
+        billId: 'bill-1',
+        isCounter: false,
+      },
+      after: { status: TableSessionStatus.CLOSED },
+      reason: 'Caja cerrada',
+    });
   });
 
   it('locks the bill before reading the fresh session state', async () => {

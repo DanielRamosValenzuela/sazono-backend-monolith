@@ -15,6 +15,7 @@ import { BranchAccessService } from '../../../common/branch-access/branch-access
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { CardTerminalsConfigService } from './card-terminals-config.service';
+import { MercadoPagoPointAdapter } from '../infrastructure/mercado-pago-point.adapter';
 import type {
   CreateCardTerminalDto,
   UpdateCardTerminalDto,
@@ -89,6 +90,7 @@ export class CardTerminalsService {
     private readonly branchAccess: BranchAccessService,
     private readonly audit: AuditService,
     private readonly terminalsConfig: CardTerminalsConfigService,
+    private readonly pointAdapter: MercadoPagoPointAdapter,
   ) {}
 
   async list(
@@ -132,6 +134,16 @@ export class CardTerminalsService {
       );
     }
 
+    const externalId = dto.externalId?.trim() || null;
+    const config = sanitizeTerminalConfig(dto.config);
+
+    await this.assertLiveTerminalKnown(
+      context.restaurantId,
+      dto.adapter,
+      externalId,
+      config,
+    );
+
     try {
       const terminal = await this.prisma.$transaction(async (tx) => {
         const created = await tx.cardTerminal.create({
@@ -139,8 +151,8 @@ export class CardTerminalsService {
             branchId,
             name,
             adapter: dto.adapter,
-            externalId: dto.externalId?.trim() || null,
-            config: sanitizeTerminalConfig(dto.config),
+            externalId,
+            config,
           },
         });
 
@@ -187,6 +199,19 @@ export class CardTerminalsService {
 
     if (dto.active === false) {
       await this.assertNoActiveCharge(terminalId);
+    }
+
+    if (dto.externalId !== undefined || dto.config !== undefined) {
+      await this.assertLiveTerminalKnown(
+        context.restaurantId,
+        existing.adapter,
+        dto.externalId !== undefined
+          ? dto.externalId.trim() || null
+          : existing.externalId,
+        dto.config !== undefined
+          ? sanitizeTerminalConfig(dto.config)
+          : (existing.config as Record<string, unknown>),
+      );
     }
 
     try {
@@ -265,6 +290,34 @@ export class CardTerminalsService {
         entityId: terminalId,
       });
     });
+  }
+
+  private async assertLiveTerminalKnown(
+    restaurantId: string,
+    adapter: CardTerminalAdapter,
+    externalId: string | null,
+    config: Record<string, unknown>,
+  ): Promise<void> {
+    if (
+      adapter !== CardTerminalAdapter.MERCADO_PAGO_POINT ||
+      !externalId ||
+      config.testMode === true
+    ) {
+      return;
+    }
+
+    const exists = await this.pointAdapter.terminalExists(
+      restaurantId,
+      externalId,
+    );
+
+    if (exists === false) {
+      throw new BadRequestException({
+        message:
+          'Mercado Pago no reconoce ese ID de terminal en tu cuenta. Revisa que esté bien escrito y que el terminal esté vinculado a tu cuenta de Mercado Pago.',
+        code: 'TERMINAL_EXTERNAL_ID_UNKNOWN',
+      });
+    }
   }
 
   private async load(

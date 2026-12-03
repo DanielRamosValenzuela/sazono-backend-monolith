@@ -5,6 +5,7 @@ import {
   PreparationStationStatus,
   PreparationStationType,
 } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PublishMenuService } from './publish-menu.service';
@@ -36,11 +37,14 @@ describe('PublishMenuService', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: PublishMenuService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new PublishMenuService(prisma, branchAccessService);
+    service = new PublishMenuService(prisma, branchAccessService, auditService);
   });
 
   it('publishes a draft menu and marks it as default for the branch', async () => {
@@ -167,6 +171,17 @@ describe('PublishMenuService', () => {
     expect(result.isDefaultMenu).toBe(true);
     expect(result.warnings).toEqual([]);
     expect(updateBranchSettingsMock).toHaveBeenCalled();
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'MENU_PUBLISHED',
+      entityType: 'Menu',
+      entityId: 'menu-1',
+      before: { status: MenuStatus.DRAFT, name: 'Carta principal' },
+      after: { status: MenuStatus.PUBLISHED, version: 1 },
+    });
   });
 
   it('publishes a menu whose parent category only has subcategories with items', async () => {

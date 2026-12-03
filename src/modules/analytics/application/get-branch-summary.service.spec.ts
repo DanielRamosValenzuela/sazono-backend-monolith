@@ -2,6 +2,7 @@
 import { Prisma, Role } from '@prisma/client';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { ReportsInsightsPrismaRepository } from '../../reports/infrastructure/reports-insights.prisma.repository';
+import type { ReportsPrismaRepository } from '../../reports/infrastructure/reports.prisma.repository';
 import type { BranchAnalyticsPrismaRepository } from '../infrastructure/prisma/branch-analytics.prisma.repository';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { GetBranchSummaryService } from './get-branch-summary.service';
@@ -12,7 +13,7 @@ describe('GetBranchSummaryService', () => {
   const countOpenSessionsMock = jest.fn();
   const findPeriodBucketsMock = jest.fn();
   const groupOrdersByStatusInRangeMock = jest.fn();
-  const findTopItemsInRangeMock = jest.fn();
+  const findHierarchyLinesMock = jest.fn();
   const findBranchTimezoneMock = jest.fn();
 
   const repository = {
@@ -20,13 +21,30 @@ describe('GetBranchSummaryService', () => {
     countOccupiedTables: countOccupiedTablesMock,
     countOpenSessions: countOpenSessionsMock,
     groupOrdersByStatusInRange: groupOrdersByStatusInRangeMock,
-    findTopItemsInRange: findTopItemsInRangeMock,
     findBranchTimezone: findBranchTimezoneMock,
   } as unknown as BranchAnalyticsPrismaRepository;
 
   const insightsRepository = {
     findPeriodBuckets: findPeriodBucketsMock,
   } as unknown as ReportsInsightsPrismaRepository;
+
+  const reportsRepository = {
+    findHierarchyLines: findHierarchyLinesMock,
+  } as unknown as ReportsPrismaRepository;
+
+  const line = (
+    itemName: string,
+    amount: number,
+    quantity: number,
+    categoryPath: string[] = ['Platos'],
+  ) => ({
+    category_path: categoryPath,
+    item_name: itemName,
+    station_name: 'Cocina',
+    amount: new Prisma.Decimal(amount),
+    quantity,
+    cancelled_quantity: 0,
+  });
 
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
@@ -62,6 +80,7 @@ describe('GetBranchSummaryService', () => {
       branchAccessService,
       repository,
       insightsRepository,
+      reportsRepository,
     );
 
     ensureAccessMock.mockResolvedValue({
@@ -75,7 +94,7 @@ describe('GetBranchSummaryService', () => {
     countOpenSessionsMock.mockResolvedValue(3);
     findPeriodBucketsMock.mockResolvedValue([]);
     groupOrdersByStatusInRangeMock.mockResolvedValue([]);
-    findTopItemsInRangeMock.mockResolvedValue([]);
+    findHierarchyLinesMock.mockResolvedValue([]);
     findBranchTimezoneMock.mockResolvedValue('America/Santiago');
   });
 
@@ -105,13 +124,16 @@ describe('GetBranchSummaryService', () => {
       (ordersEnd as Date).getTime() - (ordersStart as Date).getTime(),
     ).toBeLessThan(24 * 60 * 60 * 1000);
 
-    const [topStart, topEnd] = findTopItemsInRangeMock.mock.calls[0].slice(1);
+    const [topFilter] = findHierarchyLinesMock.mock.calls[0] as [
+      { start: Date; end: Date; includeModifiers: boolean },
+    ];
     expect(
-      Math.floor(
-        ((topEnd as Date).getTime() - (topStart as Date).getTime()) /
+      Math.round(
+        (topFilter.end.getTime() - topFilter.start.getTime()) /
           (24 * 60 * 60 * 1000),
-      ) + 1,
+      ),
     ).toBe(30);
+    expect(topFilter.includeModifiers).toBe(true);
   });
 
   it('applies the same custom range to the series, orders-by-status and top items in the restaurant timezone', async () => {
@@ -128,13 +150,41 @@ describe('GetBranchSummaryService', () => {
     expect(seriesFilter.start.toISOString()).toBe('2026-07-01T04:00:00.000Z');
     expect(seriesFilter.end.toISOString()).toBe('2026-07-04T04:00:00.000Z');
 
-    for (const call of [
-      groupOrdersByStatusInRangeMock.mock.calls[0],
-      findTopItemsInRangeMock.mock.calls[0],
-    ]) {
-      expect((call[1] as Date).toISOString()).toBe('2026-07-01T04:00:00.000Z');
-      expect((call[2] as Date).toISOString()).toBe('2026-07-04T03:59:59.999Z');
-    }
+    const [ordersFrom, ordersTo] =
+      groupOrdersByStatusInRangeMock.mock.calls[0].slice(1);
+    expect((ordersFrom as Date).toISOString()).toBe('2026-07-01T04:00:00.000Z');
+    expect((ordersTo as Date).toISOString()).toBe('2026-07-04T03:59:59.999Z');
+
+    const [topFilter] = findHierarchyLinesMock.mock.calls[0] as [
+      { start: Date; end: Date },
+    ];
+    expect(topFilter.start.toISOString()).toBe('2026-07-01T04:00:00.000Z');
+    expect(topFilter.end.toISOString()).toBe('2026-07-04T04:00:00.000Z');
+  });
+
+  it('builds the top items from the same sold lines as the product report, net of refunds', async () => {
+    findHierarchyLinesMock.mockResolvedValue([
+      line('Carne', 90000, 10),
+      line('Carne', 9000, 1, ['Fondos']),
+      line('Carne', -9000, -1),
+      line('Pisco', 6000, 2, ['Tragos']),
+      line('Pisco', -6000, -2, ['Tragos']),
+      line('Papas', 12000, 4),
+      line('Jugo', 1000, 1),
+      line('Cafe', 2000, 1),
+      line('Agua', 500, 1),
+      line('Te', 100, 1),
+    ]);
+
+    const result = await service.execute(authUser, 'branch-1', {});
+
+    expect(result.topItems).toEqual([
+      { name: 'Carne', quantity: 10, amount: '90000.00' },
+      { name: 'Papas', quantity: 4, amount: '12000.00' },
+      { name: 'Cafe', quantity: 1, amount: '2000.00' },
+      { name: 'Jugo', quantity: 1, amount: '1000.00' },
+      { name: 'Agua', quantity: 1, amount: '500.00' },
+    ]);
   });
 
   it('computes today in the restaurant timezone, not in the server timezone', async () => {

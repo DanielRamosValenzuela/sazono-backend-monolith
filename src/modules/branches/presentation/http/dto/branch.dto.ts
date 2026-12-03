@@ -6,14 +6,13 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  IsNotEmpty,
   IsNumber,
   IsOptional,
-  IsString,
   Max,
   Min,
   ValidateNested,
 } from 'class-validator';
+import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 export const QR_PAYMENT_MODES = ['prepaid_order'] as const;
 export const AUTO_DELIVER_MAX_MINUTES = 1440;
@@ -137,18 +136,18 @@ class UpdateBranchSettingsDto {
 }
 
 export class UpdateBranchDto {
-  @ApiPropertyOptional({ example: 'Providencia' })
+  @ApiPropertyOptional({ example: 'Providencia', maxLength: 120 })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @TrimmedString({ max: 120 })
   name?: string;
 
   @ApiPropertyOptional({
     example: 'Av. Providencia 1234, Santiago',
     nullable: true,
+    maxLength: 250,
   })
   @IsOptional()
-  @IsString()
+  @TrimmedString({ max: 250, allowEmpty: true })
   address?: string | null;
 
   @ApiPropertyOptional({ enum: BranchStatus, enumName: 'BranchStatus' })

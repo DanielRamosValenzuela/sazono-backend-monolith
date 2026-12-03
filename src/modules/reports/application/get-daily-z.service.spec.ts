@@ -261,6 +261,32 @@ describe('GetDailyZService', () => {
     );
   });
 
+  it('rejects a date after today in the branch timezone before querying', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-18T01:30:00Z'));
+    const { service, dailyZ } = build({
+      ...baseScope,
+      from: '2026-11-18',
+      to: '2026-11-18',
+    });
+
+    await expect(service.execute(authUser, 'b1', '2026-11-18')).rejects.toThrow(
+      'La fecha no puede ser futura.',
+    );
+    jest.useRealTimers();
+
+    expect(dailyZ.findCashSales).not.toHaveBeenCalled();
+  });
+
+  it('accepts today and a past date', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-18T01:30:00Z'));
+    const { service } = build(baseScope);
+
+    await expect(
+      service.execute(authUser, 'b1', '2026-11-17'),
+    ).resolves.toBeDefined();
+    jest.useRealTimers();
+  });
+
   it('limits a cashier to their own cash closing', async () => {
     const { service, dailyZ, insights } = build({
       ...baseScope,

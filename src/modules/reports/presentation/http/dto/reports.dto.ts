@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentAttemptStatus, PaymentStatus } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsInt,
@@ -35,6 +36,9 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const METHOD_LIST_PATTERN = /^[A-Z_]+(,[A-Z_]+)*$/;
 const WEEKDAY_LIST_PATTERN = /^[1-7](,[1-7]){0,6}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const trim = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim() : value;
+
 const REPORT_STATUSES = [
   ...new Set([
     ...Object.values(PaymentStatus),
@@ -148,8 +152,9 @@ export class ReportRangeQueryDto extends ReportCommonFilterDto {
     description: `Busqueda libre sin distinguir mayusculas: numero de comanda, mesa, cliente, cajero o mesero (en pagos tambien la referencia). Maximo ${MAX_SEARCH_LENGTH} caracteres; % y _ se tratan como texto.`,
   })
   @IsOptional()
+  @Transform(trim)
   @IsString()
-  @MaxLength(MAX_SEARCH_LENGTH * 2)
+  @MaxLength(MAX_SEARCH_LENGTH)
   q?: string;
 
   @ApiPropertyOptional({

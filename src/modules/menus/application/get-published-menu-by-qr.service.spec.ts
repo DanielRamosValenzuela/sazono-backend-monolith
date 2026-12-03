@@ -28,13 +28,20 @@ const createCache = (): CacheStore => {
   };
 };
 
+const tableIdentity = { code: 'M01', name: 'Mesa 1' };
+const branchIdentity = {
+  name: 'Providencia',
+  status: BranchStatus.ACTIVE,
+  restaurant: { name: 'Sazono Bistro', status: RestaurantStatus.ACTIVE },
+};
+
 describe('GetPublishedMenuByQrService nested categories', () => {
   it('hides subcategories whose parent is not active and keeps parentId', async () => {
     const tableFindUnique = jest.fn().mockResolvedValue({
+      ...tableIdentity,
       status: TableStatus.AVAILABLE,
       branch: {
-        status: BranchStatus.ACTIVE,
-        restaurant: { status: RestaurantStatus.ACTIVE },
+        ...branchIdentity,
         settings: {
           defaultMenu: {
             id: 'menu-1',
@@ -106,10 +113,10 @@ describe('GetPublishedMenuByQrService', () => {
   let cache: CacheStore;
 
   const table = {
+    ...tableIdentity,
     status: TableStatus.AVAILABLE,
     branch: {
-      status: BranchStatus.ACTIVE,
-      restaurant: { status: RestaurantStatus.ACTIVE },
+      ...branchIdentity,
       settings: {
         defaultMenu: {
           id: 'menu-1',
@@ -174,6 +181,23 @@ describe('GetPublishedMenuByQrService', () => {
     expect(translationFindManyMock).not.toHaveBeenCalled();
   });
 
+  it('exposes the table, restaurant and branch names for the diner header', async () => {
+    const result = await service.execute('qr-token');
+
+    expect(result.table).toEqual({ code: 'M01', name: 'Mesa 1' });
+    expect(result.restaurantName).toBe('Sazono Bistro');
+    expect(result.branchName).toBe('Providencia');
+  });
+
+  it('keeps the table and restaurant names when the menu is translated', async () => {
+    translationFindManyMock.mockResolvedValue([]);
+
+    const result = await service.execute('qr-token', 'en');
+
+    expect(result.table).toEqual({ code: 'M01', name: 'Mesa 1' });
+    expect(result.restaurantName).toBe('Sazono Bistro');
+  });
+
   it('skips the translations query when the requested locale matches the default language', async () => {
     const result = await service.execute('qr-token', 'es');
 
@@ -234,10 +258,10 @@ describe('GetPublishedMenuByQrService', () => {
 describe('GetPublishedMenuByQrService qr ordering flag', () => {
   const build = (qrOrderingEnabled: boolean | undefined) => {
     const tableFindUnique = jest.fn().mockResolvedValue({
+      ...tableIdentity,
       status: TableStatus.AVAILABLE,
       branch: {
-        status: BranchStatus.ACTIVE,
-        restaurant: { status: RestaurantStatus.ACTIVE },
+        ...branchIdentity,
         settings: {
           ...(qrOrderingEnabled === undefined ? {} : { qrOrderingEnabled }),
           defaultMenu: {

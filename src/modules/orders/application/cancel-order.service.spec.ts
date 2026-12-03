@@ -14,6 +14,7 @@ import { assertNoActiveTerminalCharge } from '../../payments/application/assert-
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 import { CancelOrderService } from './cancel-order.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
@@ -61,6 +62,9 @@ describe('CancelOrderService', () => {
   const BranchAccessService = {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
+
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   const authUser = {
     sub: 'auth-1',
@@ -126,6 +130,7 @@ describe('CancelOrderService', () => {
   const asRole = (role: string) =>
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
       branchId: 'branch-1',
       roles: [role],
     });
@@ -158,7 +163,7 @@ describe('CancelOrderService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CancelOrderService(prisma, BranchAccessService);
+    service = new CancelOrderService(prisma, BranchAccessService, auditService);
     useTx();
     txMocks.orderUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.orderItemUpdateMany.mockResolvedValue({ count: 1 });
@@ -201,6 +206,18 @@ describe('CancelOrderService', () => {
         }),
       );
       expect(txMocks.billUpdate).not.toHaveBeenCalled();
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'ORDER_CANCELLED',
+          entityType: 'Order',
+          entityId: 'order-1',
+          restaurantId: 'restaurant-1',
+          actorRole: 'ADMIN',
+          before: { status: OrderStatus.AWAITING_PAYMENT, billId: 'bill-1' },
+          after: { status: OrderStatus.CANCELLED },
+        }),
+      );
     });
 
     it('answers REFUND_REQUIRED when the diner paid between the read and the cancel', async () => {
@@ -289,6 +306,16 @@ describe('CancelOrderService', () => {
       expect(reconcileBillSplit).toHaveBeenCalledWith(
         expect.anything(),
         'bill-1',
+      );
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'ORDER_CANCELLED',
+          entityId: 'order-1',
+          actorRole: 'CASHIER',
+          before: { status: OrderStatus.ROUTED, billId: 'bill-1' },
+          reason: 'cliente cambio de opinion',
+        }),
       );
       expect(voidStationTicketPrint).toHaveBeenCalled();
       expect(txMocks.stationTicketUpdateMany).toHaveBeenCalledWith(
