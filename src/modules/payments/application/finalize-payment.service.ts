@@ -68,7 +68,7 @@ export class FinalizePaymentService {
         status: PaymentStatus.PAID,
         paidAt: new Date(),
         tipAmount: input.tipAmount ?? new Prisma.Decimal(0),
-        method: input.method ?? null,
+        method: input.method ?? PaymentMethod.OTHER,
         staffUserId: input.staffUserId ?? null,
         cashSessionId,
         source: input.source ?? null,

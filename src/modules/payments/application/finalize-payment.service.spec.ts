@@ -98,3 +98,41 @@ describe('FinalizePaymentService cash session link', () => {
     expect(web.bill.findUnique).not.toHaveBeenCalled();
   });
 });
+
+describe('FinalizePaymentService method', () => {
+  const service = new FinalizePaymentService();
+
+  it.each([
+    ['omitted', undefined],
+    ['null', null],
+  ])('records OTHER when the method is %s', async (_label, method) => {
+    const tx = buildTx({});
+
+    await service.execute(tx as never, {
+      ...input,
+      staffUserId: undefined,
+      method,
+    });
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: PaymentMethod.OTHER }),
+      }),
+    );
+  });
+
+  it('keeps the method the caller provided', async () => {
+    const tx = buildTx({});
+
+    await service.execute(tx as never, {
+      ...input,
+      method: PaymentMethod.DEBIT_CARD,
+    });
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: PaymentMethod.DEBIT_CARD }),
+      }),
+    );
+  });
+});
