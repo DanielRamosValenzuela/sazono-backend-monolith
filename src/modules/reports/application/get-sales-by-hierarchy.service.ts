@@ -46,6 +46,7 @@ export type SalesByHierarchyResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   parentId: string | null;
   breadcrumb: HierarchyBreadcrumb[];
   groupBy: HierarchyGroupBy;
@@ -234,6 +235,7 @@ export class GetSalesByHierarchyService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       parentId: parentPath ? (query.parentId ?? null) : null,
       breadcrumb: view.breadcrumb,
       groupBy,

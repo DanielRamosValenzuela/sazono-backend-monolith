@@ -109,6 +109,7 @@ export type RefundsReportResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   orderBy: RefundsOrderBy;
   direction: SortDirection;
@@ -411,6 +412,7 @@ export class GetRefundsReportService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       orderBy: filter.orderBy,
       direction: filter.direction,

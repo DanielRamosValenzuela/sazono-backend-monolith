@@ -79,6 +79,7 @@ describe('hierarchyToCsvRows', () => {
       from: '2026-07-14',
       to: '2026-07-14',
       timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
       parentId: null,
       breadcrumb: [],
       groupBy: 'category',

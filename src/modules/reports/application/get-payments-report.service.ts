@@ -99,6 +99,7 @@ export type PaymentsReportResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   orderBy: PaymentsOrderBy;
   direction: SortDirection;
@@ -360,6 +361,7 @@ export class GetPaymentsReportService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       orderBy: filter.orderBy,
       direction: filter.direction,
