@@ -99,7 +99,7 @@ El estado de una sesión de mesa virtual es el de cualquier `TableSession` (`OPE
 
 ### Limpieza de sesiones viejas
 
-`abandon-stale-counter-sessions.scheduler.ts` (`@nestjs/schedule`, mismo patron que `reconcile-transbank-payments.scheduler.ts`, registrado en `floor.module.ts`) corre cada 15 min (`COUNTER_STALE_SWEEP_INTERVAL_MS`) y abandona sesiones de mesa virtual en `OPEN` o `PAYMENT_COMPLETED` con `openedAt` de hace mas de 12 h (`COUNTER_STALE_MAX_AGE_HOURS`), con el motivo constante `auto-expired`; las cuentas abiertas pasan a `ABANDONED`. Evita tickets fantasma que ocupen numeros y ensucien el tablero. Devuelve la cantidad realmente actualizada.
+`abandon-stale-counter-sessions.scheduler.ts` (`@nestjs/schedule`, mismo patron que `reconcile-transbank-payments.scheduler.ts`, registrado en `floor.module.ts`) corre cada 15 min (`COUNTER_STALE_SWEEP_INTERVAL_MS`) y procesa, una transaccion por sesion (una que falle no frena a las demas), las sesiones de mesa virtual en `OPEN` o `PAYMENT_COMPLETED` con `openedAt` de hace mas de 12 h (`COUNTER_STALE_MAX_AGE_HOURS`) que no tengan una orden viva actualizada dentro de esa ventana. Un ticket `PAYMENT_COMPLETED` con cuenta `PAID` se cierra (`CLOSED`, motivo `auto-closed`, la cuenta sigue `PAID`); el resto pasa a `ABANDONED` con el motivo `auto-expired` y sus cuentas abiertas a `ABANDONED`. En ambos casos las ordenes vivas se resuelven igual que al cerrar o abandonar a mano (cocina deja de ver sus tickets). Devuelve la cantidad de sesiones procesadas.
 
 ## Reglas para meseros
 

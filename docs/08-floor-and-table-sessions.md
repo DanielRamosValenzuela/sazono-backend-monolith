@@ -25,10 +25,13 @@ El modulo `floor` cubre la operacion basica del salon:
 - para esta primera iteracion, se considera activa una sesion en `OPEN` o `PAYMENT_COMPLETED`
 - abrir una sesion marca la mesa como `OCCUPIED`
 - abrir una sesion crea automaticamente una `Bill` operativa asociada
-- cerrar una sesion exige `Bill.remaining_amount = 0`; en mesa virtual exige ademas todas las ordenes no canceladas `DELIVERED` (`409` si no)
+- cerrar una sesion exige `Bill.remaining_amount = 0` y toma el candado de la cuenta (`lockBill`) antes de releer sesion y cuenta dentro de la transaccion: si la mesa ya se cerro o abandono responde `409 TABLE_SESSION_NOT_ACTIVE`
+- cerrar una sesion con ordenes en cocina sin entregar (`CONFIRMED` a `READY`) responde `409 ORDERS_NOT_DELIVERED` con `items` (nombres) y `orderCount`; `CloseTableSessionDto.force = true` (solo `ADMIN`, `SUPERVISOR` o `CASHIER`) las marca `DELIVERED`; las ordenes que esperan pago del comensal (`DRAFT`, `AWAITING_PAYMENT`, `PAYMENT_FAILED`) se cancelan sin pedir confirmacion. Aplica tambien a mesa virtual
+- abandonar una sesion bajo el mismo candado: ordenes que nadie empezo (`CONFIRMED`, `ROUTED`) se anulan y bajan la deuda, ordenes en preparacion o listas pasan a `DELIVERED` y su deuda queda en la cuenta `ABANDONED`, ordenes sin pagar se cancelan; una orden pagada sin empezar responde `409 REFUND_REQUIRED` (reembolsar primero)
 - cerrar una sesion marca la mesa como `AVAILABLE` (no en mesa virtual: la mesa virtual no cambia de estado)
 - `open-table-session`, `get-current-session` y `set-zone` sobre la mesa virtual, y `assign-table-session` sobre una sesion de mesa virtual, responden `400`
 - no se puede abrir sesion sobre una mesa `DISABLED`
+- nombres de zona y codigo/nombre de mesa se recortan (`trim`), no pueden quedar vacios (codigo hasta 20 y nombre hasta 60 caracteres) y su unicidad por sucursal ignora mayusculas (`409` si 'm01' ya existe como 'M01'); el indice unico en base de datos queda pendiente
 
 ## Asignacion formal (opcional, ver doc 18)
 

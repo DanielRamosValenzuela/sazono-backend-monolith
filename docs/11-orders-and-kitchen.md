@@ -87,3 +87,12 @@ real, no solo contratos documentados.
 ## Lo que falta despues
 
 - edicion de ordenes antes de produccion (solo cancelacion implementada por ahora)
+
+## Concurrencia y anulacion
+
+- `lockBill` usa `FOR NO KEY UPDATE`: no choca con el `FOR KEY SHARE` que toma cualquier insercion con FK a `bills`, asi dos ordenes o cobros simultaneos sobre la misma cuenta se serializan en vez de abortar con deadlock. Toda transaccion que escribe filas de una cuenta toma `lockBill` primero y la mesa/sesion nunca se usa como punto de serializacion
+- crear una orden de mesero toma el candado de la cuenta, relee sesion y cuenta y responde `409 TABLE_SESSION_NOT_ACTIVE` si la mesa se cerro mientras tanto o `400` si la cuenta ya quedo pagada
+- los errores de bloqueo de Postgres (`40P01`, `55P03`, P2034) en crear orden, anular, cerrar y abandonar se responden `409 BILL_BUSY`; un timeout de transaccion `503 SERVER_BUSY`
+- entregar y anular reclaman la fila de la orden con un `UPDATE ... WHERE status` (compare-and-set): si pierden la carrera responden `409` y no tocan items ni cuenta
+- anular una orden sobre una cuenta `ABANDONED` o `VOID` recalcula montos pero conserva el estado de la cuenta
+- una orden pagada (`PREPAID`) sin reembolso sigue respondiendo `409 REFUND_REQUIRED`; despues de reembolsar todas sus lineas se puede anular (mismos permisos que antes) y la anulacion solo cancela cocina e impresion, sin tocar la cuenta ni el reembolso; con reembolso parcial responde `409 ORDER_HAS_REFUNDED_ITEMS`
