@@ -1,4 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { MenuStatus } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -13,12 +14,9 @@ describe('SetMenuItemModifierGroupsService', () => {
   };
   const groupFindManyMock = jest.fn();
   const transactionMock = jest.fn();
+  const itemFindUniqueMock = jest.fn();
   const prisma = {
-    menuItem: {
-      findUnique: jest.fn().mockResolvedValue({
-        menuCategory: { menu: { branchId: 'branch-1' } },
-      }),
-    },
+    menuItem: { findUnique: itemFindUniqueMock },
     modifierGroup: { findMany: groupFindManyMock },
     menuItemModifierGroup: { deleteMany: jest.fn(), createMany: jest.fn() },
     $transaction: transactionMock,
@@ -26,6 +24,10 @@ describe('SetMenuItemModifierGroupsService', () => {
   const service = new SetMenuItemModifierGroupsService(prisma, {
     ensureAccess: jest.fn().mockResolvedValue(undefined),
   } as unknown as BranchAccessService);
+
+  const itemOnMenu = (status: MenuStatus) => ({
+    menuCategory: { menu: { branchId: 'branch-1', status } },
+  });
 
   const record = (id: string, parentOptionId: string | null) => ({
     id,
@@ -40,7 +42,10 @@ describe('SetMenuItemModifierGroupsService', () => {
     options: [],
   });
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    itemFindUniqueMock.mockResolvedValue(itemOnMenu(MenuStatus.DRAFT));
+  });
 
   it('rejects child groups: they are attached from their parent option', async () => {
     groupFindManyMock.mockResolvedValue([record('child', 'option-1')]);
@@ -50,6 +55,19 @@ describe('SetMenuItemModifierGroupsService', () => {
     ).rejects.toThrow(BadRequestException);
     expect(transactionMock).not.toHaveBeenCalled();
   });
+
+  it.each([MenuStatus.PUBLISHED, MenuStatus.ARCHIVED])(
+    'rejects changes on a %s menu with 409 and writes nothing',
+    async (status) => {
+      itemFindUniqueMock.mockResolvedValue(itemOnMenu(status));
+
+      await expect(
+        service.execute(authUser, 'item-1', { modifierGroupIds: ['root'] }),
+      ).rejects.toThrow(ConflictException);
+      expect(groupFindManyMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('links root groups', async () => {
     groupFindManyMock.mockResolvedValue([record('root', null)]);
