@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -177,34 +178,46 @@ export class UpdatePrintStationDto {
 }
 
 export class ListPrintJobsQueryDto {
+  @ApiPropertyOptional({ enum: PrintJobStatus })
   @IsOptional()
   @IsEnum(PrintJobStatus)
   status?: PrintJobStatus;
 
+  @ApiPropertyOptional({ enum: PrintJobKind })
   @IsOptional()
   @IsEnum(PrintJobKind)
   kind?: PrintJobKind;
 
+  @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
   printerId?: string;
 
+  @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
   stationTicketId?: string;
 
+  @ApiPropertyOptional({ format: 'date-time', example: '2026-11-17T00:00:00Z' })
   @IsOptional()
   @IsDateString()
   from?: string;
 
+  @ApiPropertyOptional({ format: 'date-time', example: '2026-11-18T00:00:00Z' })
   @IsOptional()
   @IsDateString()
   to?: string;
 
+  @ApiPropertyOptional({
+    format: 'date-time',
+    description:
+      'Devuelve solo trabajos creados antes de esta fecha (paginación).',
+  })
   @IsOptional()
   @IsDateString()
   before?: string;
 
+  @ApiPropertyOptional({ minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -214,19 +227,23 @@ export class ListPrintJobsQueryDto {
 }
 
 export class SamplePreviewQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
   printerId?: string;
 
+  @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
   stationId?: string;
 
+  @ApiPropertyOptional({ enum: PAPER_WIDTHS })
   @IsOptional()
   @Type(() => Number)
   @IsIn(PAPER_WIDTHS)
   paperWidthMm?: number;
 
+  @ApiPropertyOptional({ enum: COLUMN_OPTIONS })
   @IsOptional()
   @Type(() => Number)
   @IsIn(COLUMN_OPTIONS)
@@ -318,6 +335,13 @@ export class DevicePrintersDto {
 }
 
 export class NextJobsQueryDto {
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 55,
+    default: 25,
+    description:
+      'Segundos que el servidor espera por trabajos nuevos antes de responder vacío (long polling).',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

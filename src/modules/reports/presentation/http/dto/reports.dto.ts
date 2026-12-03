@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentAttemptStatus, PaymentStatus } from '@prisma/client';
 import {
   IsIn,
@@ -31,7 +31,7 @@ import {
   SORT_DIRECTIONS,
 } from '../../../application/report-types';
 
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const METHOD_LIST_PATTERN = /^[A-Z_]+(,[A-Z_]+)*$/;
 const WEEKDAY_LIST_PATTERN = /^[1-7](,[1-7]){0,6}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -43,7 +43,8 @@ const REPORT_STATUSES = [
 ];
 
 export class ReportDateRangeDto {
-  @ApiPropertyOptional({
+  @ApiProperty({
+    required: true,
     example: '2026-11-01',
     description:
       'Inicio del rango (inclusive, YYYY-MM-DD en la zona horaria del restaurante). Obligatorio para ADMIN y SUPERVISOR; para CASHIER se ignora y se fuerza el dia de hoy.',
@@ -52,10 +53,11 @@ export class ReportDateRangeDto {
   @Matches(DATE_PATTERN)
   from?: string;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
+    required: true,
     example: '2026-11-17',
     description:
-      'Fin del rango (inclusive, YYYY-MM-DD). Maximo 366 dias (92 para CSV).',
+      'Fin del rango (inclusive, YYYY-MM-DD). Obligatorio para ADMIN y SUPERVISOR; para CASHIER se ignora. Maximo 366 dias (92 para CSV).',
   })
   @IsOptional()
   @Matches(DATE_PATTERN)

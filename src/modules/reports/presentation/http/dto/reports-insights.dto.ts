@@ -6,7 +6,11 @@ import {
   OPEN_TAB_KINDS,
   TIME_BUCKETS,
 } from '../../../infrastructure/reports-insights.prisma.repository';
-import { ReportCommonFilterDto, SalesByOrderQueryDto } from './reports.dto';
+import {
+  DATE_PATTERN,
+  ReportCommonFilterDto,
+  SalesByOrderQueryDto,
+} from './reports.dto';
 
 export class InsightsQueryDto extends OmitType(SalesByOrderQueryDto, [
   'orderBy',
@@ -51,12 +55,28 @@ export class SummaryKpisQueryDto extends InsightsQueryDto {
 }
 
 export class OpenTabsQueryDto extends PickType(ReportCommonFilterDto, [
-  'from',
-  'to',
   'waiterId',
   'tableId',
   'zoneId',
 ] as const) {
+  @ApiPropertyOptional({
+    example: '2026-11-01',
+    description:
+      'Inicio del rango (YYYY-MM-DD). Obligatorio para kind abandoned y cancelled; se ignora en open.',
+  })
+  @IsOptional()
+  @Matches(DATE_PATTERN)
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-11-17',
+    description:
+      'Fin del rango (inclusive, YYYY-MM-DD). Obligatorio para kind abandoned y cancelled; se ignora en open.',
+  })
+  @IsOptional()
+  @Matches(DATE_PATTERN)
+  to?: string;
+
   @ApiPropertyOptional({
     enum: OPEN_TAB_KINDS,
     default: 'open',

@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
@@ -27,14 +28,17 @@ export class PutTaxProviderDto {
 }
 
 export class ListTaxDocumentsQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
   billId?: string;
 
+  @ApiPropertyOptional({ enum: TaxDocumentStatus })
   @IsOptional()
   @IsEnum(TaxDocumentStatus)
   status?: TaxDocumentStatus;
 
+  @ApiPropertyOptional({ minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
