@@ -292,6 +292,9 @@ describe('insights services', () => {
         pending: 0,
         cancelled_orders: null,
         cancelled_amount: null,
+        total_count: 800,
+        total_pending: 0,
+        total_alerts: 0,
       };
 
       repository.findOpenTabs.mockResolvedValue(
@@ -301,6 +304,7 @@ describe('insights services', () => {
 
       expect(response.rows).toHaveLength(500);
       expect(response.truncated).toBe(true);
+      expect(response.totals.count).toBe(800);
     });
   });
 
