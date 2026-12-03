@@ -4,7 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, PlatformFeeStatementStatus } from '@prisma/client';
+import {
+  Prisma,
+  PlatformFeeStatementStatus,
+  RestaurantStatus,
+} from '@prisma/client';
 import { Readable } from 'node:stream';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
@@ -66,6 +70,8 @@ type RestaurantRecord = {
   taxId: string | null;
   timezone: string;
   platformFeeBps: number;
+  status: RestaurantStatus;
+  createdAt: Date;
 };
 
 type Figures = {
@@ -135,6 +141,7 @@ export type StatementRow = {
   restaurantName: string;
   legalName: string | null;
   taxId: string | null;
+  restaurantStatus: RestaurantStatus;
   period: string;
   branches: { branchId: string; name: string; netSales: string }[];
   grossSales: string;
@@ -225,7 +232,7 @@ export class PlatformStatementsService {
 
   async list(period: string): Promise<StatementsListResponse> {
     this.assertPeriod(period);
-    const restaurants = await this.loadRestaurants(period);
+    const restaurants = await this.loadBillableRestaurants(period);
     const stored = await this.loadStored(period, restaurants);
     const live = await this.computeLive(
       restaurants.filter((r) => !this.isFrozen(stored.get(r.id))),
@@ -405,6 +412,10 @@ export class PlatformStatementsService {
     if (!isPeriod(period)) {
       throw new BadRequestException('El periodo debe tener formato YYYY-MM.');
     }
+
+    if (period > this.currentPeriod()) {
+      throw new BadRequestException('El período no puede ser futuro.');
+    }
   }
 
   private isFrozen(stored: StoredStatement | undefined): boolean {
@@ -431,46 +442,42 @@ export class PlatformStatementsService {
     taxId: true,
     timezone: true,
     platformFeeBps: true,
+    status: true,
+    createdAt: true,
   } as const;
-
-  private loadRestaurants(period: string): Promise<RestaurantRecord[]> {
-    return this.prisma.restaurant.findMany({
-      where: {
-        OR: [
-          { status: 'ACTIVE' },
-          {
-            feeStatements: {
-              some: { periodMonth: periodMonthDate(period) },
-            },
-          },
-        ],
-      },
-      select: this.restaurantSelect,
-      orderBy: { name: 'asc' },
-    });
-  }
 
   private async loadBillableRestaurants(
     period: string,
   ): Promise<RestaurantRecord[]> {
     const all = await this.prisma.restaurant.findMany({
-      select: { ...this.restaurantSelect, status: true },
+      select: {
+        ...this.restaurantSelect,
+        feeStatements: {
+          where: { periodMonth: periodMonthDate(period) },
+          select: { id: true },
+          take: 1,
+        },
+      },
       orderBy: { name: 'asc' },
     });
-    const keep = new Set(
-      all.filter((r) => r.status === 'ACTIVE').map((r) => r.id),
-    );
-    const inactive = all.filter((r) => !keep.has(r.id));
-    const byTimezone = new Map<string, RestaurantRecord[]>();
+    const keep = new Set<string>();
+    const unproven: RestaurantRecord[] = [];
 
-    for (const restaurant of inactive) {
-      byTimezone.set(restaurant.timezone, [
-        ...(byTimezone.get(restaurant.timezone) ?? []),
-        restaurant,
-      ]);
+    for (const restaurant of all) {
+      const existed =
+        restaurant.createdAt < periodBounds(period, restaurant.timezone).end;
+
+      if (
+        restaurant.feeStatements.length > 0 ||
+        (restaurant.status === 'ACTIVE' && existed)
+      ) {
+        keep.add(restaurant.id);
+      } else {
+        unproven.push(restaurant);
+      }
     }
 
-    for (const [timezone, group] of byTimezone) {
+    for (const [timezone, group] of this.groupByTimezone(unproven)) {
       const { start, end } = periodBounds(period, timezone);
       const withActivity = await this.prisma.restaurant.findMany({
         where: {
@@ -852,6 +859,7 @@ export class PlatformStatementsService {
         restaurantName: restaurant.name,
         legalName: restaurant.legalName,
         taxId: restaurant.taxId,
+        restaurantStatus: restaurant.status,
         period,
         branches: branches.map((b) => ({
           branchId: b.branchId,
@@ -887,6 +895,7 @@ export class PlatformStatementsService {
       restaurantName: restaurant.name,
       legalName: restaurant.legalName,
       taxId: restaurant.taxId,
+      restaurantStatus: restaurant.status,
       period,
       branches: breakdown.branches.map((b) => ({
         branchId: b.branchId,

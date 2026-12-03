@@ -11,6 +11,9 @@ const RESTAURANT = {
   taxId: '76.123.456-7',
   timezone: 'America/Santiago',
   platformFeeBps: 100,
+  status: 'ACTIVE',
+  createdAt: new Date('2019-01-01T00:00:00.000Z'),
+  feeStatements: [],
 };
 const BRANCH = { id: 'branch-1', name: 'Centro', restaurantId: RESTAURANT.id };
 
@@ -27,9 +30,7 @@ function build(options: {
     .mockResolvedValue([]);
   const prisma = {
     restaurant: {
-      findMany: jest
-        .fn()
-        .mockResolvedValue([{ ...RESTAURANT, status: 'ACTIVE' }]),
+      findMany: jest.fn().mockResolvedValue([RESTAURANT]),
       findUnique: jest.fn().mockResolvedValue(RESTAURANT),
     },
     branch: { findMany: jest.fn().mockResolvedValue([BRANCH]) },
@@ -316,6 +317,131 @@ describe('PlatformStatementsService', () => {
 
     const sql = (prisma.$executeRaw.mock.calls[0][0] as Prisma.Sql).sql;
     expect(sql).toContain('DO NOTHING');
+  });
+
+  describe('restaurant selection', () => {
+    const OTHER = {
+      ...RESTAURANT,
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'Zeta',
+    };
+
+    it('lists an inactive restaurant that has activity in the period', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([{ ...RESTAURANT, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: RESTAURANT.id }]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0].restaurantStatus).toBe('INACTIVE');
+    });
+
+    it('lists an inactive restaurant that already has a statement without an activity query', async () => {
+      const { service, prisma } = build({ stored: [stored({})] });
+      prisma.restaurant.findMany.mockReset().mockResolvedValue([
+        {
+          ...RESTAURANT,
+          status: 'INACTIVE',
+          feeStatements: [{ id: 'st-1' }],
+        },
+      ]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(1);
+      expect(prisma.restaurant.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('hides an inactive restaurant with neither statement nor activity', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([{ ...RESTAURANT, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.list('2026-10');
+
+      expect(result.rows).toHaveLength(0);
+    });
+
+    it('shows the same restaurants in list and finalize', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([RESTAURANT, { ...OTHER, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: OTHER.id }])
+        .mockResolvedValueOnce([RESTAURANT, { ...OTHER, status: 'INACTIVE' }])
+        .mockResolvedValueOnce([{ id: OTHER.id }]);
+
+      const listed = await service.list('2020-01');
+      const finalized = await service.finalize('2020-01');
+
+      expect(listed.rows).toHaveLength(2);
+      expect(finalized.finalized + finalized.alreadyFrozen).toBe(2);
+    });
+
+    it('does not bill an active restaurant created after the period ended', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany
+        .mockReset()
+        .mockResolvedValueOnce([
+          { ...RESTAURANT, createdAt: new Date('2026-12-01T10:00:00.000Z') },
+        ])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.finalize('2026-01');
+
+      expect(result).toEqual({
+        period: '2026-01',
+        finalized: 0,
+        alreadyFrozen: 0,
+      });
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('keeps an active restaurant created before the period ended', async () => {
+      const { service, prisma } = build({});
+      prisma.restaurant.findMany.mockReset().mockResolvedValueOnce([
+        {
+          ...RESTAURANT,
+          createdAt: new Date('2026-01-31T10:00:00.000Z'),
+        },
+      ]);
+
+      const result = await service.finalize('2026-01');
+
+      expect(result.finalized).toBe(1);
+    });
+  });
+
+  describe('period validation', () => {
+    it('rejects future periods in list, detail and export', async () => {
+      const { service } = build({});
+      const next = service.currentPeriod(
+        new Date(Date.now() + 40 * 24 * 60 * 60 * 1000),
+      );
+
+      await expect(service.list(next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(service.detail(RESTAURANT.id, next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(service.exportCsv(next)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('accepts the current period', async () => {
+      const { service } = build({});
+
+      await expect(
+        service.list(service.currentPeriod()),
+      ).resolves.toMatchObject({ rows: expect.any(Array) });
+    });
   });
 
   describe('updateStatus', () => {
