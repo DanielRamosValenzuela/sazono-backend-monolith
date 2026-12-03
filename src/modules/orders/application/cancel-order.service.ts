@@ -5,22 +5,21 @@
   Injectable,
 } from '@nestjs/common';
 import {
-  BillItemStatus,
-  BillStatus,
   OrderItemStatus,
   OrderStatus,
   PaymentPolicy,
-  Prisma,
   Role,
   StationTicketStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { lockBill } from '../../billing/application/lock-bill';
-import { refreshBillDiscounts } from '../../billing/application/refresh-bill-discounts';
-import { computeBillTotals } from '../../billing/domain/tax-policy';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
+import {
+  refundRequiredBody,
+  voidOrderItemsFromBill,
+} from './void-order-items-from-bill';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   CancelOrderDto,
@@ -42,15 +41,6 @@ const IN_PRODUCTION_STATUSES: OrderStatus[] = [
   OrderStatus.PARTIALLY_READY,
   OrderStatus.READY,
 ];
-
-export const REFUND_REQUIRED_CODE = 'REFUND_REQUIRED';
-
-export const refundRequiredBody = (billId: string) => ({
-  message:
-    'Esta orden ya esta pagada y no se puede anular desde aqui. Si hay que devolver el dinero, un administrador o cajero puede reembolsar el pago desde el detalle de la cuenta (Reportes, Pagos); el reembolso no anula la orden, avisa a cocina.',
-  code: REFUND_REQUIRED_CODE,
-  billId,
-});
 
 @Injectable()
 export class CancelOrderService {
@@ -163,87 +153,7 @@ export class CancelOrderService {
 
       const orderItemIds = order.orderItems.map((item) => item.id);
 
-      const refundedLines = await tx.billItem.count({
-        where: {
-          billId: order.billId,
-          orderItemId: { in: orderItemIds },
-          refundedQuantity: { gt: 0 },
-        },
-      });
-
-      if (refundedLines > 0) {
-        throw new ConflictException({
-          message:
-            'La orden tiene productos reembolsados y no se puede anular.',
-          code: 'ORDER_HAS_REFUNDED_ITEMS',
-        });
-      }
-
-      await tx.billItem.updateMany({
-        where: {
-          billId: order.billId,
-          orderItemId: {
-            in: orderItemIds,
-          },
-          status: BillItemStatus.OPEN,
-        },
-        data: {
-          status: BillItemStatus.VOID,
-        },
-      });
-
-      const bill = await tx.bill.findUniqueOrThrow({
-        where: {
-          id: order.billId,
-        },
-      });
-
-      const openBillItems = await tx.billItem.findMany({
-        where: {
-          billId: order.billId,
-          status: BillItemStatus.OPEN,
-        },
-        select: {
-          totalPrice: true,
-        },
-      });
-
-      const subtotalAmount = openBillItems.reduce(
-        (total, item) => total.add(item.totalPrice),
-        new Prisma.Decimal(0),
-      );
-      const discountAmount = await refreshBillDiscounts(tx, bill.id);
-      const { taxAmount, totalAmount } = computeBillTotals(
-        subtotalAmount,
-        bill.tipAmount,
-        discountAmount,
-      );
-      const paidAmount = bill.totalAmount.sub(bill.remainingAmount);
-      const remainingAmount = totalAmount.sub(paidAmount);
-
-      if (remainingAmount.lt(0)) {
-        throw new ConflictException(refundRequiredBody(order.billId));
-      }
-
-      const status = paidAmount.lte(0)
-        ? BillStatus.OPEN
-        : remainingAmount.lte(0)
-          ? BillStatus.PAID
-          : BillStatus.PARTIALLY_PAID;
-
-      await tx.bill.update({
-        where: {
-          id: bill.id,
-        },
-        data: {
-          subtotalAmount,
-          discountAmount,
-          taxAmount,
-          totalAmount,
-          remainingAmount,
-          status,
-        },
-      });
+      await voidOrderItemsFromBill(tx, order.billId, orderItemIds);
 
       await voidStationTicketPrint(
         tx,
