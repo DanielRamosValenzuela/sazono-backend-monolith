@@ -18,24 +18,29 @@ const d = (value: number) => new Prisma.Decimal(value);
 
 describe('TerminalChargesService.create', () => {
   const chargeFindUniqueMock = jest.fn();
+  const chargeFindFirstMock = jest.fn();
   const chargeCreateMock = jest.fn();
   const billFindFirstMock = jest.fn();
   const billFindUniqueMock = jest.fn();
   const terminalFindFirstMock = jest.fn();
   const attemptFindFirstMock = jest.fn();
   const advanceLoadMock = jest.fn();
+  const transactionMock = jest.fn((callback: (client: unknown) => unknown) =>
+    callback(tx),
+  );
   const tx = {
     bill: { findUnique: billFindUniqueMock },
     paymentAttempt: { findFirst: attemptFindFirstMock },
     terminalCharge: { create: chargeCreateMock },
   };
   const prisma = {
-    terminalCharge: { findUnique: chargeFindUniqueMock },
+    terminalCharge: {
+      findUnique: chargeFindUniqueMock,
+      findFirst: chargeFindFirstMock,
+    },
     bill: { findFirst: billFindFirstMock },
     cardTerminal: { findFirst: terminalFindFirstMock },
-    $transaction: jest.fn((callback: (client: unknown) => unknown) =>
-      callback(tx),
-    ),
+    $transaction: transactionMock,
   } as unknown as PrismaService;
   const branchAccess = {
     ensureAccess: jest
@@ -156,6 +161,155 @@ describe('TerminalChargesService.create', () => {
     });
     expect(chargeCreateMock).not.toHaveBeenCalled();
   });
+
+  describe('when the active charge unique index rejects the insert', () => {
+    const uniqueViolation = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+
+    beforeEach(() => {
+      transactionMock.mockImplementationOnce(() =>
+        Promise.reject(uniqueViolation()),
+      );
+    });
+
+    it('reports BILL_HAS_ACTIVE_CHARGE with the charge to resume when the bill already has one, even on the same terminal', async () => {
+      chargeFindFirstMock.mockResolvedValueOnce({ id: 'charge-9' });
+
+      await expect(run()).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'BILL_HAS_ACTIVE_CHARGE', chargeId: 'charge-9' },
+      });
+
+      expect(chargeFindFirstMock).toHaveBeenCalledTimes(1);
+      expect(chargeFindFirstMock).toHaveBeenCalledWith({
+        where: { billId: 'bill-1', status: { in: expect.any(Array) } },
+        select: { id: true },
+      });
+    });
+
+    it('reports TERMINAL_BUSY when only the terminal is occupied by another bill', async () => {
+      chargeFindFirstMock
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'charge-8' });
+
+      await expect(run()).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'TERMINAL_BUSY' },
+      });
+
+      expect(chargeFindFirstMock).toHaveBeenLastCalledWith({
+        where: { terminalId: 'terminal-1', status: { in: expect.any(Array) } },
+        select: { id: true },
+      });
+    });
+  });
+});
+
+describe('TerminalChargesService.cancel', () => {
+  const chargeFindFirstMock = jest.fn();
+  const advanceAdvanceMock = jest.fn();
+  const advanceTransitionMock = jest.fn();
+  const ensureAccessMock = jest.fn();
+  const portCancelMock = jest.fn();
+  const auditRecordMock = jest.fn();
+  const prisma = {
+    terminalCharge: { findFirst: chargeFindFirstMock },
+  } as unknown as PrismaService;
+
+  const service = new TerminalChargesService(
+    prisma,
+    { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
+    { record: auditRecordMock } as unknown as AuditService,
+    {
+      get: jest.fn().mockReturnValue({ cancel: portCancelMock }),
+    } as unknown as CardTerminalRegistry,
+    {
+      advance: advanceAdvanceMock,
+      transition: advanceTransitionMock,
+    } as unknown as AdvanceTerminalChargeService,
+    { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {} as unknown as ApprovalPinService,
+  );
+
+  const charge = {
+    id: 'charge-1',
+    status: 'SENT',
+    requestedByStaffId: 'cashier-1',
+    terminal: {
+      adapter: 'SIMULATED',
+      name: 'Terminal 1',
+      config: null,
+      externalId: null,
+      branch: { restaurantId: 'restaurant-1' },
+    },
+    amount: d(5000),
+    tipAmount: d(0),
+    currency: 'CLP',
+    createdAt: new Date('2026-12-01T12:00:00.000Z'),
+  };
+  const run = () =>
+    service.cancel({ sub: 'user-1' } as JwtPayload, 'branch-1', 'charge-1');
+  const accessAs = (staffUserId: string, ...roles: Role[]) =>
+    ensureAccessMock.mockResolvedValue({
+      staffUserId,
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles,
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    chargeFindFirstMock.mockResolvedValue(charge);
+    advanceAdvanceMock.mockResolvedValue(charge);
+    advanceTransitionMock.mockResolvedValue(true);
+    portCancelMock.mockResolvedValue({ cancelled: true });
+    auditRecordMock.mockResolvedValue(undefined);
+  });
+
+  it('does not let a waiter cancel a charge another person started', async () => {
+    accessAs('waiter-1', Role.WAITER);
+
+    await expect(run()).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'TERMINAL_CANCEL_FORBIDDEN' },
+    });
+
+    expect(advanceAdvanceMock).not.toHaveBeenCalled();
+    expect(portCancelMock).not.toHaveBeenCalled();
+    expect(advanceTransitionMock).not.toHaveBeenCalled();
+  });
+
+  it('lets a waiter cancel the charge they started themselves', async () => {
+    accessAs('waiter-1', Role.WAITER);
+    chargeFindFirstMock.mockResolvedValue({
+      ...charge,
+      requestedByStaffId: 'waiter-1',
+    });
+
+    await run();
+
+    expect(portCancelMock).toHaveBeenCalledTimes(1);
+    expect(advanceTransitionMock).toHaveBeenCalledWith(
+      'charge-1',
+      expect.any(Array),
+      expect.objectContaining({ resolvedByStaffId: 'waiter-1' }),
+    );
+  });
+
+  it.each([Role.CASHIER, Role.SUPERVISOR, Role.ADMIN])(
+    'lets a %s cancel a charge started by someone else',
+    async (role) => {
+      accessAs('other-1', role);
+
+      await run();
+
+      expect(portCancelMock).toHaveBeenCalledTimes(1);
+      expect(advanceTransitionMock).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('TerminalChargesService.resolve', () => {

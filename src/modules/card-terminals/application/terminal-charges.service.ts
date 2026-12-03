@@ -222,7 +222,7 @@ export class TerminalChargesService {
         return this.refresh(raced.id);
       }
 
-      throw await this.busyError(terminal.id);
+      throw await this.busyError(bill.id, terminal.id);
     }
 
     const pending = await this.advance.load(created.id);
@@ -319,7 +319,18 @@ export class TerminalChargesService {
       branchId,
       TERMINAL_USE_ROLES,
     );
-    await this.requireCharge(branchId, chargeId);
+    const requested = await this.requireCharge(branchId, chargeId);
+
+    if (
+      requested.requestedByStaffId !== context.staffUserId &&
+      !context.roles.some((role) => STAFF_ROLES.includes(role))
+    ) {
+      throw new ForbiddenException({
+        message:
+          'Solo caja, supervisor o admin puede cancelar un cobro que inició otra persona.',
+        code: 'TERMINAL_CANCEL_FORBIDDEN',
+      });
+    }
 
     const current = await this.advance.advance(chargeId);
 
@@ -595,7 +606,23 @@ export class TerminalChargesService {
     }
   }
 
-  private async busyError(terminalId: string): Promise<ConflictException> {
+  private async busyError(
+    billId: string,
+    terminalId: string,
+  ): Promise<ConflictException> {
+    const onBill = await this.prisma.terminalCharge.findFirst({
+      where: { billId, status: { in: ACTIVE_CHARGE_STATUSES } },
+      select: { id: true },
+    });
+
+    if (onBill) {
+      return new ConflictException({
+        message: 'La cuenta ya tiene un cobro con terminal en curso.',
+        code: 'BILL_HAS_ACTIVE_CHARGE',
+        chargeId: onBill.id,
+      });
+    }
+
     const onTerminal = await this.prisma.terminalCharge.findFirst({
       where: { terminalId, status: { in: ACTIVE_CHARGE_STATUSES } },
       select: { id: true },
