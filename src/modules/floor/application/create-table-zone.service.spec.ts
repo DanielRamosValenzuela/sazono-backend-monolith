@@ -7,9 +7,11 @@ import { LoginProfileType } from '../../auth/dto/login.dto';
 
 describe('CreateTableZoneService', () => {
   const createMock = jest.fn();
+  const findFirstMock = jest.fn();
   const prisma = {
     tableZone: {
       create: createMock,
+      findFirst: findFirstMock,
     },
   } as unknown as PrismaService;
 
@@ -35,6 +37,7 @@ describe('CreateTableZoneService', () => {
       branchId: 'branch-1',
       roles: [Role.ADMIN],
     });
+    findFirstMock.mockResolvedValue(null);
     service = new CreateTableZoneService(prisma, branchAccessService);
   });
 
@@ -73,5 +76,21 @@ describe('CreateTableZoneService', () => {
         name: 'Terraza',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects a case variant of an existing zone before inserting', async () => {
+    findFirstMock.mockResolvedValue({ id: 'zone-1' });
+
+    await expect(
+      service.execute(authUser, { branchId: 'branch-1', name: 'terraza' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        branchId: 'branch-1',
+        name: { equals: 'terraza', mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    expect(createMock).not.toHaveBeenCalled();
   });
 });
