@@ -69,7 +69,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Genera la URL de autorizacion OAuth de Mercado Pago para el restaurante autenticado. Requiere rol ADMIN.',
+      'Genera la URL de autorizacion OAuth de Mercado Pago para el restaurante autenticado. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   startMercadoPagoConnection(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -104,7 +104,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Retorna el estado de la cuenta de Mercado Pago del restaurante autenticado, sin exponer tokens.',
+      'Retorna el estado de la cuenta de Mercado Pago del restaurante autenticado, sin exponer tokens. Requiere rol ADMIN, SUPERVISOR o CASHIER; solo ADMIN ve los identificadores de la cuenta.',
   })
   getMercadoPagoStatus(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -119,7 +119,7 @@ export class PaymentAccountsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary:
-      'Desconecta la cuenta de Mercado Pago del restaurante autenticado. Requiere rol ADMIN.',
+      'Desconecta la cuenta de Mercado Pago del restaurante autenticado. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   disconnectMercadoPago(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -133,7 +133,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Pausa una pasarela CONNECTED sin desconectarla (no se ofrece a los clientes hasta reanudarla). Requiere rol ADMIN.',
+      'Pausa una pasarela CONNECTED sin desconectarla (no se ofrece a los clientes hasta reanudarla). Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   pausePaymentAccount(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -149,7 +149,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Reanuda una pasarela PAUSED, volviendola a ofrecer a los clientes. Requiere rol ADMIN.',
+      'Reanuda una pasarela PAUSED, volviendola a ofrecer a los clientes. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   resumePaymentAccount(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -165,7 +165,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Sube la prioridad de esta pasarela por encima de las demas del restaurante. Requiere rol ADMIN.',
+      'Sube la prioridad de esta pasarela por encima de las demas del restaurante. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   setPreferredPaymentAccount(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -181,7 +181,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Conecta manualmente la cuenta Transbank Webpay Mall del restaurante autenticado con su childCommerceCode. Requiere rol ADMIN.',
+      'Conecta manualmente la cuenta Transbank Webpay Mall del restaurante autenticado con su childCommerceCode. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   connectTransbankAccount(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -196,7 +196,7 @@ export class PaymentAccountsController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Retorna el estado de la cuenta Transbank del restaurante autenticado, sin exponer la llave de plataforma.',
+      'Retorna el estado de la cuenta Transbank del restaurante autenticado, sin exponer la llave de plataforma. Requiere rol ADMIN, SUPERVISOR o CASHIER; solo ADMIN ve los identificadores de la cuenta.',
   })
   getTransbankStatus(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -211,7 +211,7 @@ export class PaymentAccountsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary:
-      'Desconecta la cuenta Transbank del restaurante autenticado. Requiere rol ADMIN.',
+      'Desconecta la cuenta Transbank del restaurante autenticado. Requiere ser ADMIN de todas las sucursales del restaurante.',
   })
   disconnectTransbankAccount(
     @CurrentAuthUser() authUser: JwtPayload,

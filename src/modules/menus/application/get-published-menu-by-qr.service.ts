@@ -6,6 +6,7 @@ import {
   TranslationEntityType,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
 import { keepReachableCategories } from './menu-category-tree';
 import { groupTranslationsByEntity, mapMenuDetail } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
@@ -22,6 +23,7 @@ export class GetPublishedMenuByQrService {
       include: {
         branch: {
           include: {
+            restaurant: { select: { status: true } },
             settings: {
               include: {
                 defaultMenu: true,
@@ -32,7 +34,12 @@ export class GetPublishedMenuByQrService {
       },
     });
 
-    if (!table || table.isVirtual || table.status === TableStatus.DISABLED) {
+    if (
+      !table ||
+      table.isVirtual ||
+      table.status === TableStatus.DISABLED ||
+      !isQrBranchAvailable(table.branch)
+    ) {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 

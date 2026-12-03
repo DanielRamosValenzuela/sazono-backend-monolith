@@ -15,16 +15,16 @@ export class ListBranchesService {
   async execute(authUser: JwtPayload): Promise<BranchResponseDto[]> {
     const context = await this.branchAccessService.getStaffContext(authUser);
 
-    const isRestaurantAdmin = context.adminBranchIds.size > 0;
+    const seesAllBranches = context.isRestaurantOwner;
 
-    if (!isRestaurantAdmin && context.memberBranchIds.size === 0) {
+    if (!seesAllBranches && context.memberBranchIds.size === 0) {
       return [];
     }
 
     const branches = await this.prisma.branch.findMany({
       where: {
         restaurantId: context.restaurantId,
-        ...(isRestaurantAdmin
+        ...(seesAllBranches
           ? {}
           : {
               id: {

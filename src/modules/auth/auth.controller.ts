@@ -7,6 +7,7 @@ import {
   AuthResponseDto,
   AuthenticatedProfileDto,
 } from './dto/auth-response.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { PinLoginDto, SetPinDto } from './dto/pin.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -20,6 +21,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Autentica una identidad base y resuelve el perfil operativo.',
   })
@@ -45,12 +47,28 @@ export class AuthController {
     return this.authService.getCurrentUser(user);
   }
 
-  @Post('pin/set')
+  @Post('password/change')
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Configura (o reemplaza) el PIN de desbloqueo rapido del staff autenticado.',
+      'Cambia la contraseña de la identidad autenticada y cierra sus otras sesiones.',
+  })
+  changePassword(
+    @CurrentAuthUser() user: JwtPayload,
+    @Body() dto: ChangePasswordDto,
+  ): Promise<AuthResponseDto> {
+    return this.authService.changePassword(user, dto);
+  }
+
+  @Post('pin/set')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Configura el PIN del staff autenticado. Reemplazar un PIN existente exige currentPassword, salvo justo después de iniciar sesión con contraseña.',
   })
   setPin(
     @CurrentAuthUser() user: JwtPayload,

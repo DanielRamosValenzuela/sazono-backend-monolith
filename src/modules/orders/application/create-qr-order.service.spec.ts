@@ -1,8 +1,10 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  BranchStatus,
   OrderStatus,
   PaymentPolicy,
   Prisma,
+  RestaurantStatus,
   TableSessionOpenedBySource,
   TableStatus,
 } from '@prisma/client';
@@ -49,6 +51,8 @@ describe('CreateQrOrderService', () => {
       branchId: 'branch-1',
       status: TableStatus.AVAILABLE,
       branch: {
+        status: BranchStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
           qrOrderingEnabled: true,
         },
@@ -152,6 +156,8 @@ describe('CreateQrOrderService', () => {
       branchId: 'branch-1',
       status: TableStatus.AVAILABLE,
       branch: {
+        status: BranchStatus.ACTIVE,
+        restaurant: { status: RestaurantStatus.ACTIVE },
         settings: {
           qrOrderingEnabled: false,
         },
@@ -174,4 +180,32 @@ describe('CreateQrOrderService', () => {
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it.each([
+    ['an inactive branch', BranchStatus.INACTIVE, RestaurantStatus.ACTIVE],
+    ['an inactive restaurant', BranchStatus.ACTIVE, RestaurantStatus.INACTIVE],
+  ])(
+    'rejects QR orders for %s without resolving items',
+    async (_label, branchStatus, restaurantStatus) => {
+      tableFindUniqueMock.mockResolvedValue({
+        id: 'table-1',
+        branchId: 'branch-1',
+        status: TableStatus.AVAILABLE,
+        isVirtual: false,
+        branch: {
+          status: branchStatus,
+          restaurant: { status: restaurantStatus },
+          settings: { qrOrderingEnabled: true },
+        },
+      });
+
+      await expect(
+        service.execute('qr-token-1', {
+          items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    },
+  );
 });

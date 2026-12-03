@@ -1,4 +1,5 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { BootstrapRestaurantService } from './bootstrap-restaurant.service';
@@ -12,11 +13,11 @@ describe('BootstrapRestaurantService', () => {
   } as unknown as AuthProvider;
 
   const transactionMock = jest.fn();
-  const restaurantFindUniqueMock = jest.fn().mockResolvedValue(null);
+  const restaurantFindManyMock = jest.fn().mockResolvedValue([]);
   const prisma = {
     $transaction: transactionMock,
     restaurant: {
-      findUnique: restaurantFindUniqueMock,
+      findMany: restaurantFindManyMock,
     },
   } as unknown as PrismaService;
 
@@ -40,6 +41,7 @@ describe('BootstrapRestaurantService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    restaurantFindManyMock.mockResolvedValue([]);
     service = new BootstrapRestaurantService(prisma, authProvider);
   });
 
@@ -106,5 +108,98 @@ describe('BootstrapRestaurantService', () => {
 
     await expect(service.execute(dto)).rejects.toBe(dbError);
     expect(deleteUserMock).toHaveBeenCalledWith('auth-1');
+  });
+
+  describe('slug generation and races', () => {
+    const arrangeCreate = (slugCapture: { slug?: string }) => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-1',
+        email: dto.admin.email,
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            restaurant: {
+              create: jest
+                .fn()
+                .mockImplementation(
+                  ({ data }: { data: { slug: string; name: string } }) => {
+                    slugCapture.slug = data.slug;
+                    return Promise.resolve({ id: 'restaurant-1', ...data });
+                  },
+                ),
+            },
+            staffUser: {
+              create: jest.fn().mockResolvedValue({
+                id: 'staff-1',
+                firstName: dto.admin.firstName,
+                lastName: dto.admin.lastName,
+              }),
+            },
+          }),
+      );
+    };
+
+    it('picks the first free suffix with a single slug query', async () => {
+      const captured: { slug?: string } = {};
+      arrangeCreate(captured);
+      restaurantFindManyMock.mockResolvedValue([
+        { slug: 'belifest' },
+        { slug: 'belifest-2' },
+        { slug: 'belifest-3' },
+        { slug: 'belifest-cafe' },
+      ]);
+
+      await service.execute(dto);
+
+      expect(captured.slug).toBe('belifest-4');
+      expect(restaurantFindManyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the plain slug when it is free', async () => {
+      const captured: { slug?: string } = {};
+      arrangeCreate(captured);
+      restaurantFindManyMock.mockResolvedValue([{ slug: 'belifest-cafe' }]);
+
+      await service.execute(dto);
+
+      expect(captured.slug).toBe('belifest');
+    });
+
+    it('answers 409 and removes the identity when the slug loses a unique race', async () => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-1',
+        email: dto.admin.email,
+      });
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('duplicate', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+
+      await expect(service.execute(dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(deleteUserMock).toHaveBeenCalledTimes(1);
+      expect(deleteUserMock).toHaveBeenCalledWith('auth-1');
+    });
+
+    it('does not let a failing rollback hide the original error', async () => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-1',
+        email: dto.admin.email,
+      });
+      const dbError = new Error('db down');
+      transactionMock.mockRejectedValue(dbError);
+      deleteUserMock.mockRejectedValue(new Error('supabase down'));
+      const logSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(service.execute(dto)).rejects.toBe(dbError);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      logSpy.mockRestore();
+    });
   });
 });

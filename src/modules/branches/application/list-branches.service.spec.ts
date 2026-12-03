@@ -84,12 +84,14 @@ describe('ListBranchesService', () => {
     service = new ListBranchesService(prisma, branchAccessService);
   });
 
-  it('returns every restaurant branch when the caller is admin of at least one branch', async () => {
+  it('returns every restaurant branch when the caller owns the restaurant', async () => {
     getStaffContextMock.mockResolvedValue({
       staffUserId: 'staff-1',
       restaurantId: 'restaurant-1',
-      memberBranchIds: new Set(['branch-1']),
-      adminBranchIds: new Set(['branch-1']),
+      memberBranchIds: new Set(['branch-1', 'branch-2']),
+      adminBranchIds: new Set(['branch-1', 'branch-2']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     branchFindManyMock.mockResolvedValue([
       buildBranch(),
@@ -162,6 +164,8 @@ describe('ListBranchesService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-2']),
       adminBranchIds: new Set(),
+      roles: new Set(['WAITER']),
+      isRestaurantOwner: false,
     });
     branchFindManyMock.mockResolvedValue([
       buildBranch({ id: 'branch-2', name: 'Las Condes' }),
@@ -183,12 +187,39 @@ describe('ListBranchesService', () => {
     expect(result[0].branchId).toBe('branch-2');
   });
 
+  it('limits an ADMIN of only some branches to the branches where they have a role', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1']),
+      adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: false,
+    });
+    branchFindManyMock.mockResolvedValue([buildBranch()]);
+
+    await service.execute(authUser);
+
+    expect(branchFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          restaurantId: 'restaurant-1',
+          id: {
+            in: ['branch-1'],
+          },
+        },
+      }),
+    );
+  });
+
   it('returns an empty list when the caller has no active branch roles', async () => {
     getStaffContextMock.mockResolvedValue({
       staffUserId: 'staff-1',
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(),
       adminBranchIds: new Set(),
+      roles: new Set(),
+      isRestaurantOwner: false,
     });
 
     const result = await service.execute(authUser);

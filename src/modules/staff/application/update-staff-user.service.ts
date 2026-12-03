@@ -21,10 +21,22 @@ import type {
   StaffUserResponseDto,
   UpdateStaffUserDto,
 } from '../presentation/http/dto/staff.dto';
+import {
+  assertNoAdminRoleOutOfScope,
+  assertStaffEntirelyInScope,
+  assertStaffVisibleToAdmin,
+  keepRolesInScope,
+} from './staff-management-scope';
 
 type BranchRoleAssignment = {
   branchId: string;
   role: Role;
+};
+
+type UpdateContext = {
+  staffUserId: string;
+  restaurantId: string;
+  adminBranchIds: Set<string>;
 };
 
 @Injectable()
@@ -61,7 +73,51 @@ export class UpdateStaffUserService {
       );
     }
 
-    const targetStaffUser = await this.prisma.staffUser.findFirst({
+    const uniqueAssignments = dto.branchRoles
+      ? this.getUniqueAssignments(dto.branchRoles)
+      : undefined;
+
+    const updatedStaffUser = await this.prisma.$transaction((tx) =>
+      this.applyUpdate(tx, context, staffUserId, dto, uniqueAssignments),
+    );
+
+    await this.branchAccessService.invalidateStaff(updatedStaffUser.id);
+
+    const identity = await this.authProvider.getUserById(
+      updatedStaffUser.authUserId,
+    );
+
+    return {
+      staffUserId: updatedStaffUser.id,
+      authUserId: updatedStaffUser.authUserId,
+      restaurantId: updatedStaffUser.restaurantId,
+      email: identity?.email ?? null,
+      firstName: updatedStaffUser.firstName,
+      lastName: updatedStaffUser.lastName,
+      status: updatedStaffUser.status,
+      branchRoles: keepRolesInScope(
+        context.adminBranchIds,
+        updatedStaffUser.branchRoles,
+      ).map((branchRole) => ({
+        branchId: branchRole.branchId,
+        branchName: branchRole.branch.name,
+        role: branchRole.role,
+      })),
+    };
+  }
+
+  private async applyUpdate(
+    tx: Prisma.TransactionClient,
+    context: UpdateContext,
+    staffUserId: string,
+    dto: UpdateStaffUserDto,
+    uniqueAssignments: BranchRoleAssignment[] | undefined,
+  ) {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`staff-admin:${context.restaurantId}`}))`,
+    );
+
+    const targetStaffUser = await tx.staffUser.findFirst({
       where: {
         id: staffUserId,
         restaurantId: context.restaurantId,
@@ -85,7 +141,26 @@ export class UpdateStaffUserService {
       );
     }
 
+    assertStaffVisibleToAdmin(
+      context.adminBranchIds,
+      targetStaffUser.branchRoles,
+    );
+
     const isSelf = targetStaffUser.id === context.staffUserId;
+
+    if (!isSelf) {
+      assertNoAdminRoleOutOfScope(
+        context.adminBranchIds,
+        targetStaffUser.branchRoles,
+      );
+    }
+
+    if (dto.status !== undefined && dto.status !== targetStaffUser.status) {
+      assertStaffEntirelyInScope(
+        context.adminBranchIds,
+        targetStaffUser.branchRoles,
+      );
+    }
 
     if (isSelf && dto.status === StaffUserStatus.DISABLED) {
       throw new BadRequestException(
@@ -93,16 +168,19 @@ export class UpdateStaffUserService {
       );
     }
 
-    const uniqueAssignments = dto.branchRoles
-      ? this.getUniqueAssignments(dto.branchRoles)
+    const keptOutOfScopeRoles = targetStaffUser.branchRoles.filter(
+      (branchRole) => !context.adminBranchIds.has(branchRole.branchId),
+    );
+    const nextRoles = uniqueAssignments
+      ? [...keptOutOfScopeRoles, ...uniqueAssignments]
       : undefined;
 
-    if (uniqueAssignments) {
-      await this.assertAssignableBranches(context, uniqueAssignments);
+    if (uniqueAssignments && nextRoles) {
+      await this.assertAssignableBranches(tx, context, uniqueAssignments);
 
       if (
         isSelf &&
-        !uniqueAssignments.some((assignment) => assignment.role === Role.ADMIN)
+        !nextRoles.some((assignment) => assignment.role === Role.ADMIN)
       ) {
         throw new BadRequestException(
           'No puedes quitarte tu ultimo rol ADMIN.',
@@ -111,113 +189,127 @@ export class UpdateStaffUserService {
     }
 
     await this.assertRestaurantKeepsActiveAdmin(
+      tx,
       context.restaurantId,
       targetStaffUser,
       dto,
-      uniqueAssignments,
+      nextRoles,
     );
 
-    const updatedStaffUser = await this.prisma.$transaction(async (tx) => {
-      const data: Prisma.StaffUserUpdateInput = {};
+    const data: Prisma.StaffUserUpdateInput = {};
 
-      if (dto.firstName !== undefined) {
-        data.firstName = dto.firstName;
-      }
+    if (dto.firstName !== undefined) {
+      data.firstName = dto.firstName;
+    }
 
-      if (dto.lastName !== undefined) {
-        data.lastName = dto.lastName;
-      }
+    if (dto.lastName !== undefined) {
+      data.lastName = dto.lastName;
+    }
 
-      if (dto.status !== undefined) {
-        data.status = dto.status;
-      }
+    if (dto.status !== undefined) {
+      data.status = dto.status;
+    }
 
-      if (Object.keys(data).length > 0) {
-        await tx.staffUser.update({
-          where: {
-            id: targetStaffUser.id,
-          },
-          data,
-        });
-      }
-
-      if (uniqueAssignments) {
-        await tx.staffUserBranchRole.updateMany({
-          where: {
-            staffUserId: targetStaffUser.id,
-          },
-          data: {
-            status: BranchRoleStatus.INACTIVE,
-          },
-        });
-
-        for (const assignment of uniqueAssignments) {
-          await tx.staffUserBranchRole.upsert({
-            where: {
-              staffUserId_branchId_role: {
-                staffUserId: targetStaffUser.id,
-                branchId: assignment.branchId,
-                role: assignment.role,
-              },
-            },
-            update: {
-              status: BranchRoleStatus.ACTIVE,
-            },
-            create: {
-              staffUserId: targetStaffUser.id,
-              branchId: assignment.branchId,
-              role: assignment.role,
-              status: BranchRoleStatus.ACTIVE,
-            },
-          });
-        }
-      }
-
-      return tx.staffUser.findUniqueOrThrow({
+    if (Object.keys(data).length > 0) {
+      await tx.staffUser.update({
         where: {
           id: targetStaffUser.id,
         },
-        include: {
-          branchRoles: {
-            where: {
-              status: BranchRoleStatus.ACTIVE,
-            },
-            include: {
-              branch: {
-                select: {
-                  id: true,
-                  name: true,
-                },
+        data,
+      });
+    }
+
+    if (dto.status === StaffUserStatus.DISABLED) {
+      await tx.staffDeviceToken.deleteMany({
+        where: { staffUserId: targetStaffUser.id },
+      });
+    }
+
+    if (uniqueAssignments) {
+      await this.replaceAdministeredRoles(
+        tx,
+        context,
+        targetStaffUser,
+        uniqueAssignments,
+      );
+    }
+
+    return tx.staffUser.findUniqueOrThrow({
+      where: {
+        id: targetStaffUser.id,
+      },
+      include: {
+        branchRoles: {
+          where: {
+            status: BranchRoleStatus.ACTIVE,
+          },
+          include: {
+            branch: {
+              select: {
+                id: true,
+                name: true,
               },
             },
           },
         },
-      });
+      },
+    });
+  }
+
+  private async replaceAdministeredRoles(
+    tx: Prisma.TransactionClient,
+    context: UpdateContext,
+    targetStaffUser: { id: string; branchRoles: BranchRoleAssignment[] },
+    assignments: BranchRoleAssignment[],
+  ): Promise<void> {
+    await tx.staffUserBranchRole.updateMany({
+      where: {
+        staffUserId: targetStaffUser.id,
+        branchId: {
+          in: [...context.adminBranchIds],
+        },
+        status: BranchRoleStatus.ACTIVE,
+        NOT: assignments.map(({ branchId, role }) => ({ branchId, role })),
+      },
+      data: {
+        status: BranchRoleStatus.INACTIVE,
+      },
     });
 
-    await this.branchAccessService.invalidateStaff(targetStaffUser.id);
-
-    const identity = await this.authProvider.getUserById(
-      updatedStaffUser.authUserId,
+    const alreadyActive = new Set(
+      targetStaffUser.branchRoles.map(
+        (branchRole) => `${branchRole.branchId}:${branchRole.role}`,
+      ),
     );
 
-    return {
-      staffUserId: updatedStaffUser.id,
-      authUserId: updatedStaffUser.authUserId,
-      restaurantId: updatedStaffUser.restaurantId,
-      email: identity?.email ?? null,
-      firstName: updatedStaffUser.firstName,
-      lastName: updatedStaffUser.lastName,
-      status: updatedStaffUser.status,
-      branchRoles: updatedStaffUser.branchRoles.map((branchRole) => ({
-        branchId: branchRole.branchId,
-        branchName: branchRole.branch.name,
-        role: branchRole.role,
-      })),
-    };
+    for (const assignment of assignments) {
+      if (alreadyActive.has(`${assignment.branchId}:${assignment.role}`)) {
+        continue;
+      }
+
+      await tx.staffUserBranchRole.upsert({
+        where: {
+          staffUserId_branchId_role: {
+            staffUserId: targetStaffUser.id,
+            branchId: assignment.branchId,
+            role: assignment.role,
+          },
+        },
+        update: {
+          status: BranchRoleStatus.ACTIVE,
+        },
+        create: {
+          staffUserId: targetStaffUser.id,
+          branchId: assignment.branchId,
+          role: assignment.role,
+          status: BranchRoleStatus.ACTIVE,
+        },
+      });
+    }
   }
 
   private async assertAssignableBranches(
+    tx: Prisma.TransactionClient,
     context: { restaurantId: string; adminBranchIds: Set<string> },
     assignments: BranchRoleAssignment[],
   ): Promise<void> {
@@ -233,7 +325,7 @@ export class UpdateStaffUserService {
       }
     }
 
-    const branches = await this.prisma.branch.findMany({
+    const branches = await tx.branch.findMany({
       where: {
         id: {
           in: branchIds,
@@ -253,6 +345,7 @@ export class UpdateStaffUserService {
   }
 
   private async assertRestaurantKeepsActiveAdmin(
+    tx: Prisma.TransactionClient,
     restaurantId: string,
     targetStaffUser: {
       id: string;
@@ -260,9 +353,9 @@ export class UpdateStaffUserService {
       branchRoles: BranchRoleAssignment[];
     },
     dto: UpdateStaffUserDto,
-    uniqueAssignments: BranchRoleAssignment[] | undefined,
+    replacementRoles: BranchRoleAssignment[] | undefined,
   ): Promise<void> {
-    const otherActiveAdmins = await this.prisma.staffUser.count({
+    const otherActiveAdmins = await tx.staffUser.count({
       where: {
         restaurantId,
         id: {
@@ -283,10 +376,10 @@ export class UpdateStaffUserService {
     }
 
     const nextStatus = dto.status ?? targetStaffUser.status;
-    const nextRoles = uniqueAssignments ?? targetStaffUser.branchRoles;
+    const finalRoles = replacementRoles ?? targetStaffUser.branchRoles;
     const remainsActiveAdmin =
       nextStatus === StaffUserStatus.ACTIVE &&
-      nextRoles.some((branchRole) => branchRole.role === Role.ADMIN);
+      finalRoles.some((branchRole) => branchRole.role === Role.ADMIN);
 
     if (!remainsActiveAdmin) {
       throw new ConflictException(

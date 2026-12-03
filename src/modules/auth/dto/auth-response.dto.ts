@@ -1,4 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { BranchStatus } from '@prisma/client';
 import { LoginProfileType } from './login.dto';
 
 export class StaffBranchRoleDto {
@@ -10,6 +11,9 @@ export class StaffBranchRoleDto {
 
   @ApiProperty()
   role!: string;
+
+  @ApiProperty({ enum: BranchStatus, enumName: 'BranchStatus' })
+  branchStatus!: BranchStatus;
 }
 
 export class AuthenticatedProfileDto {
@@ -36,6 +40,17 @@ export class AuthenticatedProfileDto {
 
   @ApiProperty({ type: [StaffBranchRoleDto] })
   branchRoles!: StaffBranchRoleDto[];
+
+  @ApiPropertyOptional({
+    description: 'Solo perfiles staff: indica si ya configuró un PIN.',
+  })
+  hasPin?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Solo perfiles staff: true cuando es ADMIN de todas las sucursales del restaurante (puede gestionar pasarelas de pago y crear sucursales).',
+  })
+  isRestaurantOwner?: boolean;
 }
 
 export class AuthResponseDto {

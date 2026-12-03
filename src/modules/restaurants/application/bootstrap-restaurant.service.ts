@@ -1,6 +1,8 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { slugify } from '../../../common/slug/slugify';
+import { isDuplicateEmailError } from '../../auth/application/auth-provider-errors';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type {
   AuthenticatedIdentity,
@@ -12,32 +14,10 @@ import {
   BootstrapRestaurantResponseDto,
 } from '../presentation/http/dto/bootstrap-restaurant.dto';
 
-function isDuplicateEmailError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    return false;
-  }
-
-  const candidate = error as {
-    status?: number;
-    code?: string;
-    message?: string;
-  };
-  if (candidate.code === 'email_exists') {
-    return true;
-  }
-  if (candidate.status === 422 || candidate.status === 400) {
-    const message = candidate.message?.toLowerCase() ?? '';
-    return (
-      message.includes('already registered') ||
-      message.includes('already exists') ||
-      message.includes('already been registered')
-    );
-  }
-  return false;
-}
-
 @Injectable()
 export class BootstrapRestaurantService {
+  private readonly logger = new Logger(BootstrapRestaurantService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(AUTH_PROVIDER)
@@ -111,22 +91,42 @@ export class BootstrapRestaurantService {
         },
       };
     } catch (error) {
-      await this.authProvider.deleteUser(authIdentity.authUserId);
+      try {
+        await this.authProvider.deleteUser(authIdentity.authUserId);
+      } catch (cause) {
+        this.logger.error(
+          `No se pudo revertir la identidad ${authIdentity.authUserId}: ${String(cause)}`,
+        );
+      }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'Ya existe un restaurante con un nombre parecido. Inténtalo de nuevo.',
+        );
+      }
+
       throw error;
     }
   }
 
   private async generateUniqueSlug(name: string): Promise<string> {
     const base = slugify(name) || 'restaurante';
+    const taken = new Set(
+      (
+        await this.prisma.restaurant.findMany({
+          where: { slug: { startsWith: base } },
+          select: { slug: true },
+        })
+      ).map((restaurant) => restaurant.slug),
+    );
+
     let candidate = base;
     let suffix = 2;
 
-    while (
-      await this.prisma.restaurant.findUnique({
-        where: { slug: candidate },
-        select: { id: true },
-      })
-    ) {
+    while (taken.has(candidate)) {
       candidate = `${base}-${suffix}`;
       suffix += 1;
     }

@@ -1,13 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import {
-  ForbiddenException,
-  Injectable,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { assertRestaurantOwner } from '../../../common/branch-access/restaurant-owner';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { MercadoPagoConfigService } from '../infrastructure/mercado-pago/mercado-pago-config.service';
 import { MercadoPagoOAuthClient } from '../infrastructure/mercado-pago/mercado-pago-oauth.client';
@@ -39,11 +36,7 @@ export class StartPaymentAccountConnectionService {
 
     const context = await this.branchAccessService.getStaffContext(authUser);
 
-    if (context.adminBranchIds.size === 0) {
-      throw new ForbiddenException(
-        'Debes tener al menos un rol ADMIN para conectar una pasarela de pago.',
-      );
-    }
+    assertRestaurantOwner(context, 'conectar una pasarela de pago');
 
     const state = randomUUID();
     let codeVerifier: string | undefined;

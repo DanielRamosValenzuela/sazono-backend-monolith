@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { PaymentGatewayProvider } from '@prisma/client';
+import { PaymentGatewayProvider, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { mapPaymentAccountToStatusResponse } from './payment-account-mapper';
+import {
+  assertCanReadPaymentAccountStatus,
+  mapPaymentAccountToStatusResponse,
+} from './payment-account-mapper';
 import type { PaymentAccountStatusResponseDto } from '../presentation/http/dto/payment-accounts.dto';
 
 @Injectable()
@@ -18,6 +21,8 @@ export class GetPaymentAccountStatusService {
   ): Promise<PaymentAccountStatusResponseDto | null> {
     const context = await this.branchAccessService.getStaffContext(authUser);
 
+    assertCanReadPaymentAccountStatus(context);
+
     const account = await this.prisma.restaurantPaymentAccount.findUnique({
       where: {
         restaurantId_provider: {
@@ -31,6 +36,8 @@ export class GetPaymentAccountStatusService {
       return null;
     }
 
-    return mapPaymentAccountToStatusResponse(account);
+    return mapPaymentAccountToStatusResponse(account, {
+      redactIdentifiers: !context.roles.has(Role.ADMIN),
+    });
   }
 }

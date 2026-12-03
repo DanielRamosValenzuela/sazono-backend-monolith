@@ -1,10 +1,7 @@
-import {
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { PaymentGatewayProvider } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { assertRestaurantOwner } from '../../../common/branch-access/restaurant-owner';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 import { mapPaymentAccountToStatusResponse } from './payment-account-mapper';
@@ -23,11 +20,7 @@ export class SetPreferredPaymentAccountService {
   ): Promise<PaymentAccountStatusResponseDto> {
     const context = await this.branchAccessService.getStaffContext(authUser);
 
-    if (context.adminBranchIds.size === 0) {
-      throw new ForbiddenException(
-        'Debes tener al menos un rol ADMIN para elegir la pasarela preferida.',
-      );
-    }
+    assertRestaurantOwner(context, 'elegir la pasarela preferida');
 
     const updatedCount =
       await this.restaurantPaymentAccountRepository.setPreferred(

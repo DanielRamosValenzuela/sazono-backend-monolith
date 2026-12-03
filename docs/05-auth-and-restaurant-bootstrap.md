@@ -150,6 +150,61 @@ Esto mantiene la decision original del negocio:
 - identidad base compartida
 - perfiles operativos separados por restaurante
 
+## Restaurante o sucursal desactivados
+
+`restaurants.status = INACTIVE` y `branches.status = INACTIVE` se hacen cumplir en un solo punto:
+
+- login, login con PIN, `/auth/refresh` y `/auth/me`: un `staff_user` de un restaurante INACTIVE no entra. `POST /auth/login` y `POST /auth/pin/login` responden 403 con `code: RESTAURANT_INACTIVE`; `/auth/refresh` y `/auth/me` responden 401 con el mismo código para que la UI cierre la sesión. Una identidad con perfil en otro restaurante activo entra normalmente a ese; `platform_admin` no se ve afectado
+- `BranchAccessService` (cacheado 20 s): restaurante INACTIVE responde 401 `RESTAURANT_INACTIVE` en todas las rutas de staff; sucursal INACTIVE responde 403 `BRANCH_INACTIVE` en las rutas de esa sucursal y las demás siguen funcionando. `getStaffContext` no bloquea por sucursal: así un ADMIN puede listar y reactivar su sucursal desde `/admin/branches`
+- QR público: el menú y la creación de pedidos de una mesa de una sucursal o restaurante INACTIVE responden 404 `El QR indicado no esta disponible.`. La cuenta, el pago de cuentas ya abiertas y los webhooks de pasarelas siguen funcionando para no dejar dinero a medio camino
+- el perfil de `/auth/me` y del login incluye `branchRoles[].branchStatus` (`ACTIVE` | `INACTIVE`)
+- solo un platform admin reactiva un restaurante; un ADMIN reactiva su propia sucursal
+
+## Contraseñas, bloqueo de intentos y sesiones
+
+- `POST /auth/login` tiene su propio límite de 10 por minuto por IP (mismo estilo que `pin/login`) y un bloqueo por cuenta: 5 intentos fallidos seguidos para el mismo email bloquean el login por contraseña 15 minutos con 429 `LOGIN_LOCKED`, sin llamar a Supabase. Un login correcto limpia el contador. El contador vive en memoria (`LoginAttemptsService`, un solo proceso); si el API pasa a varias instancias hay que moverlo a un almacén compartido. Mientras tanto el staff puede entrar con su PIN
+- el límite por IP solo sirve si el backend ve la IP real del cliente (`TRUST_PROXY_HOPS` y reenvío de `X-Forwarded-For` desde el proxy de la UI); sin eso todos comparten el cupo
+- `POST /auth/password/change` (staff y platform admin): `{ currentPassword, newPassword }`, 5 por minuto. Valida la actual (cuenta para el bloqueo), cambia la clave en Supabase y responde un `AuthResponseDto` con tokens nuevos
+- `POST /staff/:staffUserId/password` (ADMIN): `{ newPassword? }`. Sin `newPassword` el servidor genera una temporal de 12 caracteres y la devuelve una sola vez en `temporaryPassword`. Registra `STAFF_PASSWORD_RESET` en la auditoría (sin la clave), limpia el bloqueo de login del usuario y se niega (409 `STAFF_IDENTITY_SHARED`) si la identidad también pertenece a otro restaurante o al equipo de plataforma
+- `DELETE /staff/:staffUserId/pin` (ADMIN): borra el PIN y los contadores de bloqueo; la persona debe configurar uno nuevo. Registra `STAFF_PIN_RESET`
+- revocación de sesiones: al cambiar o reiniciar una contraseña se guarda `app_metadata.sessions_valid_after` en la identidad de Supabase. `/auth/refresh` y `/auth/me` rechazan tokens emitidos antes de esa marca. Los access tokens ya emitidos siguen sirviendo en las demás rutas hasta que expiran (8 h); revocarlos al instante exige una columna en `staff_users` consultada en `BranchAccessService`
+- no hay recuperación por email (`Olvidé mi contraseña`) hasta tener un proveedor de correo; los operadores de plataforma recuperan su acceso desde el panel de Supabase
+
+## Alcance del equipo por sucursal
+
+`GET /staff`, `PATCH /staff/:id` y los reinicios de credenciales respetan las sucursales que administra quien llama (`adminBranchIds`):
+
+- un ADMIN solo ve a quienes tienen un rol en sus sucursales o no tienen ningún rol, y solo ve sus roles en esas sucursales; un dueño con ADMIN en todas las sucursales ve todo
+- no puede tocar a alguien que tenga rol ADMIN en una sucursal que no administra, ni desactivar (cambiar `status` de) a alguien activo en otras sucursales: 403 `STAFF_OUT_OF_SCOPE`. Un usuario que solo trabaja en otras sucursales responde 404
+- al reemplazar roles solo se reescriben los de las sucursales administradas; los de otras sucursales quedan intactos
+- reiniciar contraseña o PIN exige que todos los roles activos del usuario estén en sus sucursales y que tenga al menos uno
+- crear una sucursal: un staff sin ningún rol solo puede crear la primera sucursal del restaurante
+
+## PIN de aprobación
+
+- `POST /auth/pin/set` (5 por minuto): el PIN debe tener 4 a 6 dígitos y no ser trivial (todos iguales o secuencia ascendente o descendente como `1234`, `4321`, `0000`): 400 `WEAK_PIN`. Un staff desactivado recibe 403 `ACCOUNT_DISABLED` y no se escribe nada
+- crear el primer PIN no pide contraseña. Reemplazar un PIN existente exige `currentPassword` (400 `CURRENT_PASSWORD_REQUIRED` si falta, 400 `CURRENT_PASSWORD_INVALID` si no coincide; cuenta para el bloqueo de login), salvo dentro de los 10 minutos siguientes a un login con contraseña (el token lleva `pwdAt`; `/auth/refresh` y el login con PIN no lo propagan)
+- cada alta o cambio escribe en la auditoría `PIN_SET` o `PIN_CHANGED` (sin el PIN) y reinicia los contadores de bloqueo del login con PIN y de aprobaciones
+- el perfil de `/auth/me`, del login y cada fila de `GET /staff` incluyen `hasPin` para que la UI muestre quién puede aprobar
+- `DELETE /staff/:staffUserId/pin` (ADMIN) sigue siendo el reinicio cuando alguien olvidó el suyo
+
+## Alta de staff y errores del proveedor de identidad
+
+- `POST /staff` tiene límite de 20 por minuto. Un correo repetido en el mismo restaurante, una carrera entre dos altas simultáneas o un correo ya registrado en Supabase responden 409 (nunca 500); una contraseña débil o rechazada por el proveedor responde 400
+- si el correo ya existe en la identidad compartida (otro restaurante) se vincula sin consentimiento, decisión vigente hasta tener invitaciones por correo. Nunca se vincula una identidad de platform admin (409) y cada vínculo escribe `STAFF_IDENTITY_LINKED` en la auditoría con el ADMIN que lo hizo
+- `PATCH /staff/:id` toma un candado por restaurante (`pg_advisory_xact_lock(hashtext('staff-admin:' || restaurantId))`) y verifica dentro de la transacción que quede al menos un ADMIN activo, de modo que dos ediciones simultáneas ni mezclan roles ni dejan al restaurante sin administrador
+- desactivar a alguien borra sus tokens de dispositivo y las notificaciones push solo se envían a staff ACTIVE; sus roles se conservan para que reactivarlo no obligue a reasignarlos
+- el login por contraseña distingue una caída o limitación de Supabase (429, 5xx o error de red) de credenciales inválidas: responde 503 `AUTH_PROVIDER_UNAVAILABLE` y devuelve el intento al contador de bloqueo, para que una caída del proveedor no bloquee cuentas
+
+## Dueño del restaurante
+
+Dueño = `ADMIN` activo en todas las sucursales del restaurante (el admin de un restaurante de una sola sucursal lo es). El perfil de `/auth/me` y del login trae `isRestaurantOwner`.
+
+- crear sucursales, conectar, desconectar, pausar, reanudar y elegir pasarela preferida (Mercado Pago y Transbank) exigen ser dueño: un ADMIN de solo algunas sucursales recibe 403 `RESTAURANT_OWNER_REQUIRED`. El primer alta de un restaurante sin sucursales sigue abierta al staff sin roles
+- `GET /payment-accounts/mercado-pago` y `GET /payment-accounts/transbank` solo responden a ADMIN, SUPERVISOR y CASHIER; solo ADMIN ve `externalAccountId`, `publicKey`, `childCommerceCode` y `lastErrorMessage`
+- `GET /branches` devuelve todas las sucursales al dueño y, a los demás, solo aquellas donde tienen un rol. Los poderes de un ADMIN sobre su propia sucursal no cambian
+- el conteo de sucursales viaja en el caché de `BranchAccessService` (20 s); si un dueño crea una sucursal, el resto de admins conserva su condición hasta que expira
+
 ## Trazas y observabilidad
 
 La base ya esta preparada con OpenTelemetry.

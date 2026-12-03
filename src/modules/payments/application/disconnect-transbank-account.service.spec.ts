@@ -34,6 +34,24 @@ describe('DisconnectTransbankAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(),
+      roles: new Set(['WAITER']),
+      isRestaurantOwner: false,
+    });
+
+    await expect(service.execute(authUser)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(markManualDisconnectedMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an ADMIN of only some of the restaurant branches', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1']),
+      adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: false,
     });
 
     await expect(service.execute(authUser)).rejects.toBeInstanceOf(
@@ -48,6 +66,8 @@ describe('DisconnectTransbankAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     markManualDisconnectedMock.mockResolvedValue(1);
 

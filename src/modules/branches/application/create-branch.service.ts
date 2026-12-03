@@ -1,6 +1,25 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
-import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import {
+  BranchRoleStatus,
+  Prisma,
+  RestaurantStatus,
+  Role,
+  StaffUserStatus,
+} from '@prisma/client';
+import {
+  BranchAccessService,
+  RESTAURANT_INACTIVE_CODE,
+  RESTAURANT_INACTIVE_MESSAGE,
+} from '../../../common/branch-access/branch-access.service';
+import {
+  isOwnerOfAllBranches,
+  RESTAURANT_OWNER_REQUIRED_CODE,
+} from '../../../common/branch-access/restaurant-owner';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -41,6 +60,7 @@ export class CreateBranchService {
             status: BranchRoleStatus.ACTIVE,
           },
           select: {
+            branchId: true,
             role: true,
           },
         },
@@ -53,39 +73,67 @@ export class CreateBranchService {
       );
     }
 
-    const canCreateBranch =
-      staffUser.branchRoles.length === 0 ||
-      staffUser.branchRoles.some(
-        (branchRole) => branchRole.role === Role.ADMIN,
-      );
+    const hasAdminRole = staffUser.branchRoles.some(
+      (branchRole) => branchRole.role === Role.ADMIN,
+    );
 
-    if (!canCreateBranch) {
+    if (!hasAdminRole && staffUser.branchRoles.length > 0) {
       throw new ForbiddenException(
         'Solo un admin de sucursal puede crear nuevas sucursales.',
       );
     }
 
-    const restaurant = await this.prisma.restaurant.findUniqueOrThrow({
-      where: {
-        id: staffUser.restaurantId,
-      },
-      select: {
-        branchQuota: true,
-        _count: {
-          select: {
-            branches: true,
-          },
-        },
-      },
-    });
-
-    if (restaurant._count.branches >= restaurant.branchQuota) {
-      throw new ForbiddenException(
-        'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
-      );
-    }
+    const adminBranchCount = new Set(
+      staffUser.branchRoles
+        .filter((branchRole) => branchRole.role === Role.ADMIN)
+        .map((branchRole) => branchRole.branchId),
+    ).size;
 
     const branch = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        { branch_quota: number; status: RestaurantStatus }[]
+      >(
+        Prisma.sql`SELECT branch_quota, status FROM restaurants WHERE id = ${staffUser.restaurantId}::uuid FOR NO KEY UPDATE`,
+      );
+
+      if (locked.length === 0) {
+        throw new NotFoundException('El restaurante no existe.');
+      }
+
+      if (locked[0].status !== RestaurantStatus.ACTIVE) {
+        throw new UnauthorizedException({
+          message: RESTAURANT_INACTIVE_MESSAGE,
+          code: RESTAURANT_INACTIVE_CODE,
+        });
+      }
+
+      const branchCount = await tx.branch.count({
+        where: { restaurantId: staffUser.restaurantId },
+      });
+
+      if (!hasAdminRole && branchCount > 0) {
+        throw new ForbiddenException(
+          'Solo un admin de sucursal puede crear nuevas sucursales.',
+        );
+      }
+
+      if (
+        hasAdminRole &&
+        !isOwnerOfAllBranches(adminBranchCount, branchCount)
+      ) {
+        throw new ForbiddenException({
+          message:
+            'Solo un ADMIN de todas las sucursales del restaurante puede crear nuevas sucursales.',
+          code: RESTAURANT_OWNER_REQUIRED_CODE,
+        });
+      }
+
+      if (branchCount >= locked[0].branch_quota) {
+        throw new ForbiddenException(
+          'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
+        );
+      }
+
       const createdBranch = await tx.branch.create({
         data: {
           restaurantId: staffUser.restaurantId,

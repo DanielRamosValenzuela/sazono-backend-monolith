@@ -4,10 +4,22 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
 } from '@nestjs/common';
-import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import {
+  BranchRoleStatus,
+  Prisma,
+  Role,
+  StaffUserStatus,
+} from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  isClientProviderError,
+  isDuplicateEmailError,
+  isWeakPasswordError,
+} from '../../auth/application/auth-provider-errors';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -21,13 +33,19 @@ type BranchRecord = {
   name: string;
 };
 
+const IDENTITY_ALREADY_STAFF_MESSAGE =
+  'La identidad base ya tiene un perfil staff en este restaurante.';
+
 @Injectable()
 export class CreateStaffUserService {
+  private readonly logger = new Logger(CreateStaffUserService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -85,17 +103,21 @@ export class CreateStaffUserService {
         );
       }
 
-      authIdentity = await this.authProvider.createUser({
-        email: normalizedEmail,
-        password: dto.password,
-        emailConfirmed: true,
-        userMetadata: {
-          first_name: dto.firstName,
-          last_name: dto.lastName,
-          kind: 'staff_user',
-        },
-      });
+      authIdentity = await this.createAuthIdentity(
+        normalizedEmail,
+        dto.password,
+        dto,
+      );
       createdAuthUserId = authIdentity.authUserId;
+    } else {
+      const platformAdmin = await this.prisma.platformAdmin.findFirst({
+        where: { authUserId: authIdentity.authUserId },
+        select: { id: true },
+      });
+
+      if (platformAdmin) {
+        throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
+      }
     }
 
     const existingStaffUser = await this.prisma.staffUser.findFirst({
@@ -106,9 +128,7 @@ export class CreateStaffUserService {
     });
 
     if (existingStaffUser) {
-      throw new ConflictException(
-        'La identidad base ya tiene un perfil staff en este restaurante.',
-      );
+      throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
     }
 
     try {
@@ -131,6 +151,24 @@ export class CreateStaffUserService {
             status: BranchRoleStatus.ACTIVE,
           })),
         });
+
+        if (!createdAuthUserId) {
+          await this.auditService.record(tx, {
+            restaurantId: context.restaurantId,
+            branchId: null,
+            actorStaffUserId: context.staffUserId,
+            actorRole: Role.ADMIN,
+            action: 'STAFF_IDENTITY_LINKED',
+            entityType: 'StaffUser',
+            entityId: staffUser.id,
+            after: {
+              branchRoles: uniqueAssignments.map(({ branchId, role }) => ({
+                branchId,
+                role,
+              })),
+            },
+          });
+        }
 
         return tx.staffUser.findUniqueOrThrow({
           where: {
@@ -157,7 +195,57 @@ export class CreateStaffUserService {
       return this.toResponse(createdStaffUser, normalizedEmail);
     } catch (error) {
       if (createdAuthUserId) {
-        await this.authProvider.deleteUser(createdAuthUserId);
+        try {
+          await this.authProvider.deleteUser(createdAuthUserId);
+        } catch (cause) {
+          this.logger.error(
+            `No se pudo revertir la identidad ${createdAuthUserId}: ${String(cause)}`,
+          );
+        }
+      }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
+      }
+
+      throw error;
+    }
+  }
+
+  private async createAuthIdentity(
+    email: string,
+    password: string,
+    dto: CreateStaffUserDto,
+  ) {
+    try {
+      return await this.authProvider.createUser({
+        email,
+        password,
+        emailConfirmed: true,
+        userMetadata: {
+          first_name: dto.firstName,
+          last_name: dto.lastName,
+          kind: 'staff_user',
+        },
+      });
+    } catch (error) {
+      if (isDuplicateEmailError(error)) {
+        throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
+      }
+
+      if (isWeakPasswordError(error)) {
+        throw new BadRequestException(
+          'La contraseña no cumple los requisitos de seguridad. Usa al menos 8 caracteres y evita contraseñas comunes.',
+        );
+      }
+
+      if (isClientProviderError(error)) {
+        throw new BadRequestException(
+          'No se pudo crear la cuenta con el correo y la contraseña entregados.',
+        );
       }
 
       throw error;

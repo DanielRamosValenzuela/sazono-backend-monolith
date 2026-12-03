@@ -1,6 +1,7 @@
 export interface AuthenticatedIdentity {
   authUserId: string;
   email: string | null;
+  sessionsValidAfter?: number | null;
 }
 
 export interface CreateAuthUserInput {
@@ -9,6 +10,8 @@ export interface CreateAuthUserInput {
   emailConfirmed?: boolean;
   userMetadata?: Record<string, unknown>;
 }
+
+export class PasswordRejectedError extends Error {}
 
 export interface AuthProvider {
   signInWithPassword(
@@ -19,6 +22,7 @@ export interface AuthProvider {
   getUserById(authUserId: string): Promise<AuthenticatedIdentity | null>;
   createUser(input: CreateAuthUserInput): Promise<AuthenticatedIdentity>;
   deleteUser(authUserId: string): Promise<void>;
+  updatePassword(authUserId: string, newPassword: string): Promise<void>;
 }
 
 export const AUTH_PROVIDER = Symbol('AUTH_PROVIDER');

@@ -1,8 +1,20 @@
-import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
-import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import {
+  BranchRoleStatus,
+  BranchStatus,
+  RestaurantStatus,
+  Role,
+  StaffUserStatus,
+} from '@prisma/client';
 import { CACHE_STORE } from '../cache/cache-store';
 import type { CacheStore } from '../cache/cache-store';
 import { PrismaService } from '../prisma/prisma.service';
+import { isOwnerOfAllBranches } from './restaurant-owner';
 import { LoginProfileType } from '../../modules/auth/dto/login.dto';
 import type { JwtPayload } from '../../modules/auth/interfaces/jwt-payload.interface';
 
@@ -18,13 +30,23 @@ export type StaffContext = {
   restaurantId: string;
   memberBranchIds: Set<string>;
   adminBranchIds: Set<string>;
+  roles: Set<Role>;
+  isRestaurantOwner: boolean;
 };
 
 type CachedStaffAccess = {
   staffUserId: string;
   restaurantId: string;
+  restaurantActive?: boolean;
+  restaurantBranchCount?: number;
+  inactiveBranchIds?: string[];
   branchRoles: Array<{ branchId: string; role: Role }>;
 };
+
+export const RESTAURANT_INACTIVE_CODE = 'RESTAURANT_INACTIVE';
+export const RESTAURANT_INACTIVE_MESSAGE =
+  'Este restaurante está desactivado. Contacta a Sazono.';
+export const BRANCH_INACTIVE_CODE = 'BRANCH_INACTIVE';
 
 export const STAFF_ACCESS_CACHE_TTL_MS = 20_000;
 
@@ -40,6 +62,13 @@ export class BranchAccessService {
 
   invalidateStaff(staffUserId: string): Promise<void> {
     return this.cache.delete(staffAccessCacheKey(staffUserId));
+  }
+
+  private restaurantInactiveError(): UnauthorizedException {
+    return new UnauthorizedException({
+      message: RESTAURANT_INACTIVE_MESSAGE,
+      code: RESTAURANT_INACTIVE_CODE,
+    });
   }
 
   private async findActiveStaffAccess(
@@ -64,6 +93,16 @@ export class BranchAccessService {
         status: StaffUserStatus.ACTIVE,
       },
       include: {
+        restaurant: {
+          select: {
+            status: true,
+            _count: {
+              select: {
+                branches: true,
+              },
+            },
+          },
+        },
         branchRoles: {
           where: {
             status: BranchRoleStatus.ACTIVE,
@@ -71,6 +110,11 @@ export class BranchAccessService {
           select: {
             branchId: true,
             role: true,
+            branch: {
+              select: {
+                status: true,
+              },
+            },
           },
         },
       },
@@ -84,7 +128,17 @@ export class BranchAccessService {
     const access: CachedStaffAccess = {
       staffUserId: staffUser.id,
       restaurantId: staffUser.restaurantId,
-      branchRoles: staffUser.branchRoles,
+      restaurantActive: staffUser.restaurant.status === RestaurantStatus.ACTIVE,
+      restaurantBranchCount: staffUser.restaurant._count.branches,
+      inactiveBranchIds: staffUser.branchRoles
+        .filter(
+          (branchRole) => branchRole.branch.status === BranchStatus.INACTIVE,
+        )
+        .map((branchRole) => branchRole.branchId),
+      branchRoles: staffUser.branchRoles.map(({ branchId, role }) => ({
+        branchId,
+        role,
+      })),
     };
 
     await this.cache.set(key, access, STAFF_ACCESS_CACHE_TTL_MS);
@@ -112,18 +166,20 @@ export class BranchAccessService {
         .filter((branchRole) => branchRole.branchId === branchId)
         .map((branchRole) => branchRole.role);
 
+    const isAccepted = (access: CachedStaffAccess | null) =>
+      access !== null &&
+      access.restaurantActive !== false &&
+      access.inactiveBranchIds?.includes(branchId) !== true &&
+      rolesOnBranch(access).some((role) => allowedRoles.includes(role));
+
     const firstLookup = await this.findActiveStaffAccess(
       authUser.profileId,
       authUser.restaurantId,
       options?.fresh === true,
     );
     let staffUser = firstLookup.access;
-    let roles = rolesOnBranch(staffUser);
 
-    if (
-      firstLookup.fromCache &&
-      !roles.some((role) => allowedRoles.includes(role))
-    ) {
+    if (firstLookup.fromCache && !isAccepted(staffUser)) {
       staffUser = (
         await this.findActiveStaffAccess(
           authUser.profileId,
@@ -131,7 +187,6 @@ export class BranchAccessService {
           true,
         )
       ).access;
-      roles = rolesOnBranch(staffUser);
     }
 
     if (!staffUser) {
@@ -140,10 +195,23 @@ export class BranchAccessService {
       );
     }
 
+    if (staffUser.restaurantActive === false) {
+      throw this.restaurantInactiveError();
+    }
+
+    const roles = rolesOnBranch(staffUser);
+
     if (!roles.some((role) => allowedRoles.includes(role))) {
       throw new ForbiddenException(
         'No tienes permisos suficientes sobre esta sucursal.',
       );
+    }
+
+    if (staffUser.inactiveBranchIds?.includes(branchId)) {
+      throw new ForbiddenException({
+        message: 'Esta sucursal está desactivada.',
+        code: BRANCH_INACTIVE_CODE,
+      });
     }
 
     return {
@@ -164,16 +232,32 @@ export class BranchAccessService {
       );
     }
 
-    const { access } = await this.findActiveStaffAccess(
+    const firstLookup = await this.findActiveStaffAccess(
       authUser.profileId,
       authUser.restaurantId,
       false,
     );
+    const access =
+      firstLookup.fromCache &&
+      (firstLookup.access?.restaurantActive === false ||
+        firstLookup.access?.restaurantBranchCount === undefined)
+        ? (
+            await this.findActiveStaffAccess(
+              authUser.profileId,
+              authUser.restaurantId,
+              true,
+            )
+          ).access
+        : firstLookup.access;
 
     if (!access) {
       throw new ForbiddenException(
         'El perfil staff autenticado no esta disponible para este restaurante.',
       );
+    }
+
+    if (access.restaurantActive === false) {
+      throw this.restaurantInactiveError();
     }
 
     const memberBranchIds = new Set(
@@ -190,6 +274,11 @@ export class BranchAccessService {
       restaurantId: access.restaurantId,
       memberBranchIds,
       adminBranchIds,
+      roles: new Set(access.branchRoles.map((branchRole) => branchRole.role)),
+      isRestaurantOwner: isOwnerOfAllBranches(
+        adminBranchIds.size,
+        access.restaurantBranchCount ?? Number.POSITIVE_INFINITY,
+      ),
     };
   }
 }

@@ -1,6 +1,7 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PaymentGatewayProvider } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { assertRestaurantOwner } from '../../../common/branch-access/restaurant-owner';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 
@@ -14,11 +15,7 @@ export class DisconnectTransbankAccountService {
   async execute(authUser: JwtPayload): Promise<void> {
     const context = await this.branchAccessService.getStaffContext(authUser);
 
-    if (context.adminBranchIds.size === 0) {
-      throw new ForbiddenException(
-        'Debes tener al menos un rol ADMIN para desconectar una pasarela de pago.',
-      );
-    }
+    assertRestaurantOwner(context, 'desconectar una pasarela de pago');
 
     await this.restaurantPaymentAccountRepository.markManualDisconnected(
       context.restaurantId,

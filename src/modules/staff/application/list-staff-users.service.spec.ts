@@ -48,6 +48,7 @@ describe('ListStaffUsersService', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        pinHash: '$2a$10$hash',
         branchRoles: [
           {
             branchId: 'branch-1',
@@ -81,6 +82,7 @@ describe('ListStaffUsersService', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
+        hasPin: true,
         branchRoles: [
           {
             branchId: 'branch-1',
@@ -90,5 +92,111 @@ describe('ListStaffUsersService', () => {
         ],
       },
     ]);
+  });
+
+  it('reports hasPin false without exposing the hash when no PIN is configured', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+      adminBranchIds: new Set(['branch-1']),
+    });
+    findManyMock.mockResolvedValue([
+      {
+        id: 'staff-1',
+        authUserId: 'auth-1',
+        restaurantId: 'restaurant-1',
+        firstName: 'Ana',
+        lastName: 'Diaz',
+        status: StaffUserStatus.ACTIVE,
+        pinHash: null,
+        branchRoles: [],
+      },
+    ]);
+    getUserByIdMock.mockResolvedValue({ authUserId: 'auth-1', email: null });
+
+    const [entry] = await service.execute({
+      sub: 'auth-admin',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+    });
+
+    expect(entry.hasPin).toBe(false);
+    expect(entry).not.toHaveProperty('pinHash');
+  });
+
+  describe('multi-branch scope', () => {
+    const member = (
+      id: string,
+      branchRoles: Array<{ branchId: string; role: Role }>,
+    ) => ({
+      id,
+      authUserId: `auth-${id}`,
+      restaurantId: 'restaurant-1',
+      firstName: id,
+      lastName: 'Test',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: branchRoles.map((branchRole) => ({
+        ...branchRole,
+        branch: { id: branchRole.branchId, name: branchRole.branchId },
+      })),
+    });
+
+    const staff = [
+      member('only-a', [{ branchId: 'branch-a', role: Role.WAITER }]),
+      member('only-b', [{ branchId: 'branch-b', role: Role.WAITER }]),
+      member('shared', [
+        { branchId: 'branch-a', role: Role.CASHIER },
+        { branchId: 'branch-b', role: Role.WAITER },
+      ]),
+      member('no-roles', []),
+    ];
+    const authUser = {
+      sub: 'auth-admin',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'staff-admin-1',
+      restaurantId: 'restaurant-1',
+    };
+
+    beforeEach(() => {
+      findManyMock.mockResolvedValue(staff);
+      getUserByIdMock.mockResolvedValue(null);
+    });
+
+    it('shows a branch admin only the staff of the administered branches and users without roles', async () => {
+      getStaffContextMock.mockResolvedValue({
+        staffUserId: 'staff-admin-1',
+        restaurantId: 'restaurant-1',
+        adminBranchIds: new Set(['branch-a']),
+      });
+
+      const result = await service.execute(authUser);
+
+      expect(result.map((item) => item.staffUserId)).toEqual([
+        'only-a',
+        'shared',
+        'no-roles',
+      ]);
+      expect(
+        result
+          .find((item) => item.staffUserId === 'shared')
+          ?.branchRoles.map((role) => role.branchId),
+      ).toEqual(['branch-a']);
+    });
+
+    it('shows an owner with ADMIN on every branch the complete team', async () => {
+      getStaffContextMock.mockResolvedValue({
+        staffUserId: 'staff-admin-1',
+        restaurantId: 'restaurant-1',
+        adminBranchIds: new Set(['branch-a', 'branch-b']),
+      });
+
+      const result = await service.execute(authUser);
+
+      expect(result).toHaveLength(4);
+      expect(
+        result.find((item) => item.staffUserId === 'shared')?.branchRoles,
+      ).toHaveLength(2);
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { Role, StaffUserStatus } from '@prisma/client';
 import type { SendResponse } from 'firebase-admin/messaging';
 import { FirebaseAdminService } from '../../../common/firebase/firebase-admin.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -39,6 +39,7 @@ export class PushNotificationService {
         branchId,
         role: { in: roles },
         status: 'ACTIVE',
+        staffUser: { status: StaffUserStatus.ACTIVE },
       },
       select: {
         staffUserId: true,
@@ -70,6 +71,7 @@ export class PushNotificationService {
     const deviceTokens = await this.prisma.staffDeviceToken.findMany({
       where: {
         staffUserId: { in: uniqueStaffUserIds },
+        staffUser: { status: StaffUserStatus.ACTIVE },
       },
       select: {
         id: true,
@@ -126,7 +128,12 @@ export class PushNotificationService {
     }
 
     const branchRoles = await this.prisma.staffUserBranchRole.findMany({
-      where: { branchId, role: { in: roles }, status: 'ACTIVE' },
+      where: {
+        branchId,
+        role: { in: roles },
+        status: 'ACTIVE',
+        staffUser: { status: StaffUserStatus.ACTIVE },
+      },
       select: { staffUserId: true },
     });
     const staffUserIds = Array.from(
@@ -138,7 +145,10 @@ export class PushNotificationService {
     }
 
     const deviceTokens = await this.prisma.staffDeviceToken.findMany({
-      where: { staffUserId: { in: staffUserIds } },
+      where: {
+        staffUserId: { in: staffUserIds },
+        staffUser: { status: StaffUserStatus.ACTIVE },
+      },
       select: { id: true, fcmToken: true },
     });
 

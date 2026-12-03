@@ -3,7 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { BranchStatus, Prisma } from '@prisma/client';
+import { BranchStatus, Prisma, Role } from '@prisma/client';
 import {
   BranchAccessService,
   type StaffContext,
@@ -81,6 +81,8 @@ describe('UpdateBranchService', () => {
     restaurantId: 'restaurant-1',
     memberBranchIds: new Set(['branch-1']),
     adminBranchIds: new Set(['branch-1']),
+    roles: new Set([Role.ADMIN]),
+    isRestaurantOwner: true,
   };
 
   const auditRecordMock = jest.fn().mockResolvedValue(undefined);

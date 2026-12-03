@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
+import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { buildOrderItemModifierRows } from './order-item-modifier-rows';
@@ -40,12 +41,18 @@ export class CreateQrOrderService {
         branch: {
           include: {
             settings: true,
+            restaurant: { select: { status: true } },
           },
         },
       },
     });
 
-    if (!table || table.isVirtual || table.status === TableStatus.DISABLED) {
+    if (
+      !table ||
+      table.isVirtual ||
+      table.status === TableStatus.DISABLED ||
+      !isQrBranchAvailable(table.branch)
+    ) {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 
