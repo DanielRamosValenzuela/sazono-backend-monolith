@@ -142,7 +142,7 @@ export class MenusController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Lista las estaciones de preparacion configuradas para una sucursal.',
+      'Lista las estaciones de preparacion de una sucursal. Lectura para admin, supervisor, cocina y barra.',
   })
   listPreparationStations(
     @CurrentAuthUser() authUser: JwtPayload,
