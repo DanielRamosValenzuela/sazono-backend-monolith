@@ -45,8 +45,13 @@ export class UpdateModifierGroupService {
     ]);
 
     const nextSelectionType = dto.selectionType ?? group.selectionType;
+    const isSingleChoice = nextSelectionType === ModifierSelectionType.ONE;
     const nextMaxSelect =
-      dto.maxSelect !== undefined ? dto.maxSelect : group.maxSelect;
+      dto.maxSelect !== undefined
+        ? dto.maxSelect
+        : isSingleChoice
+          ? 1
+          : group.maxSelect;
     const shapeChanged =
       dto.selectionType !== undefined ||
       dto.minSelect !== undefined ||
@@ -69,12 +74,7 @@ export class UpdateModifierGroupService {
           : {}),
         ...(dto.minSelect !== undefined ? { minSelect: dto.minSelect } : {}),
         ...(shapeChanged
-          ? {
-              maxSelect:
-                nextSelectionType === ModifierSelectionType.ONE
-                  ? 1
-                  : nextMaxSelect,
-            }
+          ? { maxSelect: isSingleChoice ? 1 : nextMaxSelect }
           : {}),
         ...(dto.isRequired !== undefined ? { isRequired: dto.isRequired } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),

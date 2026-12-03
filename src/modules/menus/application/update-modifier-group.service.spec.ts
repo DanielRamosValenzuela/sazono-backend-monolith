@@ -95,6 +95,31 @@ describe('UpdateModifierGroupService', () => {
     });
   });
 
+  it('ignores the stored maximum when a group is switched to single choice', async () => {
+    groupFindUniqueMock.mockResolvedValue(stored({ maxSelect: 4 }));
+
+    await service.execute(authUser, 'group-1', {
+      selectionType: ModifierSelectionType.ONE,
+    });
+
+    expect(updateData()).toEqual({
+      selectionType: ModifierSelectionType.ONE,
+      maxSelect: 1,
+    });
+  });
+
+  it('rejects an explicit maximum above 1 when switching to single choice', async () => {
+    groupFindUniqueMock.mockResolvedValue(stored({ maxSelect: 4 }));
+
+    await expect(
+      service.execute(authUser, 'group-1', {
+        selectionType: ModifierSelectionType.ONE,
+        maxSelect: 4,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(groupUpdateMock).not.toHaveBeenCalled();
+  });
+
   it('accepts a valid multiple-choice shape', async () => {
     groupFindUniqueMock.mockResolvedValue(stored());
 
