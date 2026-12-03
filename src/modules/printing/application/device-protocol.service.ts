@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -43,7 +44,11 @@ const POLL_INTERVAL_MS = 2000;
 const PAIR_FAILURE_WINDOW_MS = 5 * 60 * 1000;
 const PAIR_IP_FAILURE_LIMIT = 10;
 const PAIR_CODE_FAILURE_LIMIT = 5;
+const PAIR_GLOBAL_FAILURE_LIMIT = 200;
+const PAIR_GLOBAL_KEY = 'all';
 const PAIR_TRACKED_MAX = 5000;
+const AUTH_FAILURE_WINDOW_MS = 60 * 1000;
+const AUTH_IP_FAILURE_LIMIT = 30;
 const MAX_FUTURE_SKEW_MS = 60_000;
 
 export class PairingThrottledException extends HttpException {
@@ -53,6 +58,21 @@ export class PairingThrottledException extends HttpException {
         statusCode: HttpStatus.TOO_MANY_REQUESTS,
         message: 'Demasiados intentos de emparejamiento. Espera unos minutos.',
         code: 'PAIRING_THROTTLED',
+        retryAfterSeconds,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+}
+
+export class DeviceAuthThrottledException extends HttpException {
+  constructor(readonly retryAfterSeconds: number) {
+    super(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        message:
+          'Demasiados intentos con un token inválido. Espera un momento.',
+        code: 'DEVICE_AUTH_THROTTLED',
         retryAfterSeconds,
       },
       HttpStatus.TOO_MANY_REQUESTS,
@@ -142,6 +162,8 @@ function mapDevicePrinter(
 export class DeviceProtocolService {
   private readonly pairFailuresByIp = new Map<string, number[]>();
   private readonly pairFailuresByCode = new Map<string, number[]>();
+  private readonly pairFailuresGlobal = new Map<string, number[]>();
+  private readonly authFailuresByIp = new Map<string, number[]>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -151,10 +173,18 @@ export class DeviceProtocolService {
     private readonly wake: PrintWakeService,
   ) {}
 
-  async authenticate(header: string | undefined): Promise<DeviceContext> {
+  async authenticate(
+    header: string | undefined,
+    ip: string | null = null,
+  ): Promise<DeviceContext> {
+    const ipKey = ip ?? 'unknown';
+
+    this.assertAuthAllowed(ipKey);
+
     const token = parseDeviceAuthorization(header);
 
     if (!token) {
+      this.recordFailure(this.authFailuresByIp, ipKey);
       throw new UnauthorizedException('Token de dispositivo requerido.');
     }
 
@@ -164,6 +194,7 @@ export class DeviceProtocolService {
     });
 
     if (!device || !device.active) {
+      this.recordFailure(this.authFailuresByIp, ipKey);
       throw new UnauthorizedException('Token de dispositivo invalido.');
     }
 
@@ -196,14 +227,31 @@ export class DeviceProtocolService {
       throw this.invalidCode();
     }
 
+    const droppedPrinter = await this.prisma.printDevicePrinter.findFirst({
+      where: {
+        deviceId: device.id,
+        printer: { transport: { notIn: transportsServedBy(dto.kind) } },
+      },
+      select: { printerId: true },
+    });
+
+    if (droppedPrinter) {
+      throw new ConflictException({
+        message:
+          'Este código es para otro tipo de dispositivo. Pide uno nuevo al administrador.',
+        code: 'DEVICE_KIND_MISMATCH',
+      });
+    }
+
     const token = generateDeviceToken();
+    const name = dto.name?.trim() || device.name;
     const claimed = await this.prisma.printDevice.updateMany({
       where: { id: device.id, tokenHash: null, pairingCodeHash: hash },
       data: {
         tokenHash: hashSecret(token),
         pairingCodeHash: null,
         pairingExpiresAt: null,
-        name: dto.name.trim(),
+        name,
         kind: dto.kind,
         appVersion: dto.appVersion ?? null,
         lastSeenAt: new Date(),
@@ -229,7 +277,7 @@ export class DeviceProtocolService {
       action: 'PRINT_DEVICE_PAIRED',
       entityType: 'PrintDevice',
       entityId: device.id,
-      after: { kind: dto.kind, name: dto.name },
+      after: { kind: dto.kind, name },
       ip: meta.ip,
     });
 
@@ -577,6 +625,7 @@ export class DeviceProtocolService {
     const waits = [
       [this.pairFailuresByIp, ipKey, PAIR_IP_FAILURE_LIMIT],
       [this.pairFailuresByCode, codeKey, PAIR_CODE_FAILURE_LIMIT],
+      [this.pairFailuresGlobal, PAIR_GLOBAL_KEY, PAIR_GLOBAL_FAILURE_LIMIT],
     ].flatMap(([store, key, limit]) => {
       const recent = this.recentFailures(
         store as Map<string, number[]>,
@@ -617,18 +666,37 @@ export class DeviceProtocolService {
   }
 
   private recordPairFailure(ipKey: string, codeKey: string): void {
+    this.recordFailure(this.pairFailuresByIp, ipKey);
+    this.recordFailure(this.pairFailuresByCode, codeKey);
+    this.recordFailure(this.pairFailuresGlobal, PAIR_GLOBAL_KEY);
+  }
+
+  private assertAuthAllowed(ipKey: string): void {
     const now = Date.now();
+    const recent = this.recentFailures(
+      this.authFailuresByIp,
+      ipKey,
+      now - AUTH_FAILURE_WINDOW_MS,
+    );
 
-    for (const [store, key] of [
-      [this.pairFailuresByIp, ipKey],
-      [this.pairFailuresByCode, codeKey],
-    ] as const) {
-      if (store.size >= PAIR_TRACKED_MAX && !store.has(key)) {
-        store.delete(store.keys().next().value as string);
-      }
+    if (recent.length >= AUTH_IP_FAILURE_LIMIT) {
+      const wait =
+        recent[recent.length - AUTH_IP_FAILURE_LIMIT] +
+        AUTH_FAILURE_WINDOW_MS -
+        now;
 
-      store.set(key, [...(store.get(key) ?? []), now]);
+      throw new DeviceAuthThrottledException(
+        Math.max(Math.ceil(wait / 1000), 1),
+      );
     }
+  }
+
+  private recordFailure(store: Map<string, number[]>, key: string): void {
+    if (store.size >= PAIR_TRACKED_MAX && !store.has(key)) {
+      store.delete(store.keys().next().value as string);
+    }
+
+    store.set(key, [...(store.get(key) ?? []), Date.now()]);
   }
 
   private invalidCode(): BadRequestException {

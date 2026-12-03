@@ -1,11 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrintDeviceKind, PrinterTransport } from '@prisma/client';
-import { hashPairingCode, hashSecret } from '../domain/device-security';
 import {
+  hashPairingCode,
+  hashSecret,
+  transportsServedBy,
+} from '../domain/device-security';
+import {
+  DeviceAuthThrottledException,
   DeviceProtocolService,
   PairingThrottledException,
   type DeviceContext,
@@ -89,6 +95,7 @@ function setup() {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     printDevicePrinter: {
+      findFirst: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([]),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       createMany: jest.fn(),
@@ -190,6 +197,112 @@ describe('DeviceProtocolService', () => {
         UnauthorizedException,
       );
     });
+
+    describe('failed token limiter', () => {
+      const randomHeader = (i: number) =>
+        `Device ${String(i).padStart(20, 'r')}`;
+      const activeDevice = {
+        id: 'dev-1',
+        branchId: 'br-1',
+        kind: PrintDeviceKind.BROWSER,
+        active: true,
+        branch: { restaurantId: 'rest-1' },
+      };
+
+      it('answers 429 after 30 invalid tokens from one ip without touching the database', async () => {
+        const { prisma, service } = setup();
+
+        prisma.printDevice.findUnique.mockResolvedValue(null);
+
+        for (let i = 0; i < 30; i += 1) {
+          await expect(
+            service.authenticate(randomHeader(i), '7.7.7.7'),
+          ).rejects.toBeInstanceOf(UnauthorizedException);
+        }
+
+        prisma.printDevice.findUnique.mockClear();
+
+        const blocked = await service
+          .authenticate(randomHeader(99), '7.7.7.7')
+          .catch((error: unknown) => error);
+
+        expect(blocked).toBeInstanceOf(DeviceAuthThrottledException);
+        expect(blocked).toMatchObject({
+          status: 429,
+          retryAfterSeconds: 60,
+        });
+        expect(prisma.printDevice.findUnique).not.toHaveBeenCalled();
+      });
+
+      it('counts missing and malformed headers as failures too', async () => {
+        const { service } = setup();
+
+        for (let i = 0; i < 30; i += 1) {
+          await service.authenticate(undefined, '7.7.7.7').catch(() => null);
+        }
+
+        await expect(
+          service.authenticate(undefined, '7.7.7.7'),
+        ).rejects.toBeInstanceOf(DeviceAuthThrottledException);
+      });
+
+      it('does not lock other ips out and does not count successful tokens', async () => {
+        const { prisma, service } = setup();
+        const header = `Device ${'c'.repeat(43)}`;
+
+        prisma.printDevice.findUnique.mockResolvedValue(activeDevice);
+
+        for (let i = 0; i < 100; i += 1) {
+          await expect(
+            service.authenticate(header, '7.7.7.7'),
+          ).resolves.toEqual(ctx);
+        }
+
+        prisma.printDevice.findUnique.mockResolvedValue(null);
+
+        for (let i = 0; i < 30; i += 1) {
+          await service
+            .authenticate(randomHeader(i), '8.8.8.8')
+            .catch(() => null);
+        }
+
+        prisma.printDevice.findUnique.mockResolvedValue(activeDevice);
+        await expect(service.authenticate(header, '9.9.9.9')).resolves.toEqual(
+          ctx,
+        );
+        await expect(service.authenticate(header, '7.7.7.7')).resolves.toEqual(
+          ctx,
+        );
+        await expect(
+          service.authenticate(header, '8.8.8.8'),
+        ).rejects.toBeInstanceOf(DeviceAuthThrottledException);
+      });
+
+      it('lifts the block after a minute and reports the remaining time', async () => {
+        const { prisma, service } = setup();
+        const now = jest.spyOn(Date, 'now');
+
+        prisma.printDevice.findUnique.mockResolvedValue(null);
+        now.mockReturnValue(2_000_000);
+
+        for (let i = 0; i < 30; i += 1) {
+          await service
+            .authenticate(randomHeader(i), '7.7.7.7')
+            .catch(() => null);
+        }
+
+        now.mockReturnValue(2_000_000 + 20_000);
+        await expect(
+          service.authenticate(randomHeader(50), '7.7.7.7'),
+        ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 40 });
+
+        now.mockReturnValue(2_000_000 + 60_001);
+        await expect(
+          service.authenticate(randomHeader(51), '7.7.7.7'),
+        ).rejects.toBeInstanceOf(UnauthorizedException);
+        now.mockRestore();
+      });
+    });
   });
 
   describe('pair', () => {
@@ -240,6 +353,126 @@ describe('DeviceProtocolService', () => {
       expect(JSON.stringify(audit.record.mock.calls)).not.toContain(
         result.token,
       );
+    });
+
+    describe('device kind', () => {
+      const adminDevice = {
+        id: 'dev-1',
+        branchId: 'br-1',
+        name: 'Tablet barra',
+        kind: PrintDeviceKind.ANDROID_APP,
+        branch: { restaurantId: 'rest-1' },
+      };
+
+      it('refuses a browser claiming a device that has app printers and keeps everything intact', async () => {
+        const { prisma, audit, service } = setup();
+
+        prisma.printDevice.findFirst.mockResolvedValue(adminDevice);
+        prisma.printDevicePrinter.findFirst.mockResolvedValue({
+          printerId: 'pr-app',
+        });
+
+        const error = await service
+          .pair({ ...dto, kind: PrintDeviceKind.BROWSER }, { ip: '1.2.3.4' })
+          .catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({
+          code: 'DEVICE_KIND_MISMATCH',
+        });
+        expect(prisma.printDevicePrinter.findFirst).toHaveBeenCalledWith({
+          where: {
+            deviceId: 'dev-1',
+            printer: {
+              transport: { notIn: transportsServedBy(PrintDeviceKind.BROWSER) },
+            },
+          },
+          select: { printerId: true },
+        });
+        expect(prisma.printDevice.updateMany).not.toHaveBeenCalled();
+        expect(prisma.printDevicePrinter.deleteMany).not.toHaveBeenCalled();
+        expect(audit.record).not.toHaveBeenCalled();
+      });
+
+      it('does not count a kind mismatch as a pairing failure', async () => {
+        const { prisma, service } = setup();
+
+        prisma.printDevice.findFirst.mockResolvedValue(adminDevice);
+        prisma.printDevicePrinter.findFirst.mockResolvedValue({
+          printerId: 'pr-app',
+        });
+
+        for (let i = 0; i < 12; i += 1) {
+          await expect(
+            service.pair(
+              { ...dto, kind: PrintDeviceKind.BROWSER },
+              { ip: '1.2.3.4' },
+            ),
+          ).rejects.toBeInstanceOf(ConflictException);
+        }
+
+        prisma.printDevicePrinter.findFirst.mockResolvedValue(null);
+        await expect(
+          service.pair(dto, { ip: '1.2.3.4' }),
+        ).resolves.toMatchObject({ deviceId: 'dev-1' });
+      });
+
+      it('lets a device created with the default browser kind pair from the app and stores the new kind', async () => {
+        const { prisma, service } = setup();
+
+        prisma.printDevice.findFirst.mockResolvedValue({
+          ...adminDevice,
+          kind: PrintDeviceKind.BROWSER,
+        });
+
+        await service.pair(dto, { ip: '1.2.3.4' });
+
+        expect(prisma.printDevice.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              kind: PrintDeviceKind.ANDROID_APP,
+            }),
+          }),
+        );
+      });
+
+      it('keeps the name chosen by the admin when the client sends none or a blank one', async () => {
+        const { prisma, service } = setup();
+
+        prisma.printDevice.findFirst.mockResolvedValue(adminDevice);
+
+        await service.pair(
+          { code: '123456', kind: PrintDeviceKind.ANDROID_APP },
+          { ip: '1.2.3.4' },
+        );
+        await service.pair({ ...dto, name: '   ' }, { ip: '1.2.3.4' });
+
+        for (const [call] of prisma.printDevice.updateMany.mock.calls as [
+          { data: { name: string } },
+        ][]) {
+          expect(call.data.name).toBe('Tablet barra');
+        }
+      });
+
+      it('uses the trimmed name sent by the client', async () => {
+        const { prisma, audit, service } = setup();
+
+        prisma.printDevice.findFirst.mockResolvedValue(adminDevice);
+
+        await service.pair({ ...dto, name: '  Cocina 2  ' }, { ip: '1.2.3.4' });
+
+        expect(prisma.printDevice.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ name: 'Cocina 2' }),
+          }),
+        );
+        expect(audit.record).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({
+            after: { kind: PrintDeviceKind.ANDROID_APP, name: 'Cocina 2' },
+          }),
+        );
+      });
     });
 
     it('rejects an unknown or expired code', async () => {
@@ -327,6 +560,86 @@ describe('DeviceProtocolService', () => {
       await expect(
         service.pair({ ...dto, code: '555555' }, { ip: '2.2.2.2' }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('throttles distributed guessing across many ips and even a valid code', async () => {
+      const { prisma, service } = setup();
+
+      prisma.printDevice.findFirst.mockResolvedValue(null);
+
+      for (let i = 0; i < 200; i += 1) {
+        await expect(
+          service.pair(
+            { ...dto, code: String(100000 + i) },
+            { ip: `10.0.0.${Math.floor(i / 10)}` },
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+
+      prisma.printDevice.findFirst.mockClear();
+      prisma.printDevice.findFirst.mockResolvedValue({
+        id: 'dev-1',
+        branchId: 'br-1',
+        name: 'Tablet',
+        branch: { restaurantId: 'rest-1' },
+      });
+
+      const blocked = await service
+        .pair(dto, { ip: '44.44.44.44' })
+        .catch((error: unknown) => error);
+
+      expect(blocked).toBeInstanceOf(PairingThrottledException);
+      expect(blocked).toMatchObject({ status: 429 });
+      expect(
+        (blocked as PairingThrottledException).retryAfterSeconds,
+      ).toBeGreaterThanOrEqual(1);
+      expect(prisma.printDevice.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('does not throttle other ips below the global failure limit', async () => {
+      const { prisma, service } = setup();
+
+      prisma.printDevice.findFirst.mockResolvedValue(null);
+
+      for (let i = 0; i < 199; i += 1) {
+        await service
+          .pair(
+            { ...dto, code: String(100000 + i) },
+            { ip: `10.0.0.${Math.floor(i / 10)}` },
+          )
+          .catch(() => null);
+      }
+
+      await expect(
+        service.pair({ ...dto, code: '555555' }, { ip: '44.44.44.44' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('resets the global failure window after 5 minutes', async () => {
+      const { prisma, service } = setup();
+      const now = jest.spyOn(Date, 'now');
+
+      prisma.printDevice.findFirst.mockResolvedValue(null);
+      now.mockReturnValue(3_000_000);
+
+      for (let i = 0; i < 200; i += 1) {
+        await service
+          .pair(
+            { ...dto, code: String(100000 + i) },
+            { ip: `10.0.0.${Math.floor(i / 10)}` },
+          )
+          .catch(() => null);
+      }
+
+      await expect(
+        service.pair(dto, { ip: '44.44.44.44' }),
+      ).rejects.toBeInstanceOf(PairingThrottledException);
+
+      now.mockReturnValue(3_000_000 + 300_001);
+      await expect(
+        service.pair(dto, { ip: '44.44.44.44' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      now.mockRestore();
     });
 
     it('does not accept a plain sha256 of the code', async () => {

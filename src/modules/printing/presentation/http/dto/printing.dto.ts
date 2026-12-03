@@ -269,10 +269,10 @@ export class PairDeviceDto {
   @Matches(/^\d{6}$/, { message: 'El codigo debe tener 6 digitos.' })
   code!: string;
 
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(60)
-  name!: string;
+  name?: string;
 
   @IsEnum(PrintDeviceKind)
   kind!: PrintDeviceKind;
