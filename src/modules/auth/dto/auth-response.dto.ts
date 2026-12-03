@@ -45,6 +45,12 @@ export class AuthenticatedProfileDto {
     description: 'Solo perfiles staff: indica si ya configuró un PIN.',
   })
   hasPin?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Solo perfiles staff: true cuando es ADMIN de todas las sucursales del restaurante (puede gestionar pasarelas de pago y crear sucursales).',
+  })
+  isRestaurantOwner?: boolean;
 }
 
 export class AuthResponseDto {

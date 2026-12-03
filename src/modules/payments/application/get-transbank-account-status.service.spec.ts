@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
 import { GetTransbankAccountStatusService } from './get-transbank-account-status.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -26,6 +27,8 @@ describe('GetTransbankAccountStatusService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     service = new GetTransbankAccountStatusService(
       branchAccessService,
@@ -63,5 +66,74 @@ describe('GetTransbankAccountStatusService', () => {
 
     expect(result?.childCommerceCode).toBe('597055555536');
     expect(result?.status).toBe(PaymentAccountStatus.CONNECTED);
+  });
+
+  const connectedAccount = {
+    provider: PaymentGatewayProvider.TRANSBANK,
+    status: PaymentAccountStatus.CONNECTED,
+    environment: 'integration',
+    displayPriority: 0,
+    externalAccountId: 'ext-1',
+    publicKey: 'pk-1',
+    childCommerceCode: '597055555536',
+    liveMode: false,
+    scope: null,
+    connectedAt: new Date('2026-07-27T12:00:00.000Z'),
+    accessTokenExpiresAt: null,
+    lastErrorMessage: 'detalle interno',
+  };
+
+  it.each(['WAITER', 'KITCHEN', 'BAR'])(
+    'rejects %s staff without reading the account',
+    async (role) => {
+      getStaffContextMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        restaurantId: 'restaurant-1',
+        memberBranchIds: new Set(['branch-1']),
+        adminBranchIds: new Set(),
+        roles: new Set([role]),
+        isRestaurantOwner: false,
+      });
+
+      await expect(service.execute(authUser)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(findByRestaurantAndProviderMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('hides account identifiers from a CASHIER but keeps the connection status', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1']),
+      adminBranchIds: new Set(),
+      roles: new Set(['CASHIER']),
+      isRestaurantOwner: false,
+    });
+    findByRestaurantAndProviderMock.mockResolvedValue(connectedAccount);
+
+    const result = await service.execute(authUser);
+
+    expect(result).toMatchObject({
+      status: PaymentAccountStatus.CONNECTED,
+      externalAccountId: null,
+      publicKey: null,
+      childCommerceCode: null,
+      lastErrorMessage: null,
+    });
+  });
+
+  it('returns every identifier to an ADMIN', async () => {
+    findByRestaurantAndProviderMock.mockResolvedValue(connectedAccount);
+
+    const result = await service.execute(authUser);
+
+    expect(result).toMatchObject({
+      externalAccountId: 'ext-1',
+      publicKey: 'pk-1',
+      childCommerceCode: '597055555536',
+      lastErrorMessage: 'detalle interno',
+    });
   });
 });

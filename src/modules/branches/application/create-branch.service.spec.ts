@@ -9,7 +9,7 @@ type StaffLookupResult = {
   id: string;
   restaurantId: string;
   status: StaffUserStatus;
-  branchRoles: Array<{ role: Role }>;
+  branchRoles: Array<{ branchId: string; role: Role }>;
 };
 
 type BranchCreationResult = {
@@ -138,7 +138,7 @@ describe('CreateBranchService', () => {
       id: 'staff-2',
       restaurantId: 'restaurant-1',
       status: StaffUserStatus.ACTIVE,
-      branchRoles: [{ role: Role.WAITER }],
+      branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
     });
 
     await expect(
@@ -161,7 +161,7 @@ describe('CreateBranchService', () => {
       id: 'staff-3',
       restaurantId: 'restaurant-1',
       status: StaffUserStatus.ACTIVE,
-      branchRoles: [{ role: Role.ADMIN }],
+      branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
     });
     restaurantFindUniqueOrThrowMock.mockResolvedValue({
       branchQuota: 1,
@@ -210,5 +210,82 @@ describe('CreateBranchService', () => {
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an ADMIN of only some of the restaurant branches with a stable code', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-5',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [
+        { branchId: 'branch-1', role: Role.ADMIN },
+        { branchId: 'branch-2', role: Role.WAITER },
+      ],
+    });
+    restaurantFindUniqueOrThrowMock.mockResolvedValue({
+      branchQuota: 5,
+      _count: { branches: 2 },
+    });
+
+    const attempt = service.execute(
+      {
+        sub: 'auth-5',
+        profileType: LoginProfileType.STAFF,
+        profileId: 'staff-5',
+        restaurantId: 'restaurant-1',
+      },
+      { name: 'Vitacura' },
+    );
+
+    await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(attempt).rejects.toMatchObject({
+      response: { code: 'RESTAURANT_OWNER_REQUIRED' },
+    });
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('lets an ADMIN of every branch create another one', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-6',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [
+        { branchId: 'branch-1', role: Role.ADMIN },
+        { branchId: 'branch-1', role: Role.CASHIER },
+        { branchId: 'branch-2', role: Role.ADMIN },
+      ],
+    });
+    restaurantFindUniqueOrThrowMock.mockResolvedValue({
+      branchQuota: 5,
+      _count: { branches: 2 },
+    });
+    transactionMock.mockImplementation((callback) =>
+      callback({
+        branch: {
+          create: jest.fn().mockResolvedValue({
+            id: 'branch-3',
+            restaurantId: 'restaurant-1',
+            name: 'Vitacura',
+            address: null,
+            settings: null,
+          }),
+        },
+        staffUserBranchRole: {
+          create: jest.fn().mockResolvedValue({ id: 'role-3' }),
+        },
+      }),
+    );
+
+    const result = await service.execute(
+      {
+        sub: 'auth-6',
+        profileType: LoginProfileType.STAFF,
+        profileId: 'staff-6',
+        restaurantId: 'restaurant-1',
+      },
+      { name: 'Vitacura' },
+    );
+
+    expect(result.branchId).toBe('branch-3');
   });
 });

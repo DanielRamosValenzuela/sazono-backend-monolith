@@ -32,6 +32,7 @@ describe('BranchAccessService', () => {
     options: {
       restaurantStatus?: RestaurantStatus;
       inactiveBranchIds?: string[];
+      restaurantBranchCount?: number;
     } = {},
   ) => ({
     id: 'staff-1',
@@ -39,6 +40,11 @@ describe('BranchAccessService', () => {
     status: StaffUserStatus.ACTIVE,
     restaurant: {
       status: options.restaurantStatus ?? RestaurantStatus.ACTIVE,
+      _count: {
+        branches:
+          options.restaurantBranchCount ??
+          new Set(branchRoles.map((branchRole) => branchRole.branchId)).size,
+      },
     },
     branchRoles: branchRoles.map((branchRole) => ({
       ...branchRole,
@@ -92,7 +98,9 @@ describe('BranchAccessService', () => {
         status: StaffUserStatus.ACTIVE,
       },
       include: {
-        restaurant: { select: { status: true } },
+        restaurant: {
+          select: { status: true, _count: { select: { branches: true } } },
+        },
         branchRoles: {
           where: { status: BranchRoleStatus.ACTIVE },
           select: {
@@ -192,6 +200,81 @@ describe('BranchAccessService', () => {
     expect(context.staffUserId).toBe('staff-1');
     expect([...context.memberBranchIds]).toEqual(['branch-1', 'branch-2']);
     expect([...context.adminBranchIds]).toEqual(['branch-1']);
+    expect([...context.roles]).toEqual([Role.ADMIN, Role.WAITER]);
+  });
+
+  describe('isRestaurantOwner', () => {
+    it('is true for an ADMIN of every branch of the restaurant', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([
+          { branchId: 'branch-1', role: Role.ADMIN },
+          { branchId: 'branch-2', role: Role.ADMIN },
+        ]),
+      );
+
+      const context = await service.getStaffContext(authUser);
+
+      expect(context.isRestaurantOwner).toBe(true);
+    });
+
+    it('is false for an ADMIN of only some branches', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }], {
+          restaurantBranchCount: 2,
+        }),
+      );
+
+      const context = await service.getStaffContext(authUser);
+
+      expect(context.isRestaurantOwner).toBe(false);
+    });
+
+    it('is false when the other branches are only worked as non-admin', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([
+          { branchId: 'branch-1', role: Role.ADMIN },
+          { branchId: 'branch-2', role: Role.WAITER },
+        ]),
+      );
+
+      const context = await service.getStaffContext(authUser);
+
+      expect(context.isRestaurantOwner).toBe(false);
+    });
+
+    it('is false for staff without roles even when the restaurant has no branches', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([], { restaurantBranchCount: 0 }),
+      );
+
+      const context = await service.getStaffContext(authUser);
+
+      expect(context.isRestaurantOwner).toBe(false);
+    });
+
+    it('refreshes a cached entry that predates the branch count', async () => {
+      const cache = new InMemoryCacheStore();
+      await cache.set(
+        'staff-access:staff-1',
+        {
+          staffUserId: 'staff-1',
+          restaurantId: 'restaurant-1',
+          branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+        },
+        STAFF_ACCESS_CACHE_TTL_MS,
+      );
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }], {
+          restaurantBranchCount: 2,
+        }),
+      );
+      const legacyService = new BranchAccessService(prisma, cache);
+
+      const context = await legacyService.getStaffContext(authUser);
+
+      expect(findFirstMock).toHaveBeenCalledTimes(1);
+      expect(context.isRestaurantOwner).toBe(false);
+    });
   });
 
   it('rejects the staff context when the user is no longer active', async () => {

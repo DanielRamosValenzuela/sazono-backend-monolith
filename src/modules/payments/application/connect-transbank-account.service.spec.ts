@@ -61,6 +61,24 @@ describe('ConnectTransbankAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(),
+      roles: new Set(['WAITER']),
+      isRestaurantOwner: false,
+    });
+
+    await expect(
+      service.execute(authUser, { childCommerceCode: '597055555536' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(upsertManualConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an ADMIN of only some of the restaurant branches', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1']),
+      adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: false,
     });
 
     await expect(
@@ -75,6 +93,8 @@ describe('ConnectTransbankAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     upsertManualConnectionMock.mockResolvedValue({
       provider: PaymentGatewayProvider.TRANSBANK,
@@ -110,6 +130,8 @@ describe('ConnectTransbankAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     upsertManualConnectionMock.mockResolvedValue({
       provider: PaymentGatewayProvider.TRANSBANK,

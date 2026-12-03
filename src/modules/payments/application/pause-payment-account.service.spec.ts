@@ -36,6 +36,24 @@ describe('PausePaymentAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(),
+      roles: new Set(['WAITER']),
+      isRestaurantOwner: false,
+    });
+
+    await expect(
+      service.execute(authUser, PaymentGatewayProvider.MERCADO_PAGO),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(pauseMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an ADMIN of only some of the restaurant branches', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1']),
+      adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: false,
     });
 
     await expect(
@@ -50,6 +68,8 @@ describe('PausePaymentAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     pauseMock.mockResolvedValue(0);
 
@@ -65,6 +85,8 @@ describe('PausePaymentAccountService', () => {
       restaurantId: 'restaurant-1',
       memberBranchIds: new Set(['branch-1']),
       adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: true,
     });
     pauseMock.mockResolvedValue(1);
     findByRestaurantAndProviderMock.mockResolvedValue({

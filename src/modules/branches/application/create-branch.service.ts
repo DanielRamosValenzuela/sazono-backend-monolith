@@ -1,6 +1,10 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  isOwnerOfAllBranches,
+  RESTAURANT_OWNER_REQUIRED_CODE,
+} from '../../../common/branch-access/restaurant-owner';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -41,6 +45,7 @@ export class CreateBranchService {
             status: BranchRoleStatus.ACTIVE,
           },
           select: {
+            branchId: true,
             role: true,
           },
         },
@@ -81,6 +86,23 @@ export class CreateBranchService {
       throw new ForbiddenException(
         'Solo un admin de sucursal puede crear nuevas sucursales.',
       );
+    }
+
+    const adminBranchCount = new Set(
+      staffUser.branchRoles
+        .filter((branchRole) => branchRole.role === Role.ADMIN)
+        .map((branchRole) => branchRole.branchId),
+    ).size;
+
+    if (
+      hasAdminRole &&
+      !isOwnerOfAllBranches(adminBranchCount, restaurant._count.branches)
+    ) {
+      throw new ForbiddenException({
+        message:
+          'Solo un ADMIN de todas las sucursales del restaurante puede crear nuevas sucursales.',
+        code: RESTAURANT_OWNER_REQUIRED_CODE,
+      });
     }
 
     if (restaurant._count.branches >= restaurant.branchQuota) {

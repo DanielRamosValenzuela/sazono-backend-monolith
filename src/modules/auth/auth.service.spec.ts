@@ -136,7 +136,10 @@ describe('AuthService.login', () => {
         firstName: 'Ana',
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
-        restaurant: { status: RestaurantStatus.ACTIVE },
+        restaurant: {
+          status: RestaurantStatus.ACTIVE,
+          _count: { branches: 1 },
+        },
         branchRoles: [],
       },
     ]);
@@ -166,7 +169,10 @@ describe('AuthService.login', () => {
         lastName: 'Diaz',
         status: StaffUserStatus.ACTIVE,
         pinHash: null,
-        restaurant: { status: RestaurantStatus.ACTIVE },
+        restaurant: {
+          status: RestaurantStatus.ACTIVE,
+          _count: { branches: 1 },
+        },
         branchRoles: [],
       },
     ]);
@@ -189,6 +195,77 @@ describe('AuthService.login', () => {
       profileId: 'staff-1',
       restaurantId: 'restaurant-target',
       pwdAt: expect.any(Number),
+    });
+  });
+
+  describe('isRestaurantOwner in the staff profile', () => {
+    const profileWith = (
+      roles: Array<{ branchId: string; role: string }>,
+      branchCount: number,
+    ) => {
+      signInWithPasswordMock.mockResolvedValue({
+        authUserId: 'auth-1',
+        email: 'admin@resto.cl',
+      });
+      restaurantFindUniqueMock.mockResolvedValue({ id: 'restaurant-target' });
+      staffUserFindManyMock.mockResolvedValue([
+        {
+          id: 'staff-1',
+          authUserId: 'auth-1',
+          restaurantId: 'restaurant-target',
+          firstName: 'Ana',
+          lastName: 'Diaz',
+          status: StaffUserStatus.ACTIVE,
+          pinHash: null,
+          restaurant: {
+            status: RestaurantStatus.ACTIVE,
+            _count: { branches: branchCount },
+          },
+          branchRoles: roles.map((branchRole) => ({
+            ...branchRole,
+            status: 'ACTIVE',
+            branch: { name: branchRole.branchId, status: 'ACTIVE' },
+          })),
+        },
+      ]);
+
+      return service.login({
+        email: 'admin@resto.cl',
+        password: 'Password123!',
+        profileType: LoginProfileType.STAFF,
+        restaurantSlug: 'mi-restaurante',
+      });
+    };
+
+    it('is true for an ADMIN of every branch', async () => {
+      const result = await profileWith(
+        [
+          { branchId: 'b1', role: 'ADMIN' },
+          { branchId: 'b1', role: 'CASHIER' },
+          { branchId: 'b2', role: 'ADMIN' },
+        ],
+        2,
+      );
+
+      expect(result.user.isRestaurantOwner).toBe(true);
+    });
+
+    it('is false for an ADMIN of only one of two branches', async () => {
+      const result = await profileWith(
+        [
+          { branchId: 'b1', role: 'ADMIN' },
+          { branchId: 'b2', role: 'WAITER' },
+        ],
+        2,
+      );
+
+      expect(result.user.isRestaurantOwner).toBe(false);
+    });
+
+    it('is false for staff without roles', async () => {
+      const result = await profileWith([], 0);
+
+      expect(result.user.isRestaurantOwner).toBe(false);
     });
   });
 
@@ -257,7 +334,7 @@ describe('AuthService PIN login', () => {
     firstName: 'Ana',
     lastName: 'Diaz',
     status: StaffUserStatus.ACTIVE,
-    restaurant: { status: RestaurantStatus.ACTIVE },
+    restaurant: { status: RestaurantStatus.ACTIVE, _count: { branches: 1 } },
     pinHash: basePinHash,
     pinFailedAttempts: 0,
     pinLockedUntil: null as Date | null,
@@ -763,7 +840,7 @@ describe('AuthService concurrent lookups', () => {
     firstName: 'Ana',
     lastName: 'Diaz',
     status: StaffUserStatus.ACTIVE,
-    restaurant: { status: RestaurantStatus.ACTIVE },
+    restaurant: { status: RestaurantStatus.ACTIVE, _count: { branches: 1 } },
     branchRoles: [],
   };
 
@@ -914,7 +991,7 @@ describe('AuthService restaurant status, lockout and sessions', () => {
     pinLockedUntil: null,
     approvalPinFailedAttempts: 0,
     approvalPinLockedUntil: null,
-    restaurant: { status: restaurantStatus },
+    restaurant: { status: restaurantStatus, _count: { branches: 1 } },
     branchRoles: [
       {
         branchId: `branch-${id}`,

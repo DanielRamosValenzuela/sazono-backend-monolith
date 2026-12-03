@@ -13,6 +13,7 @@ import {
   PlatformAdminStatus,
   Prisma,
   RestaurantStatus,
+  Role,
   StaffUserStatus,
   type PlatformAdmin,
 } from '@prisma/client';
@@ -21,6 +22,7 @@ import {
   RESTAURANT_INACTIVE_CODE,
   RESTAURANT_INACTIVE_MESSAGE,
 } from '../../common/branch-access/branch-access.service';
+import { isOwnerOfAllBranches } from '../../common/branch-access/restaurant-owner';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { LoginAttemptsService } from './application/login-attempts.service';
@@ -52,7 +54,9 @@ import {
 type PlatformAdminRecord = PlatformAdmin;
 type StaffUserRecord = Prisma.StaffUserGetPayload<{
   include: {
-    restaurant: { select: { status: true } };
+    restaurant: {
+      select: { status: true; _count: { select: { branches: true } } };
+    };
     branchRoles: {
       include: {
         branch: true;
@@ -72,7 +76,9 @@ const DEFAULT_REFRESH_TOKEN_SECRET = 'change-me-refresh';
 const DEFAULT_REFRESH_TOKEN_EXPIRES_IN = '30d' as StringValue;
 
 const STAFF_PROFILE_INCLUDE = {
-  restaurant: { select: { status: true } },
+  restaurant: {
+    select: { status: true, _count: { select: { branches: true } } },
+  },
   branchRoles: { include: { branch: true } },
 } as const;
 
@@ -799,6 +805,18 @@ export class AuthService {
       lastName: staffUser.lastName,
       restaurantId: staffUser.restaurantId,
       hasPin: Boolean(staffUser.pinHash),
+      isRestaurantOwner: isOwnerOfAllBranches(
+        new Set(
+          staffUser.branchRoles
+            .filter(
+              (branchRole) =>
+                branchRole.status === 'ACTIVE' &&
+                branchRole.role === Role.ADMIN,
+            )
+            .map((branchRole) => branchRole.branchId),
+        ).size,
+        staffUser.restaurant._count.branches,
+      ),
       branchRoles: staffUser.branchRoles
         .filter((branchRole) => branchRole.status === 'ACTIVE')
         .map((branchRole) => ({

@@ -14,6 +14,7 @@ import {
 import { CACHE_STORE } from '../cache/cache-store';
 import type { CacheStore } from '../cache/cache-store';
 import { PrismaService } from '../prisma/prisma.service';
+import { isOwnerOfAllBranches } from './restaurant-owner';
 import { LoginProfileType } from '../../modules/auth/dto/login.dto';
 import type { JwtPayload } from '../../modules/auth/interfaces/jwt-payload.interface';
 
@@ -29,12 +30,15 @@ export type StaffContext = {
   restaurantId: string;
   memberBranchIds: Set<string>;
   adminBranchIds: Set<string>;
+  roles: Set<Role>;
+  isRestaurantOwner: boolean;
 };
 
 type CachedStaffAccess = {
   staffUserId: string;
   restaurantId: string;
   restaurantActive?: boolean;
+  restaurantBranchCount?: number;
   inactiveBranchIds?: string[];
   branchRoles: Array<{ branchId: string; role: Role }>;
 };
@@ -92,6 +96,11 @@ export class BranchAccessService {
         restaurant: {
           select: {
             status: true,
+            _count: {
+              select: {
+                branches: true,
+              },
+            },
           },
         },
         branchRoles: {
@@ -120,6 +129,7 @@ export class BranchAccessService {
       staffUserId: staffUser.id,
       restaurantId: staffUser.restaurantId,
       restaurantActive: staffUser.restaurant.status === RestaurantStatus.ACTIVE,
+      restaurantBranchCount: staffUser.restaurant._count.branches,
       inactiveBranchIds: staffUser.branchRoles
         .filter(
           (branchRole) => branchRole.branch.status === BranchStatus.INACTIVE,
@@ -228,7 +238,9 @@ export class BranchAccessService {
       false,
     );
     const access =
-      firstLookup.fromCache && firstLookup.access?.restaurantActive === false
+      firstLookup.fromCache &&
+      (firstLookup.access?.restaurantActive === false ||
+        firstLookup.access?.restaurantBranchCount === undefined)
         ? (
             await this.findActiveStaffAccess(
               authUser.profileId,
@@ -262,6 +274,11 @@ export class BranchAccessService {
       restaurantId: access.restaurantId,
       memberBranchIds,
       adminBranchIds,
+      roles: new Set(access.branchRoles.map((branchRole) => branchRole.role)),
+      isRestaurantOwner: isOwnerOfAllBranches(
+        adminBranchIds.size,
+        access.restaurantBranchCount ?? Number.POSITIVE_INFINITY,
+      ),
     };
   }
 }

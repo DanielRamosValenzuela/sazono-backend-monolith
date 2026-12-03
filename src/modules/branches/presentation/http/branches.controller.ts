@@ -39,7 +39,7 @@ export class BranchesController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Lista las sucursales del restaurante autenticado segun los roles del staff.',
+      'Lista las sucursales del restaurante autenticado. Quien es ADMIN de todas las sucursales las ve todas; el resto, solo aquellas donde tiene un rol.',
   })
   findAll(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -52,7 +52,7 @@ export class BranchesController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Crea una sucursal para el restaurante autenticado y asigna ADMIN al creador.',
+      'Crea una sucursal para el restaurante autenticado y asigna ADMIN al creador. Requiere ser ADMIN de todas las sucursales existentes (o el primer alta del restaurante).',
   })
   create(
     @CurrentAuthUser() authUser: JwtPayload,
