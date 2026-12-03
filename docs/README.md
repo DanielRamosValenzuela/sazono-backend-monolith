@@ -35,10 +35,23 @@
 31. [31 Estudio de velocidad del backend: mediciones, diagnóstico y plan](31-estudio-de-velocidad.md)
 32. [32 Reembolsos (M4): contrato de API, reglas y efectos en los reportes](32-reembolsos.md)
 33. [33 Reportería M3: ventas por medio, mesero, hora, propinas, cuentas abiertas y KPIs](33-reporteria-m3.md)
+35. [35 Reembolsos por pasarela (M6)](35-reembolsos-por-pasarela.md)
+37. [37 Proveedor de boleta electrónica (investigación y recomendación)](37-proveedor-boleta-electronica.md)
+38. [38 Descuentos (M8a): contrato](38-descuentos.md)
+39. [39 Caja y arqueo (M8b)](39-caja-y-arqueo.md)
+40. [40 Reembolso por producto (M8c)](40-reembolso-por-item.md)
+41. [41 Opciones anidadas (contrato backend)](41-opciones-anidadas.md)
 43. [43 Integración OpenFactura (investigación)](43-openfactura-integracion.md)
 44. [44 Servicio DTE propio vs proveedor](44-servicio-dte-propio.md)
 45. [45 Documentos tributarios con OpenFactura: contrato y runbook](45-openfactura.md)
+46. [46 Sonido de avisos opcional (por dispositivo)](46-sonido-de-avisos.md)
+48. [48 Impresión de comandas: contrato y runbook (backend, hitos P0 a P3)](48-impresion-contrato.md)
+49. [49 Terminal de pago con tarjeta: contrato y runbook](49-terminal-de-pago-contrato.md)
+50. [50 Contrato de errores HTTP](50-contrato-de-errores-http.md)
+55. [55 Operación, seguridad e infraestructura del backend](55-operacion-seguridad-e-infraestructura.md)
 56. [56 Migración de endurecimiento de la auditoría](56-migracion-endurecimiento-auditoria.md)
+
+Nota: los números 34, 36, 42 y 47 no existen en esta carpeta: son documentos de diseño del repositorio raíz (estado de cuenta mensual, preparación tributaria, combos y análisis de confirmaciones de UX). El contrato implementado de los estados de cuenta mensuales de plataforma, incluida la reemisión, está en el doc 14.
 
 Nota: dentro del bloque de pagos (12, 13, 21, 22, 23), lee primero el doc 24
 aunque quede numerado al final — es el mapa completo (flujos de dinero, por
