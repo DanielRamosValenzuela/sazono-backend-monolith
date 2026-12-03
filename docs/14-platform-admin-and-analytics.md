@@ -31,6 +31,63 @@ Orden de rutas importante: `platform-metrics` esta declarada antes que `:restaur
   - sin `from`/`to`, cada metrica usa su ventana historica por defecto: `dailySeries` los ultimos 7 dias, `ordersByStatus` el dia de hoy, `topItems` los ultimos 30 dias (comportamiento identico al de antes de aceptar rango)
   - `todayRevenue`, `todayPaymentsCount` y `averageTicket` siempre reflejan el dia de hoy, sin importar el rango pedido
 
+#### Panel de atención (`GET /api/v1/analytics/branches/:branchId/attention`)
+
+Lista lo que el dueño o el supervisor deberían revisar ahora en la sucursal. Roles: `ADMIN` y `SUPERVISOR` de esa sucursal (`BranchAccessService`); otro rol o sucursal ajena responde 403. No lleva parámetros de consulta.
+
+Respuesta:
+
+```json
+{
+  "items": [
+    { "kind": "PRINTERS_OFFLINE", "count": 2, "samples": ["Barra", "Cocina"] },
+    { "kind": "UNAVAILABLE_MENU_ITEMS", "count": 5, "samples": ["Ceviche", "Mojito", "Pisco Sour"] }
+  ]
+}
+```
+
+- `items` trae **solo** los tipos con `count > 0`; con todo en orden responde `{ "items": [] }`. El orden es siempre el de la tabla.
+- `samples` son hasta 3 textos cortos y legibles (nombres o etiquetas de cuenta, sin repetidos); el campo se omite cuando no hay ejemplos. No son ids: sirven para mostrar el motivo en el panel.
+- Los seis tipos se calculan en paralelo (un conteo y una lectura de ejemplos por tipo) y el resultado se guarda 15 s en memoria por sucursal (`branch-attention:<branchId>`, `ATTENTION_CACHE_TTL_MS`). La verificación de rol corre en cada llamada, antes del caché. Las cargas simultáneas de una misma sucursal comparten la misma consulta y un fallo no se guarda. Un cambio puede tardar hasta 15 s en reflejarse.
+
+| `kind` | Qué cuenta | `samples` |
+| --- | --- | --- |
+| `TAX_DOCUMENTS_FAILED` | Documentos tributarios de la sucursal en `REJECTED` o detenidos: `PENDING` sin próximo intento (`nextAttemptAt` nulo, necesitan reintento manual) o creados hace más de 18 h (el horizonte de reintento automático, doc 45) | Etiqueta de la cuenta (`Ticket #N`, `Mesa virtual` o nombre de la mesa); si no hay, `Folio N`; si tampoco, `Boleta`. Más recientes primero |
+| `PRINTERS_OFFLINE` | Impresoras activas de la sucursal con estado `OFFLINE` o `ERROR` (doc 48) | Nombre de la impresora, en orden alfabético |
+| `TERMINAL_CHARGES_UNKNOWN` | Cobros con terminal de tarjeta en estado `UNKNOWN` de la sucursal (doc 49) | Etiqueta de la cuenta o, si no hay, nombre del terminal. Más recientes primero |
+| `PAYMENT_ACCOUNT_ERROR` | Cuentas de pago **del restaurante** (no de la sucursal) en `ERROR`, o `CONNECTED` con el token de acceso ya vencido | `Mercado Pago` o `Transbank` |
+| `STALE_TABLES` | Sesiones de mesa activas de mesas reales (sin mesas virtuales) abiertas hace más de 30 minutos (constante `STALE_TABLE_SESSION_MINUTES`) | Nombre de la mesa, las más antiguas primero |
+| `UNAVAILABLE_MENU_ITEMS` | Productos con `isAvailable = false` de la carta publicada de la sucursal | Nombre del producto, en orden alfabético |
+
+Implementación: `src/modules/analytics` (`domain/attention.ts`, `application/get-branch-attention.service.ts`, `infrastructure/prisma/branch-attention.prisma.repository.ts`).
+
+### Estados de cuenta de plataforma (`platform_admin`)
+
+Comisión mensual de Sazono sobre las ventas netas de cada restaurante (módulo `src/modules/platform-billing`). El diseño y la fórmula están en `docs/34-estado-de-cuenta-mensual.md` del repositorio raíz; aquí queda el contrato implementado. Todas las rutas son `/api/v1/platform/statements`, solo para `PLATFORM_ADMIN`, y reciben el período como `YYYY-MM` (un período mal formado o futuro responde 400).
+
+| Método y ruta | Descripción |
+| --- | --- |
+| `GET ?period=YYYY-MM` | `{ period, rows[], totals }`: una fila por restaurante facturable del mes. Montos como string con 2 decimales. Fila: `restaurantId`, `restaurantName`, `legalName`, `taxId`, `restaurantStatus`, `period`, `branches[{ branchId, name, netSales }]`, `grossSales`, `tipsTotal`, `refunds`, `discounts`, `carryOver`, `netSales`, `feeBps`, `feeAmount`, `status`, `frozen`, `notes`, `issuedAt`, `paidAt` |
+| `GET export?period=&format=csv` | CSV `;` con BOM, archivo `estado-de-cuenta-<período>.csv`. Declarada antes de `:restaurantId` |
+| `GET :restaurantId?period=` | Detalle de auditoría `{ statement, branches[], days[], methods[] }`; si el estado ya está congelado usa el desglose guardado |
+| `POST :period/finalize` | Congela el mes como `ISSUED` para los restaurantes que aún no lo están. Solo meses terminados. Idempotente. Responde `{ period, finalized, alreadyFrozen }` y audita `PLATFORM_STATEMENTS_FINALIZED` |
+| `POST :restaurantId/:period/reissue` | Reemite un estado `VOID` (ver abajo) |
+| `PATCH :restaurantId/:period` | Cuerpo `{ status: PAID \| WAIVED \| VOID, notes? }` (`notes` hasta 500 caracteres). Responde la fila actualizada y audita `PLATFORM_STATEMENT_STATUS_CHANGED` |
+
+Estados: `DRAFT` (calculado en vivo con los datos actuales; la fila que guarda el programador es solo un marcador) → `ISSUED` (congelado) → `PAID`, `WAIVED` o `VOID`. Con `PATCH` solo se permiten `ISSUED` → `PAID`/`WAIVED`/`VOID`, `PAID` → `VOID` y `WAIVED` → `VOID`; cualquier otra transición responde 400 (`Transición no permitida`), una fila inexistente 404, y exonerar o anular sin `notes` 400. El neto del mes es ventas brutas menos reembolsos más el arrastre del mes anterior; los descuentos se informan pero no se restan. Un neto negativo da comisión 0 y se arrastra al mes siguiente.
+
+#### Reemisión de un estado anulado
+
+`POST /api/v1/platform/statements/:restaurantId/:period/reissue` (sin cuerpo) devuelve a `ISSUED` un estado de cuenta que se anuló por error o con cifras que cambiaron.
+
+- Solo para un mes ya terminado (en `America/Santiago`) y para una fila guardada en estado `VOID`. Un mes en curso responde 400; un restaurante inexistente o sin fila para ese período, 404; una fila que no está `VOID`, 400 (`Solo se puede reemitir un estado de cuenta anulado.`).
+- Recalcula con los datos de hoy (ventas, propinas, descuentos, reembolsos y arrastre), toma el `platformFeeBps` actual del restaurante y reemplaza el desglose guardado. La fila queda `ISSUED` con `issuedAt` nuevo, `paidAt` y `notes` en `null`.
+- El cambio es condicional al estado `VOID` en la misma transacción: si otra persona la modificó entre tanto responde 409 y no escribe nada.
+- Audita `PLATFORM_STATEMENT_REISSUED` con el estado, las notas, las ventas netas y la comisión de antes y de después.
+- Responde la fila actualizada, igual que `PATCH`. No hay otra forma de salir de `VOID`.
+
+Programador: `PlatformStatementsScheduler` revisa cada 15 minutos y, desde el día 1 a las 03:00 (`America/Santiago`), crea las filas `DRAFT` del mes anterior de los restaurantes facturables que aún no tienen fila (si el día 1 no corrió, lo hace en la primera revisión posterior). Queda apagado con `NODE_ENV=test` o `PLATFORM_FEE_SCHEDULER_ENABLED=false` (doc 55).
+
 ## Reglas activas
 
 - `platform_admin` no administra restaurantes distintos del bootstrap salvo por estos endpoints; no hay borrado fisico de restaurantes, solo `status: INACTIVE`
