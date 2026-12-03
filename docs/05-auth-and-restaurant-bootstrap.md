@@ -56,8 +56,8 @@ Relaciones clave:
 
 ### Duracion de sesion y validacion actual
 
-- el backend emite un access token propio con duracion de `8h` (`JWT_ACCESS_TOKEN_EXPIRES_IN`)
-- la respuesta de `POST /api/v1/auth/login` incluye `accessToken`, `refreshToken`, `expiresIn` y `expiresAt`
+- el backend emite un access token propio con la duracion de `JWT_ACCESS_TOKEN_EXPIRES_IN`: el default de `validate-environment.ts` es `15m` y el `.env.example` la fija en `8h` (jornada operativa de un restaurante); `expiresIn` devuelve ese valor y `expiresAt` sale del `exp` del token
+- la respuesta de `POST /api/v1/auth/login` incluye `accessToken`, `refreshToken`, `expiresIn`, `expiresAt` y el perfil en `user` (ver "Perfil autenticado")
 - `GET /api/v1/auth/me` sigue siendo util para reconstruir el perfil operativo actual, pero no debe usarse como heartbeat agresivo del frontend
 - el frontend debe tratar el token como fuente primaria de expiracion local, usar `auth/me` para bootstrap, rehidratacion y revalidaciones puntuales, y usar `POST /auth/refresh` para renovar la sesion sin forzar un re-login completo
 
@@ -70,9 +70,19 @@ Esto es lo que garantiza que las credenciales de un restaurante no sirvan para e
 
 `platform_admin` no usa `restaurantSlug` — su identidad ya es un modelo separado (`platform_admins`), sin `restaurantId`.
 
+### Perfil autenticado (`user` y `GET /auth/me`)
+
+`POST /auth/login`, `POST /auth/refresh`, `POST /auth/pin/login` y `POST /auth/password/change` devuelven el perfil en `user`; `GET /auth/me` lo devuelve directo (`AuthenticatedProfileDto`).
+
+- Campos comunes: `authIdentityId`, `profileType`, `profileId`, `email`, `firstName`, `lastName`, `restaurantId` (`null` para `platform_admin`) y `branchRoles[]` (`branchId`, `branchName`, `role`, `branchStatus`; solo los roles `ACTIVE`).
+- Solo en perfiles `staff` (el de `platform_admin` no los trae):
+  - `restaurantSlug`: el `slug` del restaurante del perfil, el mismo valor que el login recibe como `restaurantSlug`. Permite armar el enlace de ingreso del equipo sin otra consulta (`GET /restaurants/by-slug/:slug` solo devuelve nombre y estado).
+  - `hasPin`: `true` si ya configuro un PIN.
+  - `isRestaurantOwner`: `true` cuando es ADMIN activo de todas las sucursales del restaurante (regla en "Dueño del restaurante"); indica que puede crear sucursales y gestionar pasarelas de pago (un ADMIN de solo algunas sucursales recibe 403 `RESTAURANT_OWNER_REQUIRED` en esas acciones).
+
 ### Refresh token (`POST /api/v1/auth/refresh`)
 
-El access token de `8h` no tiene forma de renovarse a si mismo, asi que existe un endpoint dedicado para eso. No lleva `JwtAuthGuard`: la propia validez del refresh token es la autenticacion.
+El access token no tiene forma de renovarse a si mismo, asi que existe un endpoint dedicado para eso. No lleva `JwtAuthGuard`: la propia validez del refresh token es la autenticacion.
 
 Request:
 
@@ -198,7 +208,7 @@ Esto mantiene la decision original del negocio:
 
 ## Dueño del restaurante
 
-Dueño = `ADMIN` activo en todas las sucursales del restaurante (el admin de un restaurante de una sola sucursal lo es). El perfil de `/auth/me` y del login trae `isRestaurantOwner`.
+Dueño = `ADMIN` activo en todas las sucursales del restaurante (el admin de un restaurante de una sola sucursal lo es). El perfil de `/auth/me` y del login trae `isRestaurantOwner`. La regla es la misma en el perfil y en `BranchAccessService` (`isOwnerOfAllBranches`): hay al menos un rol `ADMIN` activo y la cantidad de sucursales donde lo es alcanza el total de sucursales del restaurante, de cualquier estado (una sucursal `INACTIVE` cuenta en el total).
 
 - crear sucursales, conectar, desconectar, pausar, reanudar y elegir pasarela preferida (Mercado Pago y Transbank) exigen ser dueño: un ADMIN de solo algunas sucursales recibe 403 `RESTAURANT_OWNER_REQUIRED`. El primer alta de un restaurante sin sucursales sigue abierta al staff sin roles
 - `GET /payment-accounts/mercado-pago` y `GET /payment-accounts/transbank` solo responden a ADMIN, SUPERVISOR y CASHIER; solo ADMIN ve `externalAccountId`, `publicKey`, `childCommerceCode` y `lastErrorMessage`
