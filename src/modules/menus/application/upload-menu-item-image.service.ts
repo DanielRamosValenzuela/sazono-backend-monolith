@@ -22,6 +22,7 @@ import {
   buildMediaStoragePath,
   removeUnsharedMenuItemMedia,
 } from './menu-media-storage';
+import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
 type UploadedFile = {
@@ -144,6 +145,7 @@ export class UploadMenuItemImageService {
     );
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({
+      relationLoadStrategy: 'join',
       where: {
         id: menuItemId,
       },
@@ -157,13 +159,7 @@ export class UploadMenuItemImageService {
         modifierGroups: {
           orderBy: { sortOrder: 'asc' },
           include: {
-            modifierGroup: {
-              include: {
-                options: {
-                  orderBy: { sortOrder: 'asc' },
-                },
-              },
-            },
+            modifierGroup: { include: MODIFIER_GROUP_TREE_INCLUDE },
           },
         },
       },

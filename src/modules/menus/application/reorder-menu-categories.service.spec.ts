@@ -3,7 +3,7 @@
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { MenuStatus } from '@prisma/client';
+import { MenuStatus, type Prisma } from '@prisma/client';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -11,16 +11,12 @@ import { ReorderMenuCategoriesService } from './reorder-menu-categories.service'
 
 describe('ReorderMenuCategoriesService', () => {
   const menuFindUniqueMock = jest.fn();
-  const categoryUpdateMock = jest.fn();
-  const transactionMock = jest.fn();
+  const executeRawMock = jest.fn();
   const prisma = {
     menu: {
       findUnique: menuFindUniqueMock,
     },
-    menuCategory: {
-      update: categoryUpdateMock,
-    },
-    $transaction: transactionMock,
+    $executeRaw: executeRawMock,
   } as unknown as PrismaService;
 
   const ensureAccessMock = jest.fn();
@@ -45,10 +41,10 @@ describe('ReorderMenuCategoriesService', () => {
       branchId: 'branch-1',
       restaurantId: 'restaurant-1',
     });
-    transactionMock.mockResolvedValue([]);
+    executeRawMock.mockResolvedValue(3);
   });
 
-  it('reorders categories in a single transaction, sortOrder matching array index', async () => {
+  it('reorders categories with one statement scoped to the menu', async () => {
     menuFindUniqueMock.mockResolvedValue({
       id: 'menu-1',
       branchId: 'branch-1',
@@ -61,20 +57,11 @@ describe('ReorderMenuCategoriesService', () => {
     });
 
     expect(result).toEqual({ reorderedCount: 3 });
-    expect(transactionMock).toHaveBeenCalledTimes(1);
-    const updateCalls = categoryUpdateMock.mock.calls;
-    expect(updateCalls[0][0]).toEqual({
-      where: { id: 'cat-c' },
-      data: { sortOrder: 0 },
-    });
-    expect(updateCalls[1][0]).toEqual({
-      where: { id: 'cat-a' },
-      data: { sortOrder: 1 },
-    });
-    expect(updateCalls[2][0]).toEqual({
-      where: { id: 'cat-b' },
-      data: { sortOrder: 2 },
-    });
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    const statement = executeRawMock.mock.calls[0][0] as Prisma.Sql;
+    expect(statement.values).toEqual([['cat-c', 'cat-a', 'cat-b'], 'menu-1']);
+    expect(statement.sql).toContain('menu_categories');
+    expect(statement.sql).toContain('WITH ORDINALITY');
   });
 
   it('rejects when the id list does not match the menu categories', async () => {
@@ -90,7 +77,7 @@ describe('ReorderMenuCategoriesService', () => {
         orderedCategoryIds: ['cat-a', 'cat-missing'],
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(transactionMock).not.toHaveBeenCalled();
+    expect(executeRawMock).not.toHaveBeenCalled();
   });
 
   it('rejects reordering on a published menu', async () => {
@@ -106,6 +93,7 @@ describe('ReorderMenuCategoriesService', () => {
         orderedCategoryIds: ['cat-a'],
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+    expect(executeRawMock).not.toHaveBeenCalled();
   });
 
   it('rejects a menu id that does not exist', async () => {

@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { MenuStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -28,6 +29,7 @@ export class SetMenuItemModifierGroupsService {
     dto: SetMenuItemModifierGroupsDto,
   ): Promise<ModifierGroupResponseDto[]> {
     const item = await this.prisma.menuItem.findUnique({
+      relationLoadStrategy: 'join',
       where: { id: menuItemId },
       include: {
         menuCategory: {
@@ -51,9 +53,16 @@ export class SetMenuItemModifierGroupsService {
       Role.ADMIN,
     ]);
 
+    if (item.menuCategory.menu.status !== MenuStatus.DRAFT) {
+      throw new ConflictException(
+        'Solo se pueden editar los modificadores de un item sobre una carta en estado DRAFT.',
+      );
+    }
+
     const uniqueGroupIds = [...new Set(dto.modifierGroupIds)];
 
     const groups = await this.prisma.modifierGroup.findMany({
+      relationLoadStrategy: 'join',
       where: {
         id: { in: uniqueGroupIds },
         branchId,

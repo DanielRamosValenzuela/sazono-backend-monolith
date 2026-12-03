@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  assertValidGroupShape,
   isOptionEffectivelyAvailable,
   modifierGroupDepth,
   resolveModifierSelection,
@@ -218,4 +219,44 @@ describe('modifierGroupDepth', () => {
 
     expect(() => modifierGroupDepth(a)).toThrow(BadRequestException);
   });
+});
+
+describe('assertValidGroupShape', () => {
+  const shape = (
+    selectionType: string,
+    minSelect: number,
+    maxSelect: number | null,
+  ) => ({ selectionType, minSelect, maxSelect });
+
+  it.each([
+    ['ONE', 0, null],
+    ['ONE', 1, 1],
+    ['ONE', 0, 1],
+    ['MANY', 0, null],
+    ['MANY', 1, 3],
+    ['MANY', 2, 2],
+    ['MANY', 5, null],
+  ])('accepts %s min %s max %s', (selectionType, minSelect, maxSelect) => {
+    expect(() =>
+      assertValidGroupShape(shape(selectionType, minSelect, maxSelect)),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['ONE', 5, 5, 'más de 1 opción'],
+    ['ONE', 2, null, 'más de 1 opción'],
+    ['ONE', 0, 3, 'como máximo 1 opción'],
+    ['MANY', 0, 0, 'al menos 1'],
+    ['ONE', 0, 0, 'al menos 1'],
+    ['MANY', 3, 2, 'no puede ser menor que el mínimo'],
+  ])(
+    'rejects %s min %s max %s',
+    (selectionType, minSelect, maxSelect, message) => {
+      const run = () =>
+        assertValidGroupShape(shape(selectionType, minSelect, maxSelect));
+
+      expect(run).toThrow(BadRequestException);
+      expect(run).toThrow(message);
+    },
+  );
 });

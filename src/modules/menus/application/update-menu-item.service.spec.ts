@@ -307,4 +307,90 @@ describe('UpdateMenuItemService', () => {
       service.execute(authUser, 'item-1', { name: 'Nuevo nombre' }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+  describe('preparation station changes', () => {
+    const itemOnStation = (preparationStationId: string) => ({
+      id: 'item-1',
+      preparationStationId,
+      menuCategory: {
+        id: 'category-1',
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      },
+    });
+    const updatedOnStation = (stationId: string) => ({
+      id: 'item-1',
+      menuCategoryId: 'category-1',
+      name: 'Pisco Sour',
+      description: null,
+      price: { toString: () => '6900' },
+      sku: null,
+      itemType: 'DRINK',
+      isAvailable: true,
+      sortOrder: 0,
+      media: [],
+      preparationStation: {
+        id: stationId,
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.INACTIVE,
+      },
+      modifierGroups: [],
+    });
+
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        branchId: 'branch-1',
+        restaurantId: 'restaurant-1',
+      });
+    });
+
+    it('saves an item whose unchanged station is inactive without looking the station up', async () => {
+      itemFindUniqueMock.mockResolvedValue(itemOnStation('station-1'));
+      itemUpdateMock.mockResolvedValue(updatedOnStation('station-1'));
+
+      const result = await service.execute(authUser, 'item-1', {
+        price: '6900',
+        preparationStationId: 'station-1',
+      });
+
+      expect(result.price).toBe('6900');
+      expect(stationFindUniqueMock).not.toHaveBeenCalled();
+      expect(itemUpdateMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects moving the item to a different inactive station', async () => {
+      itemFindUniqueMock.mockResolvedValue(itemOnStation('station-1'));
+      stationFindUniqueMock.mockResolvedValue({
+        id: 'station-2',
+        branchId: 'branch-1',
+        status: PreparationStationStatus.INACTIVE,
+      });
+
+      await expect(
+        service.execute(authUser, 'item-1', {
+          preparationStationId: 'station-2',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(itemUpdateMock).not.toHaveBeenCalled();
+    });
+
+    it('moves the item to a different active station', async () => {
+      itemFindUniqueMock.mockResolvedValue(itemOnStation('station-1'));
+      stationFindUniqueMock.mockResolvedValue({
+        id: 'station-2',
+        branchId: 'branch-1',
+        status: PreparationStationStatus.ACTIVE,
+      });
+      itemUpdateMock.mockResolvedValue(updatedOnStation('station-2'));
+
+      await service.execute(authUser, 'item-1', {
+        preparationStationId: 'station-2',
+      });
+
+      const updateArgs = itemUpdateMock.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(updateArgs.data).toEqual({ preparationStationId: 'station-2' });
+    });
+  });
 });

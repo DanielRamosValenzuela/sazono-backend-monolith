@@ -32,6 +32,7 @@ export class ListMenusService {
         },
       }),
       this.prisma.menu.findMany({
+        relationLoadStrategy: 'join',
         where: {
           branchId: query.branchId,
         },

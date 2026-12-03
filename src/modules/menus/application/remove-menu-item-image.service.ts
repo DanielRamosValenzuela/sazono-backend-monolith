@@ -10,6 +10,7 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapMenuItemModifierGroups } from './menu-mapper';
 import { removeUnsharedMenuItemMedia } from './menu-media-storage';
+import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
 @Injectable()
@@ -75,6 +76,7 @@ export class RemoveMenuItemImageService {
     );
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({
+      relationLoadStrategy: 'join',
       where: {
         id: menuItemId,
       },
@@ -84,13 +86,7 @@ export class RemoveMenuItemImageService {
         modifierGroups: {
           orderBy: { sortOrder: 'asc' },
           include: {
-            modifierGroup: {
-              include: {
-                options: {
-                  orderBy: { sortOrder: 'asc' },
-                },
-              },
-            },
+            modifierGroup: { include: MODIFIER_GROUP_TREE_INCLUDE },
           },
         },
       },

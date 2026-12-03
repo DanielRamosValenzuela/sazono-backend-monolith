@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { ModifierSelectionType, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
   MODIFIER_MAX_DEPTH,
+  assertValidGroupShape,
   modifierGroupDepth,
 } from '../domain/modifier-tree';
 import { MODIFIER_GROUP_ANCESTRY_INCLUDE } from './modifier-group-include';
@@ -30,13 +31,16 @@ export class CreateModifierGroupService {
     ]);
 
     const minSelect = dto.minSelect ?? 0;
-    const maxSelect = dto.maxSelect ?? null;
+    const requestedMaxSelect = dto.maxSelect ?? null;
 
-    if (maxSelect !== null && maxSelect < minSelect) {
-      throw new BadRequestException(
-        'El maximo de selecciones no puede ser menor que el minimo.',
-      );
-    }
+    assertValidGroupShape({
+      selectionType: dto.selectionType,
+      minSelect,
+      maxSelect: requestedMaxSelect,
+    });
+
+    const maxSelect =
+      dto.selectionType === ModifierSelectionType.ONE ? 1 : requestedMaxSelect;
 
     let depth = 1;
 
