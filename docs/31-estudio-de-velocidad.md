@@ -197,6 +197,43 @@ CREATE INDEX CONCURRENTLY payment_attempts_bill_created_idx
 
 Justificación: `orders (branch_id, created_at, status)` sirve a `groupOrdersByStatusInRange` de analytics (el índice actual `(branch_id, status)` no cubre el rango por fecha); `station_ticket_items (order_item_id)` cubre la relación inversa (el único índice único es `(station_ticket_id, order_item_id)`) y hoy tiene 91 `seq_scan` contra 9 `idx_scan`; `payments (bill_id, status, paid_at)` sirve a las subconsultas correlacionadas `MAX(paid_at)` por cuenta de los reportes `sales-by-order`/`payments`; el índice parcial de `station_tickets` sirve a la lista de cocina (`ORDER BY sent_at, created_at` con filtro de estado). El último es opcional: aplicarlo solo si se consulta por ese patrón. Ya existen y están bien: `bills (branch_id, closed_at)`, `table_sessions (branch_id, status)` y los parciales de mostrador, `staff_users (auth_user_id, restaurant_id)` único, `restaurants.slug` único, `tables.qr_token` único, `translations (entity_type, entity_id, locale, field_name)`.
 
+**Estado (2026-12-03):** el advisor de rendimiento de Supabase reporta 28 claves foráneas sin índice que las cubra (las tablas más grandes tienen unas 500 filas). Los índices de arriba (salvo el parcial de `station_tickets`, opcional) más un índice por cada clave foránea sin cobertura quedan **pendientes de aprobación del dueño**: no se aplicó ninguna migración. Se usan los nombres por defecto de Prisma (`<tabla>_<columnas>_idx`) y solo índices que Prisma sabe expresar, para poder reflejarlos con `@@index` en `schema.prisma` en el mismo cambio y no generar deriva. Con tablas tan chicas un `CREATE INDEX` normal dentro de la migración es suficiente; con tablas grandes conviene `CREATE INDEX CONCURRENTLY` fuera de la transacción. El índice único de `participant_token` es el mismo de la sección de splits (un solo token por participante, hoy 36 filas con 36 tokens distintos) y acelera `GET /qr/split-participants/:token`.
+
+```sql
+CREATE INDEX IF NOT EXISTS orders_branch_id_created_at_status_idx ON orders (branch_id, created_at, status);
+CREATE INDEX IF NOT EXISTS payments_bill_id_status_paid_at_idx ON payments (bill_id, status, paid_at);
+CREATE INDEX IF NOT EXISTS payment_attempts_bill_id_created_at_idx ON payment_attempts (bill_id, created_at);
+CREATE INDEX IF NOT EXISTS tax_documents_branch_id_created_at_idx ON tax_documents (branch_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS station_ticket_items_order_item_id_idx ON station_ticket_items (order_item_id);
+CREATE INDEX IF NOT EXISTS station_tickets_preparation_station_id_idx ON station_tickets (preparation_station_id);
+CREATE INDEX IF NOT EXISTS table_sessions_assigned_staff_user_id_idx ON table_sessions (assigned_staff_user_id);
+CREATE INDEX IF NOT EXISTS table_sessions_opened_by_staff_user_id_idx ON table_sessions (opened_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS table_sessions_closed_by_staff_user_id_idx ON table_sessions (closed_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS tables_zone_id_idx ON tables (zone_id);
+CREATE INDEX IF NOT EXISTS staff_user_zones_zone_id_idx ON staff_user_zones (zone_id);
+CREATE INDEX IF NOT EXISTS order_items_menu_item_id_idx ON order_items (menu_item_id);
+CREATE INDEX IF NOT EXISTS orders_created_by_staff_user_id_idx ON orders (created_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS tax_documents_reference_document_id_idx ON tax_documents (reference_document_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_applied_by_staff_user_id_idx ON bill_discounts (applied_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_approved_by_staff_user_id_idx ON bill_discounts (approved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_voided_by_staff_user_id_idx ON bill_discounts (voided_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_restaurant_id_idx ON bill_discounts (restaurant_id);
+CREATE INDEX IF NOT EXISTS bills_resolved_by_staff_user_id_idx ON bills (resolved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_movements_staff_user_id_idx ON cash_movements (staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_sessions_closed_by_staff_user_id_idx ON cash_sessions (closed_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_sessions_restaurant_id_idx ON cash_sessions (restaurant_id);
+CREATE INDEX IF NOT EXISTS menu_categories_parent_id_idx ON menu_categories (parent_id);
+CREATE INDEX IF NOT EXISTS order_item_modifiers_modifier_option_id_idx ON order_item_modifiers (modifier_option_id);
+CREATE INDEX IF NOT EXISTS payment_attempts_restaurant_payment_account_id_idx ON payment_attempts (restaurant_payment_account_id);
+CREATE INDEX IF NOT EXISTS payment_oauth_states_created_by_staff_user_id_idx ON payment_oauth_states (created_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS payment_oauth_states_restaurant_id_idx ON payment_oauth_states (restaurant_id);
+CREATE INDEX IF NOT EXISTS print_jobs_reprint_of_id_idx ON print_jobs (reprint_of_id);
+CREATE INDEX IF NOT EXISTS refunds_approved_by_staff_user_id_idx ON refunds (approved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS refunds_requested_by_staff_user_id_idx ON refunds (requested_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS refunds_restaurant_id_idx ON refunds (restaurant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS bill_split_participants_participant_token_key ON bill_split_participants (participant_token);
+```
+
 ### 4.8 Riesgo: rate limit compartido (no es velocidad, pero se manifiesta como lentitud y errores 429)
 
 `ThrottlerGuard` es global con 100 req/60 s y rastrea por `req.ip`. `main.ts` no configura `trust proxy`, así que detrás de Render (y de Cloudflare) `req.ip` es la dirección del proxy, no la del cliente. Evidencia: contra Render, `x-ratelimit-remaining` baja 99, 98, 97, 96 incluso cuando se envían cabeceras `X-Forwarded-For` distintas (9.9.9.9, 8.8.4.4): la clave no depende de la IP declarada del cliente. La UI además llama al backend desde el servidor de Next (`/api/backend`), con lo que todos sus usuarios llegan por una sola IP de salida. Consumo de referencia por pantalla abierta (intervalos del código de `sazono-ui`): cocina 7,5 req/min (8 s), mostrador 7,5, salón ~13 (15 s, 15 s y 12 s), cada comensal en QR 12 (órdenes y cuenta cada 10 s). Un restaurante con 1 cocina, 2 salones, 1 mostrador y 20 comensales ya consume ~280 req/min. Si el balde es realmente compartido, el límite se alcanza con una sola sucursal ocupada. Acción propuesta en la sección 6 (verificar con un log de `req.ip` y configurar `trust proxy` con el número de saltos correcto; es un cambio de seguridad, por eso no se aplicó aquí).
@@ -316,6 +353,8 @@ Todo lo siguiente quedó **sin tocar** porque otros agentes trabajan en `menus`,
 | `application/report-scope.service.ts` (`resolve` y `resolveAccess`, líneas ~76 y ~118) y `infrastructure/reports.prisma.repository.ts` `findBranchTimezone` (~243) | Antes de la consulta del reporte hay 4 viajes en serie: `ensureAccess` (2, ahora 0 con caché), `branch.findUnique` y luego `restaurant` para la zona horaria. Ese es el 80 % del tiempo de `sales-by-hierarchy` (5 consultas, solo 1 es el reporte) | Una sola consulta `branch.findUnique({ select: { restaurantId, restaurant: { select: { timezone } } } })` (join) o `$queryRaw`; ahorra 1 viaje y deja el costo del reporte en 1 a 2 viajes |
 | `reports.prisma.repository.ts` `$queryRaw` de `sales-by-order` (~260 y ~305) | `COUNT(*) FROM (SELECT ... CROSS JOIN LATERAL (SELECT MAX(lp.paid_at) FROM payments lp ...))`: subconsultas correlacionadas por cuenta; hoy instantáneas (62 cuentas) pero escalan con el número de cuentas | Índice `payments (bill_id, status, paid_at)` (sección 4.7) y, si se vuelve lento, materializar `closed_at` efectivo en `bills` |
 | Páginas de 27 a 31 KB (`sales-by-order`, `payments`) | Respuesta JSON grande por defecto | Límite por defecto más bajo (`limit`) y, para cierres, preferir `format=csv` en streaming (ya existe) |
+
+**Estado (2026-12-03):** la zona horaria de la sucursal ya sale de una sola consulta (join de `branches` con `restaurants`, gracias a `relationJoins`) y además se guarda 5 minutos en la caché (`BranchTimezoneService`, clave `branch-timezone:<branchId>`); `UpdateRestaurantService` la invalida al cambiar `timezone`. Medido en QA: `sales-by-method` pasó de 2 consultas y 460 ms a 1 consulta y 290 ms; `summary-kpis` de 453 ms a 249 ms.
 
 ### 7.3 `src/modules/kitchen`
 
