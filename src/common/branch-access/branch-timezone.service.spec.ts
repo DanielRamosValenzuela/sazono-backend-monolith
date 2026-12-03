@@ -15,6 +15,7 @@ describe('BranchTimezoneService', () => {
     );
     findUnique.mockResolvedValue({
       restaurant: { timezone: 'America/Santiago' },
+      settings: { businessDayStartHour: 4 },
     });
   });
 
@@ -25,7 +26,45 @@ describe('BranchTimezoneService', () => {
     expect(findUnique).toHaveBeenCalledTimes(1);
     expect(findUnique).toHaveBeenCalledWith({
       where: { id: 'branch-1' },
-      select: { restaurant: { select: { timezone: true } } },
+      select: {
+        restaurant: { select: { timezone: true } },
+        settings: { select: { businessDayStartHour: true } },
+      },
+    });
+  });
+
+  it('serves the business day start hour from the same cached read and defaults it without settings', async () => {
+    await expect(service.findClock('branch-1')).resolves.toEqual({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
+    });
+    await service.findClock('branch-1');
+
+    expect(findUnique).toHaveBeenCalledTimes(1);
+
+    findUnique.mockResolvedValueOnce({
+      restaurant: { timezone: 'America/Santiago' },
+      settings: null,
+    });
+
+    await expect(service.findClock('branch-2')).resolves.toEqual({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
+    });
+  });
+
+  it('forgets a single branch after its settings change', async () => {
+    await service.findClock('branch-1');
+    findUnique.mockResolvedValue({
+      restaurant: { timezone: 'America/Santiago' },
+      settings: { businessDayStartHour: 0 },
+    });
+
+    await service.invalidateBranch('branch-1');
+
+    await expect(service.findClock('branch-1')).resolves.toEqual({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
     });
   });
 
@@ -51,6 +90,7 @@ describe('BranchTimezoneService', () => {
     await service.find('branch-2');
     findUnique.mockResolvedValue({
       restaurant: { timezone: 'America/Punta_Arenas' },
+      settings: null,
     });
 
     await service.invalidateRestaurant('restaurant-1');

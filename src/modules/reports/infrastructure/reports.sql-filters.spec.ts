@@ -3,6 +3,7 @@ import type { BranchTimezoneService } from '../../../common/branch-access/branch
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsPrismaRepository } from './reports.prisma.repository';
+import { WAITER_ID_SQL } from './report-sql';
 
 describe('ReportsPrismaRepository filters', () => {
   const queryRawMock = jest.fn();
@@ -48,6 +49,56 @@ describe('ReportsPrismaRepository filters', () => {
 
   beforeEach(() => {
     queryRawMock.mockReset();
+  });
+
+  describe('closed versus partially collected bills', () => {
+    it('exposes the bill status in the eligible bills and in the page rows', async () => {
+      const query = await last(() =>
+        repository.findBillPage(billFilter, null, 51),
+      );
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('b.status::text AS bill_status');
+      expect(flat).toContain('pg.bill_status');
+    });
+
+    it('counts only PAID bills as bills and sums the rest as partial collections without changing the money', async () => {
+      const query = await last(() => repository.findMethodTotals(billFilter));
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain(
+        "COUNT(*) FILTER (WHERE bill_status = 'PAID')::int AS bills",
+      );
+      expect(flat).toContain(
+        "COUNT(*) FILTER (WHERE bill_status <> 'PAID')::int AS partial_bills",
+      );
+      expect(flat).toContain("SUM(total) FILTER (WHERE bill_status <> 'PAID')");
+      expect(flat).toContain(
+        'COALESCE(SUM(p.amount - p.tip_amount), 0) AS consumption',
+      );
+    });
+  });
+
+  describe('waiter attribution', () => {
+    it('joins the waiter name through the assigned, opener and first order creator fallback in every listing', async () => {
+      const join = `LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL.sql}`;
+      const page = await last(() =>
+        repository.findBillPage(billFilter, null, 10),
+      );
+      const payments = await last(() =>
+        repository.findPaymentsPage(paymentsFilter, null, 10),
+      );
+      queryRawMock.mockClear();
+      await last(() => repository.findOrderDetail(branchId, uuid));
+      const detail = queryRawMock.mock.calls[0][0] as Prisma.Sql;
+
+      expect(WAITER_ID_SQL.sql).toContain(
+        'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, (',
+      );
+      expect(page.sql).toContain(join);
+      expect(payments.sql).toContain(join);
+      expect(detail.sql).toContain(join);
+    });
   });
 
   describe('findBillPage', () => {
@@ -132,7 +183,7 @@ describe('ReportsPrismaRepository filters', () => {
         ),
       );
 
-      expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
       expect(query.sql).toContain('t.id = ?::uuid');
       expect(query.sql).toContain('t.zone_id = ?::uuid');
       expect(query.sql).toContain('agg.method_count > 1');
@@ -307,7 +358,7 @@ describe('ReportsPrismaRepository filters', () => {
       expect(totals.sql).toContain('WITH e AS (');
       expect(totals.sql).toContain('bill_count');
       expect(totals.sql).toContain('(SELECT bills FROM bill_count) AS bills');
-      expect(totals.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(totals.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
       expect(totals.sql).toContain("ILIKE ? ESCAPE '!'");
       expect(totals.values).toEqual(
         expect.arrayContaining([uuid, '%ana%', branchId]),
@@ -318,27 +369,34 @@ describe('ReportsPrismaRepository filters', () => {
     });
   });
 
-  describe('findHierarchyLines', () => {
-    it('applies the bill level filters to the eligible bills', async () => {
-      const query = await last(() =>
-        repository.findHierarchyLines({
-          ...base,
-          waiterId: uuid,
-          zoneId: uuid,
-          weekdays: [6, 7],
-          sources: ['CASHIER'],
-          cashierId: uuid,
-          methods: ['CASH'],
-          includeModifiers: true,
-        }),
-      );
+  describe('hierarchy queries', () => {
+    const hierarchyFilter = {
+      ...base,
+      waiterId: uuid,
+      zoneId: uuid,
+      weekdays: [6, 7],
+      sources: ['CASHIER' as const],
+      cashierId: uuid,
+      methods: ['CASH' as const],
+      includeModifiers: true,
+    };
 
-      expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
-      expect(query.sql).toContain('t.zone_id = ?::uuid');
-      expect(query.sql).toContain('EXTRACT(ISODOW FROM');
-      expect(query.sql).toContain('p.source IN (?)');
-      expect(query.sql).toContain('p.staff_user_id = ?::uuid');
-    });
+    it.each([
+      ['findCollectedBillLines'],
+      ['findCancelledQuantityLines'],
+      ['findCollectedTotal'],
+    ] as const)(
+      '%s applies the bill level filters to the eligible bills',
+      async (method) => {
+        const query = await last(() => repository[method](hierarchyFilter));
+
+        expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
+        expect(query.sql).toContain('t.zone_id = ?::uuid');
+        expect(query.sql).toContain('EXTRACT(ISODOW FROM');
+        expect(query.sql).toContain('p.source IN (?)');
+        expect(query.sql).toContain('p.staff_user_id = ?::uuid');
+      },
+    );
   });
 
   describe('findPaymentsPage', () => {
@@ -396,6 +454,43 @@ describe('ReportsPrismaRepository filters', () => {
       expect(bySource.sql).toContain('p.source IN (?)');
     });
 
+    it.each([
+      ['page', () => repository.findPaymentsPage(paymentsFilter, null, 10)],
+      ['totals', () => repository.findPaymentStatusTotals(paymentsFilter)],
+    ])(
+      'bounds the dates inside each arm of the union so the %s query can use the date indexes',
+      async (_name, run) => {
+        const query = await last(run);
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(
+          '(p.paid_at >= ? AND p.paid_at < ?) OR (p.paid_at IS NULL AND p.created_at >= ? AND p.created_at < ?)',
+        );
+        expect(flat).toContain('a.created_at >= ? AND a.created_at < ?');
+        expect(flat).not.toContain('OR (pa.bill_id = a.bill_id');
+        expect(flat.split('NOT EXISTS').length - 1).toBe(2);
+        expect(flat).toContain('pa.payment_attempt_id = a.id )');
+        expect(flat).toContain('u.event_at >= ?');
+        expect(flat).toContain('u.event_at < ?');
+      },
+    );
+
+    it.each([
+      ['page', () => repository.findPaymentsPage(paymentsFilter, null, 10)],
+      ['totals', () => repository.findPaymentStatusTotals(paymentsFilter)],
+    ])(
+      'hides MANUAL attempts left PENDING for more than 10 minutes in the %s query without hiding gateway attempts',
+      async (_name, run) => {
+        const query = await last(run);
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(
+          "AND NOT ( a.provider = 'MANUAL' AND a.status = 'PENDING' AND a.created_at < NOW() - INTERVAL '10 minutes' )",
+        );
+        expect(flat).not.toContain("a.provider <> 'MANUAL'");
+      },
+    );
+
     it('applies amount, tip, time, weekday, place and search filters to rows and totals alike', async () => {
       const filter = {
         ...paymentsFilter,
@@ -419,7 +514,7 @@ describe('ReportsPrismaRepository filters', () => {
       );
 
       for (const query of [page, totals]) {
-        expect(query.sql).toContain('ts.assigned_staff_user_id = ?::uuid');
+        expect(query.sql).toContain(`${WAITER_ID_SQL.sql} = ?::uuid`);
         expect(query.sql).toContain('u.amount >= ?::numeric');
         expect(query.sql).toContain('u.amount <= ?::numeric');
         expect(query.sql).toContain('u.tip = 0');

@@ -29,6 +29,7 @@ const authUser = {
 const scope: ReportScope = {
   branchId: 'branch-1',
   timeZone: 'America/Santiago',
+  businessDayStartHour: 0,
   from: '2026-07-14',
   to: '2026-07-15',
   start: new Date('2026-07-14T04:00:00.000Z'),
@@ -177,6 +178,51 @@ describe('buildSalesByOrderRow', () => {
     expect(row.orderNumber).toBe('111111');
   });
 
+  it('labels bills that are not closed as Parcial or Abandonada con pago and keeps the closed ones as Pagado or Mixto', () => {
+    const payments = [payment('p1', BILL_A, 4000, 0, 'CASH')];
+    const closedAt = '2026-07-15T15:00:00.000Z';
+    const closed = buildSalesByOrderRow(
+      bill(BILL_A, closedAt, { bill_status: 'PAID' }),
+      payments,
+    );
+    const mixed = buildSalesByOrderRow(
+      bill(BILL_A, closedAt, { bill_status: 'PAID' }),
+      [...payments, payment('p2', BILL_A, 1000, 0, 'DEBIT_CARD')],
+    );
+    const partial = buildSalesByOrderRow(
+      bill(BILL_A, closedAt, { bill_status: 'PARTIALLY_PAID' }),
+      payments,
+    );
+    const abandoned = buildSalesByOrderRow(
+      bill(BILL_A, closedAt, { bill_status: 'ABANDONED' }),
+      [...payments, payment('p2', BILL_A, 1000, 0, 'DEBIT_CARD')],
+    );
+
+    expect(closed).toMatchObject({
+      paymentStatus: 'Pagado',
+      billStatus: 'PAID',
+    });
+    expect(mixed.paymentStatus).toBe('Mixto');
+    expect(partial).toMatchObject({
+      paymentStatus: 'Parcial',
+      billStatus: 'PARTIALLY_PAID',
+      total: '4000',
+    });
+    expect(abandoned).toMatchObject({
+      paymentStatus: 'Abandonada con pago',
+      billStatus: 'ABANDONED',
+      total: '5000',
+    });
+  });
+
+  it('treats a row without bill status as a closed bill', () => {
+    const row = buildSalesByOrderRow(bill(BILL_A, '2026-07-15T15:00:00.000Z'), [
+      payment('p1', BILL_A, 500, 0, 'CASH'),
+    ]);
+
+    expect(row).toMatchObject({ paymentStatus: 'Pagado', billStatus: 'PAID' });
+  });
+
   it('uses the counter ticket number as comanda when present', () => {
     const row = buildSalesByOrderRow(
       bill(BILL_A, '2026-07-15T15:00:00.000Z', { ticket_number: 42 }),
@@ -188,6 +234,64 @@ describe('buildSalesByOrderRow', () => {
 });
 
 describe('buildSalesByOrderTotals', () => {
+  it('keeps the money of partially collected bills in the totals but reports them apart from the closed bill count', () => {
+    const totals = buildSalesByOrderTotals(2, [
+      {
+        method: 'CASH',
+        payments: 3,
+        consumption: 20000,
+        tip: 0,
+        bills: 2,
+        partial_bills: 1,
+        partial_amount: 4000,
+      },
+    ] satisfies MethodTotalRecord[]);
+
+    expect(totals).toMatchObject({
+      bills: 2,
+      total: '20000',
+      payable: '20000',
+      partialCollections: { bills: 1, amount: '4000' },
+    });
+  });
+
+  it('reports the fully discounted bills without payment apart while keeping them in total and discounts', () => {
+    const totals = buildSalesByOrderTotals(
+      1,
+      [
+        {
+          method: 'CASH',
+          payments: 1,
+          consumption: 5000,
+          tip: 0,
+          discounts: 1000,
+        },
+      ] satisfies MethodTotalRecord[],
+      null,
+      { bills: 2, amount: new Prisma.Decimal(9000) },
+    );
+
+    expect(totals).toMatchObject({
+      bills: 1,
+      total: '15000',
+      discounts: '10000',
+      payable: '5000',
+      discountOnly: { bills: 2, amount: '9000' },
+    });
+    expect(buildSalesByOrderTotals(0, []).discountOnly).toEqual({
+      bills: 0,
+      amount: '0',
+    });
+  });
+
+  it('reports no partial collections when every bill is closed', () => {
+    const totals = buildSalesByOrderTotals(1, [
+      { method: 'CASH', payments: 1, consumption: 5000, tip: 0 },
+    ] satisfies MethodTotalRecord[]);
+
+    expect(totals.partialCollections).toEqual({ bills: 0, amount: '0' });
+  });
+
   it('adds every method group and keeps tip separate from the sale', () => {
     const totals = buildSalesByOrderTotals(3, [
       { method: 'CASH', payments: 4, consumption: '10000.00', tip: '1000.00' },
@@ -255,7 +359,10 @@ describe('GetSalesByOrderService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     findRefundsByMethodMock.mockResolvedValue([]);
-    findDiscountOnlyTotalMock.mockResolvedValue(new Prisma.Decimal(0));
+    findDiscountOnlyTotalMock.mockResolvedValue({
+      bills: 0,
+      amount: new Prisma.Decimal(0),
+    });
     resolveMock.mockResolvedValue(scope);
     findMethodTotalsMock.mockResolvedValue([
       { method: 'CASH', payments: 2, consumption: 12000, tip: 1000, bills: 3 },
@@ -583,6 +690,36 @@ describe('GetSalesByOrderService', () => {
     expect(lines[0].split(';')).toHaveLength(
       lines[lines.length - 1].split(';').length,
     );
+  });
+
+  it('adds a CSV line for fully discounted bills without payment so the rows add up to the TOTAL row', async () => {
+    findBillPageMock.mockResolvedValueOnce([
+      page(BILL_A, '2026-07-16T03:30:00.000Z', [
+        payment('p1', BILL_A, 11000, 1000, 'CASH'),
+      ]),
+    ]);
+    findDiscountOnlyTotalMock.mockResolvedValue({
+      bills: 2,
+      amount: new Prisma.Decimal(9000),
+    });
+
+    const download = await service.executeCsv(authUser, 'branch-1', {});
+    let text = '';
+
+    for await (const chunk of download.stream) {
+      text += String(chunk);
+    }
+
+    const lines = text.split('\r\n').filter((line) => line.length > 0);
+    const discountLine = lines[lines.length - 2].split(';');
+
+    expect(discountLine[0]).toBe(
+      'CUENTAS CERRADAS 100% CON DESCUENTO SIN COBRO',
+    );
+    expect(discountLine.slice(1, 2)).toEqual(['2']);
+    expect(discountLine.slice(9, 12)).toEqual(['9000', '9000', '0']);
+    expect(discountLine).toHaveLength(lines[0].split(';').length);
+    expect(lines[lines.length - 1].split(';')[9]).toBe('26000');
   });
 
   it('streams the CSV with the requested ordering and a full batch size', async () => {

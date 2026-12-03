@@ -145,9 +145,12 @@ export const EMPTY_FILTERS: ReportFilters = {
   categoryPath: null,
 };
 
+export type { BranchClock } from '../../../common/branch-access/branch-timezone.service';
+
 export type ReportScope = {
   branchId: string;
   timeZone: string;
+  businessDayStartHour: number;
   from: string;
   to: string;
   start: Date;

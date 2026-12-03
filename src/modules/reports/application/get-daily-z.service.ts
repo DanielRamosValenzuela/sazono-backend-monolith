@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { zonedDateKey } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { businessDateKey } from '../../../common/time/restaurant-time';
 import { computeVatBreakdown } from '../../billing/domain/tax-policy';
 import {
   DailyZPrismaRepository,
@@ -21,10 +21,14 @@ import {
   type HierarchyLineRecord,
 } from '../infrastructure/reports.prisma.repository';
 import { buildCashSessionRows, type CashSessionRow } from './cash-session-rows';
-import { normalizePath } from './hierarchy-tree';
+import { UNALLOCATED_LABEL, normalizePath } from './hierarchy-tree';
 import { ZERO, money, percent, toBillFilter } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
-import { METHOD_LABELS, type MethodKey } from './report-types';
+import {
+  METHOD_LABELS,
+  type MethodKey,
+  type ReportScope,
+} from './report-types';
 
 export type DailyZMethodRow = {
   method: MethodKey;
@@ -59,6 +63,7 @@ export type DailyZSales = {
     firstNumber: number | null;
     lastNumber: number | null;
   };
+  partialCollections: { bills: number; amount: string };
   netAmount: string;
   exemptAmount: string;
   vatAmount: string;
@@ -101,6 +106,7 @@ export type DailyZResponse = {
   branchId: string;
   date: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierScoped: boolean;
   sales: DailyZSales | null;
   refunds: DailyZRefunds | null;
@@ -134,6 +140,10 @@ export function buildDailyZSales(
       count: range.bills,
       firstNumber: range.first_number,
       lastNumber: range.last_number,
+    },
+    partialCollections: {
+      bills: range.partial_bills ?? 0,
+      amount: money(range.partial_amount ?? 0),
     },
     netAmount: money(vat.netAmount),
     exemptAmount: money(vat.exemptAmount),
@@ -173,17 +183,29 @@ export function buildDailyZAfterRefunds(
   sales: DailyZSales,
   refunds: DailyZRefunds,
 ): DailyZAfterRefunds {
+  const vat = computeVatBreakdown(
+    new Prisma.Decimal(sales.total).sub(refunds.consumption),
+  );
+
   return {
-    netAmount: money(
-      new Prisma.Decimal(sales.netAmount).sub(refunds.netAmount),
-    ),
-    exemptAmount: sales.exemptAmount,
-    vatAmount: money(
-      new Prisma.Decimal(sales.vatAmount).sub(refunds.vatAmount),
-    ),
+    netAmount: money(vat.netAmount),
+    exemptAmount: money(vat.exemptAmount),
+    vatAmount: money(vat.vatAmount),
     tipAmount: money(
       new Prisma.Decimal(sales.tipAmount).sub(refunds.tipAmount),
     ),
+  };
+}
+
+export function reconcileRefundVat(
+  sales: DailyZSales,
+  refunds: DailyZRefunds,
+  after: DailyZAfterRefunds,
+): DailyZRefunds {
+  return {
+    ...refunds,
+    netAmount: money(new Prisma.Decimal(sales.netAmount).sub(after.netAmount)),
+    vatAmount: money(new Prisma.Decimal(sales.vatAmount).sub(after.vatAmount)),
   };
 }
 
@@ -236,19 +258,87 @@ export function allocateCollectedLines(
     );
 
     shares[largest] = shares[largest].add(collected.sub(sum(shares)));
-    billLines.forEach((line, index) =>
-      result.push({
+    billLines.forEach((line, index) => {
+      const record: HierarchyLineRecord = {
         category_path: line.category_path,
         item_name: line.item_name,
         station_name: line.station_name,
         amount: shares[index],
         quantity: line.quantity,
         cancelled_quantity: 0,
-      }),
-    );
+      };
+
+      if (line.modifiers_amount !== undefined) {
+        record.modifiers_amount = modifiersShare(shares[index], line);
+      }
+
+      result.push(record);
+    });
   }
 
   return result;
+}
+
+function modifiersShare(
+  share: Prisma.Decimal,
+  line: CollectedBillLineRecord,
+): Prisma.Decimal {
+  const lineAmount = new Prisma.Decimal(line.amount);
+  const modifiers = new Prisma.Decimal(line.modifiers_amount ?? 0);
+
+  if (lineAmount.lte(0) || modifiers.lte(0)) {
+    return ZERO;
+  }
+
+  return Prisma.Decimal.min(
+    share,
+    share.mul(modifiers).div(lineAmount).toDecimalPlaces(0),
+  );
+}
+
+export function withUnallocatedRemainder(
+  allocated: HierarchyLineRecord[],
+  collectedTotal: Prisma.Decimal.Value,
+): HierarchyLineRecord[] {
+  const remainder = new Prisma.Decimal(collectedTotal).sub(
+    sum(allocated.map((line) => line.amount)),
+  );
+
+  if (remainder.isZero()) {
+    return allocated;
+  }
+
+  return [
+    ...allocated,
+    {
+      category_path: [UNALLOCATED_LABEL],
+      item_name: UNALLOCATED_LABEL,
+      station_name: '-',
+      amount: remainder,
+      quantity: 0,
+      cancelled_quantity: 0,
+    },
+  ];
+}
+
+export function buildCollectedHierarchyLines(
+  lines: CollectedBillLineRecord[],
+  collectedTotal: Prisma.Decimal.Value,
+  includeModifiers: boolean,
+): HierarchyLineRecord[] {
+  const withRemainder = withUnallocatedRemainder(
+    allocateCollectedLines(lines),
+    collectedTotal,
+  );
+
+  if (includeModifiers) {
+    return withRemainder;
+  }
+
+  return withRemainder.map((line) => ({
+    ...line,
+    amount: new Prisma.Decimal(line.amount).sub(line.modifiers_amount ?? 0),
+  }));
 }
 
 export function buildDailyZCategories(
@@ -390,20 +480,17 @@ export class GetDailyZService {
     branchId: string,
     date: string | undefined,
   ): Promise<DailyZResponse> {
-    const day =
-      date ??
-      zonedDateKey(
-        new Date(),
-        (await this.scopeService.resolveAccess(authUser, branchId)).timeZone,
-      );
     const scope = await this.scopeService.resolve(
       authUser,
       branchId,
-      { from: day, to: day },
-      { forCsv: false },
+      date === undefined ? {} : { from: date, to: date },
+      { forCsv: false, defaultToToday: true },
     );
 
-    if (scope.from > zonedDateKey(new Date(), scope.timeZone)) {
+    if (
+      scope.from >
+      businessDateKey(new Date(), scope.timeZone, scope.businessDayStartHour)
+    ) {
       throw new BadRequestException('La fecha no puede ser futura.');
     }
 
@@ -411,35 +498,40 @@ export class GetDailyZService {
       branchId,
       date: scope.from,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierScoped: scope.cashierScoped,
     };
     const staffUserId = scope.cashierScoped ? scope.cashierId : null;
-    const [cashSales, movements, sessionRecords] = await Promise.all([
-      this.dailyZRepository.findCashSales(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-      this.dailyZRepository.findCashMovements(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-      this.dailyZRepository.findCashSessions(
-        branchId,
-        scope.start,
-        scope.end,
-        staffUserId,
-      ),
-    ]);
+    const [[cashSales, movements, sessionRecords], collected] =
+      await Promise.all([
+        Promise.all([
+          this.dailyZRepository.findCashSales(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+          this.dailyZRepository.findCashMovements(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+          this.dailyZRepository.findCashSessions(
+            branchId,
+            scope.start,
+            scope.end,
+            staffUserId,
+          ),
+        ]),
+        scope.cashierScoped ? null : this.loadCollected(scope),
+      ]);
     const cashClosing = {
       ...buildDailyZCash(cashSales, movements, staffUserId),
       sessions: buildCashSessionRows(sessionRecords),
     };
 
-    if (scope.cashierScoped) {
+    if (collected === null) {
       return {
         ...base,
         sales: null,
@@ -451,13 +543,32 @@ export class GetDailyZService {
       };
     }
 
+    const { methods, range, refundRecord, lines, discountRecord } = collected;
+    const sales = buildDailyZSales(methods, range, discountRecord);
+    const storedRefunds = buildDailyZRefunds(refundRecord);
+    const afterRefunds = buildDailyZAfterRefunds(sales, storedRefunds);
+
+    return {
+      ...base,
+      sales,
+      refunds: reconcileRefundVat(sales, storedRefunds, afterRefunds),
+      afterRefunds,
+      byMethod: buildDailyZMethods(methods),
+      byCategory: buildDailyZCategories(
+        withUnallocatedRemainder(allocateCollectedLines(lines), sales.total),
+      ),
+      cashClosing,
+    };
+  }
+
+  private async loadCollected(scope: ReportScope) {
     const filter = { ...toBillFilter(scope), cashierId: null, methods: [] };
     const [methods, range, refundRecord, lines, discountRecord] =
       await Promise.all([
         this.insightsRepository.findMethodBreakdown(filter),
         this.dailyZRepository.findDocumentRange(filter),
         this.dailyZRepository.findRefundTotals(
-          branchId,
+          scope.branchId,
           scope.start,
           scope.end,
         ),
@@ -467,17 +578,7 @@ export class GetDailyZService {
         }),
         this.dailyZRepository.findDiscountTotals(filter),
       ]);
-    const sales = buildDailyZSales(methods, range, discountRecord);
-    const refunds = buildDailyZRefunds(refundRecord);
 
-    return {
-      ...base,
-      sales,
-      refunds,
-      afterRefunds: buildDailyZAfterRefunds(sales, refunds),
-      byMethod: buildDailyZMethods(methods),
-      byCategory: buildDailyZCategories(allocateCollectedLines(lines)),
-      cashClosing,
-    };
+    return { methods, range, refundRecord, lines, discountRecord };
   }
 }

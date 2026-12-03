@@ -1,5 +1,4 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { formatZonedDateTime } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -9,7 +8,8 @@ import {
   type OpenTabsFilter,
 } from '../infrastructure/reports-insights.prisma.repository';
 import type { CsvDownload } from './get-sales-by-order.service';
-import { ZERO, money, rowsCsv } from './insights-shared';
+import type { CsvCell } from './report-csv';
+import { money, rowsCsv } from './insights-shared';
 import {
   CLOSE_REASON_LABELS,
   NO_LABEL,
@@ -26,6 +26,9 @@ import {
 
 export const OPEN_TAB_ALERT_MINUTES = 180;
 export const MAX_OPEN_TAB_ROWS = 500;
+export const MAX_OPEN_TAB_CSV_ROWS = 10000;
+export const OPEN_TABS_TRUNCATED_ROW =
+  'RESULTADO TRUNCADO: refina el rango o los filtros';
 
 export type OpenTabsQuery = Pick<
   ReportScopeQuery,
@@ -150,31 +153,39 @@ export class GetOpenTabsService {
   ): Promise<CsvDownload> {
     const response = await this.load(authUser, branchId, query, true);
     const { rows } = response;
+    const lines: CsvCell[][] = rows.map((row) => [
+      row.orderNumber,
+      row.table,
+      row.zone,
+      row.waiter,
+      row.customerLabel,
+      row.guests,
+      labelOf(TAB_STATUS_LABELS, row.billStatus ?? row.sessionStatus),
+      formatZonedDateTime(new Date(row.openedAt), response.timeZone),
+      row.endedAt
+        ? formatZonedDateTime(new Date(row.endedAt), response.timeZone)
+        : null,
+      row.ageMinutes,
+      Number(row.total),
+      Number(row.paid),
+      Number(row.pending),
+      row.alert ? YES_LABEL : NO_LABEL,
+      labelOf(CLOSE_REASON_LABELS, row.closeReason),
+      row.cancelledOrders,
+      row.cancelledAmount === null ? null : Number(row.cancelledAmount),
+    ]);
+
+    if (response.truncated) {
+      lines.push([
+        OPEN_TABS_TRUNCATED_ROW,
+        ...OPEN_TABS_CSV_HEADERS.slice(1).map(() => null),
+      ]);
+    }
 
     return rowsCsv(
       `cuentas-${OPEN_TAB_KIND_FILE_SLUGS[response.kind] ?? response.kind}_${branchId}.csv`,
       OPEN_TABS_CSV_HEADERS,
-      rows.map((row) => [
-        row.orderNumber,
-        row.table,
-        row.zone,
-        row.waiter,
-        row.customerLabel,
-        row.guests,
-        labelOf(TAB_STATUS_LABELS, row.billStatus ?? row.sessionStatus),
-        formatZonedDateTime(new Date(row.openedAt), response.timeZone),
-        row.endedAt
-          ? formatZonedDateTime(new Date(row.endedAt), response.timeZone)
-          : null,
-        row.ageMinutes,
-        Number(row.total),
-        Number(row.paid),
-        Number(row.pending),
-        row.alert ? YES_LABEL : NO_LABEL,
-        labelOf(CLOSE_REASON_LABELS, row.closeReason),
-        row.cancelledOrders,
-        row.cancelledAmount === null ? null : Number(row.cancelledAmount),
-      ]),
+      lines,
     );
   }
 
@@ -185,6 +196,7 @@ export class GetOpenTabsService {
     forCsv: boolean,
   ): Promise<OpenTabsResponse> {
     const kind = query.kind ?? 'open';
+    const maxRows = forCsv ? MAX_OPEN_TAB_CSV_ROWS : MAX_OPEN_TAB_ROWS;
     const now = new Date();
     let timeZone: string;
     let from: string | null = null;
@@ -225,13 +237,16 @@ export class GetOpenTabsService {
       waiterId: filters.waiterId,
       tableId: filters.tableId,
       zoneId: filters.zoneId,
-      limit: MAX_OPEN_TAB_ROWS + 1,
+      limit: maxRows + 1,
+      now,
+      alertAfterMinutes: OPEN_TAB_ALERT_MINUTES,
     };
     const records = await this.insightsRepository.findOpenTabs(filter);
-    const truncated = records.length > MAX_OPEN_TAB_ROWS;
+    const truncated = records.length > maxRows;
     const rows = records
-      .slice(0, MAX_OPEN_TAB_ROWS)
+      .slice(0, maxRows)
       .map((record) => buildOpenTabRow(record, kind, now));
+    const [first] = records;
 
     return {
       kind,
@@ -241,16 +256,13 @@ export class GetOpenTabsService {
       alertAfterMinutes: OPEN_TAB_ALERT_MINUTES,
       rows,
       truncated,
-      totals: {
-        count: rows.length,
-        pending: money(
-          rows.reduce(
-            (total, row) => total.add(new Prisma.Decimal(row.pending)),
-            ZERO,
-          ),
-        ),
-        alerts: rows.filter((row) => row.alert).length,
-      },
+      totals: first
+        ? {
+            count: Number(first.total_count),
+            pending: money(first.total_pending),
+            alerts: Number(first.total_alerts),
+          }
+        : { count: 0, pending: money(0), alerts: 0 },
     };
   }
 }

@@ -8,6 +8,9 @@ import {
   buildDailyZCategories,
   buildDailyZRefunds,
   buildDailyZSales,
+  buildCollectedHierarchyLines,
+  reconcileRefundVat,
+  withUnallocatedRemainder,
 } from './get-daily-z.service';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
 
@@ -32,6 +35,22 @@ const methods = [
 const range = { first_number: 10, last_number: 12, bills: 3 };
 
 describe('daily Z builders', () => {
+  it('reports the money collected on bills that are not closed apart from the document count', () => {
+    const sales = buildDailyZSales(methods, {
+      ...range,
+      partial_bills: 2,
+      partial_amount: 7000,
+    });
+
+    expect(sales.documents.count).toBe(3);
+    expect(sales.total).toBe('35700');
+    expect(sales.partialCollections).toEqual({ bills: 2, amount: '7000' });
+    expect(buildDailyZSales(methods, range).partialCollections).toEqual({
+      bills: 0,
+      amount: '0',
+    });
+  });
+
   it('splits consumption into net and vat and keeps tips apart', () => {
     const sales = buildDailyZSales(methods, range);
 
@@ -73,6 +92,35 @@ describe('daily Z builders', () => {
     expect(after.netAmount).toBe('25000');
     expect(after.vatAmount).toBe('4750');
     expect(refunds.pendingCreditNotes).toBe(1);
+  });
+
+  it('derives net and vat after refunds from the integer total so the Z matches the sales report', () => {
+    const sales = buildDailyZSales(methods, range);
+    const refunds = buildDailyZRefunds({
+      refunds: 2,
+      amount: 2000,
+      tip: 0,
+      net: 1680,
+      vat: 320,
+      pending_credit_notes: 0,
+    });
+    const after = buildDailyZAfterRefunds(sales, refunds);
+    const reconciled = reconcileRefundVat(sales, refunds, after);
+
+    expect(after.netAmount).toBe('28319');
+    expect(after.vatAmount).toBe('5381');
+    expect(
+      new Prisma.Decimal(after.netAmount).add(after.vatAmount).toString(),
+    ).toBe('33700');
+    expect(reconciled.netAmount).toBe('1681');
+    expect(reconciled.vatAmount).toBe('319');
+    expect(
+      new Prisma.Decimal(sales.netAmount).sub(reconciled.netAmount).toString(),
+    ).toBe(after.netAmount);
+    expect(
+      new Prisma.Decimal(sales.vatAmount).sub(reconciled.vatAmount).toString(),
+    ).toBe(after.vatAmount);
+    expect(reconciled.consumption).toBe('2000');
   });
 
   it('groups categories by their top level', () => {
@@ -150,6 +198,141 @@ describe('daily Z builders', () => {
     expect(rows.find((row) => row.category === 'Cafe')?.amount).toBe('9611');
   });
 
+  describe('withUnallocatedRemainder', () => {
+    const allocated = [
+      {
+        category_path: ['Cafe'],
+        item_name: 'a',
+        station_name: 's',
+        amount: 10000,
+        quantity: 2,
+        cancelled_quantity: 0,
+      },
+    ];
+
+    it('returns the lines unchanged when they already add up to the collected total', () => {
+      expect(withUnallocatedRemainder(allocated, 10000)).toBe(allocated);
+    });
+
+    it('appends one row with the collected money no product line explains', () => {
+      const lines = withUnallocatedRemainder(allocated, 71200);
+
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatchObject({
+        category_path: ['(Sin detalle de productos)'],
+        item_name: '(Sin detalle de productos)',
+        amount: new Prisma.Decimal(61200),
+        quantity: 0,
+      });
+    });
+
+    it('keeps the categories of the Z equal to the total sales when a paid bill had every item cancelled', () => {
+      const rows = buildDailyZCategories(
+        withUnallocatedRemainder(
+          allocateCollectedLines([
+            {
+              bill_id: 'ok',
+              collected: 10000,
+              category_path: ['Cafe'],
+              item_name: 'a',
+              station_name: 's',
+              amount: 10000,
+              quantity: 2,
+              cancelled_quantity: 0,
+            },
+          ]),
+          28000,
+        ),
+      );
+
+      expect(rows.map((row) => [row.category, row.amount])).toEqual([
+        ['(Sin detalle de productos)', '18000'],
+        ['Cafe', '10000'],
+      ]);
+      expect(rows.reduce((total, row) => total + Number(row.amount), 0)).toBe(
+        28000,
+      );
+    });
+
+    it('catches the money of a bill whose sold lines add up to zero', () => {
+      const lines = withUnallocatedRemainder(
+        allocateCollectedLines([
+          {
+            bill_id: 'free',
+            collected: 5000,
+            category_path: ['Cafe'],
+            item_name: 'a',
+            station_name: 's',
+            amount: 0,
+            quantity: 1,
+            cancelled_quantity: 0,
+          },
+        ]),
+        5000,
+      );
+
+      expect(lines).toHaveLength(1);
+      expect(lines[0].amount).toEqual(new Prisma.Decimal(5000));
+    });
+  });
+
+  describe('buildCollectedHierarchyLines', () => {
+    const line = (
+      amount: number,
+      modifiers: number,
+      path = ['Cafe'],
+      billId = 'b1',
+    ) => ({
+      bill_id: billId,
+      collected: 9000,
+      category_path: path,
+      item_name: path[0],
+      station_name: 's',
+      amount,
+      quantity: 1,
+      cancelled_quantity: 0,
+      modifiers_amount: modifiers,
+    });
+    const total = (lines: { amount: Prisma.Decimal.Value }[]) =>
+      lines.reduce((sum, item) => sum.add(item.amount), new Prisma.Decimal(0));
+
+    it('reconciles to the collected total when modifiers are included', () => {
+      const lines = buildCollectedHierarchyLines(
+        [line(6000, 1000), line(3000, 0, ['Postres'])],
+        10000,
+        true,
+      );
+
+      expect(total(lines).toString()).toBe('10000');
+    });
+
+    it('removes only the modifier share of each line when modifiers are excluded', () => {
+      const lines = buildCollectedHierarchyLines(
+        [line(6000, 1000), line(3000, 0, ['Postres'])],
+        9000,
+        false,
+      );
+
+      expect(total(lines).toString()).toBe('8000');
+    });
+
+    it('allocates a partially paid bill by its collected share', () => {
+      const lines = buildCollectedHierarchyLines(
+        [
+          { ...line(6000, 0), collected: 4000 },
+          { ...line(4000, 0, ['Postres']), collected: 4000 },
+        ],
+        4000,
+        true,
+      );
+
+      expect(lines.map((item) => item.amount.toString())).toEqual([
+        '2400',
+        '1600',
+      ]);
+    });
+  });
+
   it('computes expected cash per cashier with signed movements', () => {
     const cash = buildDailyZCash(
       [{ staff_id: 's1', name: 'Ana', amount: 20000, tip: 1000 }],
@@ -178,6 +361,7 @@ describe('GetDailyZService', () => {
   const baseScope: ReportScope = {
     branchId: 'b1',
     timeZone: 'America/Santiago',
+    businessDayStartHour: 0,
     from: '2026-11-17',
     to: '2026-11-17',
     start: new Date('2026-11-17T03:00:00.000Z'),
@@ -246,6 +430,25 @@ describe('GetDailyZService', () => {
     );
   });
 
+  it('lists the money no product line explains as its own category so categories add up to the total', async () => {
+    const { service } = build(baseScope);
+    const result = await service.execute(authUser, 'b1', '2026-11-17');
+    const categories = result.byCategory.reduce(
+      (total, row) => total + Number(row.amount),
+      0,
+    );
+
+    expect(categories).toBe(Number(result.sales?.total));
+    expect(result.byCategory).toEqual([
+      {
+        category: '(Sin detalle de productos)',
+        amount: '35700',
+        quantity: 0,
+        share: 100,
+      },
+    ]);
+  });
+
   it('defaults a missing date to today in the branch timezone', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-11-18T01:30:00Z'));
     const { service, scopeService } = build(baseScope);
@@ -253,12 +456,54 @@ describe('GetDailyZService', () => {
     await service.execute(authUser, 'b1', undefined);
     jest.useRealTimers();
 
+    expect(scopeService.resolve).toHaveBeenCalledTimes(1);
     expect(scopeService.resolve).toHaveBeenCalledWith(
       authUser,
       'b1',
-      { from: '2026-11-17', to: '2026-11-17' },
-      { forCsv: false },
+      {},
+      {
+        forCsv: false,
+        defaultToToday: true,
+      },
     );
+    expect(scopeService.resolveAccess).not.toHaveBeenCalled();
+  });
+
+  it('passes an explicit date as a one-day range', async () => {
+    const { service, scopeService } = build(baseScope);
+
+    await service.execute(authUser, 'b1', '2026-11-10');
+
+    expect(scopeService.resolve).toHaveBeenCalledWith(
+      authUser,
+      'b1',
+      { from: '2026-11-10', to: '2026-11-10' },
+      { forCsv: false, defaultToToday: true },
+    );
+  });
+
+  it('starts the cash and the sales queries together instead of in two waves', async () => {
+    const { service, dailyZ, insights } = build(baseScope);
+    const release: Array<() => void> = [];
+    const gate = () =>
+      new Promise<never[]>((resolve) => {
+        release.push(() => resolve([]));
+      });
+
+    dailyZ.findCashSales.mockImplementation(gate);
+
+    const pending = service.execute(authUser, 'b1', '2026-11-17');
+
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(dailyZ.findCashSales).toHaveBeenCalledTimes(1);
+    expect(insights.findMethodBreakdown).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findDocumentRange).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findRefundTotals).toHaveBeenCalledTimes(1);
+    expect(dailyZ.findDiscountTotals).toHaveBeenCalledTimes(1);
+
+    release.forEach((run) => run());
+    await expect(pending).resolves.toMatchObject({ date: '2026-11-17' });
   });
 
   it('rejects a date after today in the branch timezone before querying', async () => {

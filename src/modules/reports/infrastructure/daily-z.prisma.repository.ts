@@ -11,6 +11,8 @@ export type DailyZDocumentRangeRecord = {
   first_number: number | null;
   last_number: number | null;
   bills: number;
+  partial_bills?: number;
+  partial_amount?: Prisma.Decimal.Value;
 };
 
 export type DailyZRefundRecord = {
@@ -79,57 +81,86 @@ export class DailyZPrismaRepository {
     const rows = await this.prisma.$queryRaw<DailyZDocumentRangeRecord[]>(
       Prisma.sql`
         SELECT
-          MIN(e.bill_number)::int AS first_number,
-          MAX(e.bill_number)::int AS last_number,
-          COUNT(*)::int AS bills
+          MIN(e.bill_number) FILTER (WHERE e.bill_status = 'PAID')::int AS first_number,
+          MAX(e.bill_number) FILTER (WHERE e.bill_status = 'PAID')::int AS last_number,
+          COUNT(*) FILTER (WHERE e.bill_status = 'PAID')::int AS bills,
+          COUNT(*) FILTER (WHERE e.bill_status <> 'PAID')::int AS partial_bills,
+          COALESCE(SUM(e.total) FILTER (WHERE e.bill_status <> 'PAID'), 0) AS partial_amount
         FROM (${eligibleBillsSql(filter)}) e
       `,
     );
 
-    return rows[0] ?? { first_number: null, last_number: null, bills: 0 };
+    return (
+      rows[0] ?? {
+        first_number: null,
+        last_number: null,
+        bills: 0,
+        partial_bills: 0,
+        partial_amount: 0,
+      }
+    );
   }
 
   async findDiscountTotals(filter: BillFilter): Promise<DailyZDiscountRecord> {
-    const totals = await this.prisma.$queryRaw<
-      { amount: Prisma.Decimal.Value; count: number }[]
+    const rows = await this.prisma.$queryRaw<
+      {
+        amount: Prisma.Decimal.Value;
+        count: number;
+        byReason: DailyZDiscountRecord['byReason'];
+        byApprover: DailyZDiscountRecord['byApprover'];
+      }[]
     >(Prisma.sql`
+      WITH dbills AS MATERIALIZED (${discountBillsSql(filter)}),
+      reasons AS (
+        SELECT d.reason_code::text AS "reasonCode",
+               COUNT(*)::int AS count,
+               COALESCE(SUM(d.amount), 0) AS amount
+        FROM dbills e
+        JOIN bill_discounts d ON d.bill_id = e.id AND d.voided_at IS NULL
+        WHERE e.discount_amount > 0
+        GROUP BY d.reason_code
+      ),
+      approvers AS (
+        SELECT d.approved_by_staff_user_id::text AS "staffUserId",
+               NULLIF(TRIM(CONCAT(su.first_name, ' ', su.last_name)), '') AS name,
+               COUNT(*)::int AS count,
+               COALESCE(SUM(d.amount), 0) AS amount
+        FROM dbills e
+        JOIN bill_discounts d ON d.bill_id = e.id AND d.voided_at IS NULL
+        LEFT JOIN staff_users su ON su.id = d.approved_by_staff_user_id
+        WHERE e.discount_amount > 0
+        GROUP BY d.approved_by_staff_user_id, su.first_name, su.last_name
+      )
       SELECT
-        COALESCE(SUM(e.discount_amount), 0) AS amount,
-        COUNT(*) FILTER (WHERE e.discount_amount > 0)::int AS count
-      FROM (${discountBillsSql(filter)}) e
-    `);
-    const byReason = await this.prisma.$queryRaw<
-      DailyZDiscountRecord['byReason']
-    >(Prisma.sql`
-      SELECT d.reason_code::text AS "reasonCode",
-             COUNT(*)::int AS count,
-             COALESCE(SUM(d.amount), 0) AS amount
-      FROM (${discountBillsSql(filter)}) e
-      JOIN bill_discounts d ON d.bill_id = e.id AND d.voided_at IS NULL
-      WHERE e.discount_amount > 0
-      GROUP BY d.reason_code
-      ORDER BY 3 DESC
-    `);
-    const byApprover = await this.prisma.$queryRaw<
-      DailyZDiscountRecord['byApprover']
-    >(Prisma.sql`
-      SELECT d.approved_by_staff_user_id::text AS "staffUserId",
-             NULLIF(TRIM(CONCAT(su.first_name, ' ', su.last_name)), '') AS name,
-             COUNT(*)::int AS count,
-             COALESCE(SUM(d.amount), 0) AS amount
-      FROM (${discountBillsSql(filter)}) e
-      JOIN bill_discounts d ON d.bill_id = e.id AND d.voided_at IS NULL
-      LEFT JOIN staff_users su ON su.id = d.approved_by_staff_user_id
-      WHERE e.discount_amount > 0
-      GROUP BY d.approved_by_staff_user_id, su.first_name, su.last_name
-      ORDER BY 4 DESC
+        (SELECT COALESCE(SUM(e.discount_amount), 0) FROM dbills e) AS amount,
+        (SELECT COUNT(*) FILTER (WHERE e.discount_amount > 0)::int FROM dbills e) AS count,
+        (
+          SELECT COALESCE(
+            json_agg(
+              json_build_object('reasonCode', r."reasonCode", 'count', r.count, 'amount', r.amount::text)
+              ORDER BY r.amount DESC, r."reasonCode" ASC
+            ),
+            '[]'::json
+          )
+          FROM reasons r
+        ) AS "byReason",
+        (
+          SELECT COALESCE(
+            json_agg(
+              json_build_object('staffUserId', a."staffUserId", 'name', a.name, 'count', a.count, 'amount', a.amount::text)
+              ORDER BY a.amount DESC, a."staffUserId" ASC NULLS LAST
+            ),
+            '[]'::json
+          )
+          FROM approvers a
+        ) AS "byApprover"
     `);
 
     return {
-      amount: totals[0]?.amount ?? 0,
-      count: totals[0]?.count ?? 0,
-      byReason,
-      byApprover,
+      amount: rows[0]?.amount ?? 0,
+      count: rows[0]?.count ?? 0,
+      byReason: rows[0]?.byReason ?? [],
+      byApprover: rows[0]?.byApprover ?? [],
     };
   }
 

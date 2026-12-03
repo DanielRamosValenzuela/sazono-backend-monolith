@@ -56,6 +56,31 @@ describe('resolveRefundMode', () => {
     ).toMatchObject({ allowed: false, code: 'REFUND_CASHIER_DAY_LIMIT' });
   });
 
+  it('measures the day from the business day start hour when the branch sets one', () => {
+    const paidAt = new Date('2026-11-21T02:30:00Z');
+    const lateNow = new Date('2026-11-21T03:30:00Z');
+
+    expect(
+      resolveRefundMode({
+        payment: { ...base, paidAt },
+        isAdmin: false,
+        now: lateNow,
+        timeZone: TZ,
+        businessDayStartHour: 4,
+      }),
+    ).toEqual({ allowed: true, method: RefundMethod.CASH_MANUAL });
+
+    expect(
+      resolveRefundMode({
+        payment: { ...base, paidAt },
+        isAdmin: false,
+        now: new Date('2026-11-21T07:00:00Z'),
+        timeZone: TZ,
+        businessDayStartHour: 4,
+      }),
+    ).toMatchObject({ allowed: false, code: 'REFUND_CASHIER_DAY_LIMIT' });
+  });
+
   it('lets an admin refund old cash', () => {
     expect(
       resolveRefundMode({

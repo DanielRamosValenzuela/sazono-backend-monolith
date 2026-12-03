@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { OrderStatus, TableSessionStatus, TableStatus } from '@prisma/client';
 import { BranchTimezoneService } from '../../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../../common/prisma/prisma.service';
+import type { BranchClock } from '../../../reports/application/report-types';
 
 export type OrdersByStatusRecord = {
   status: OrderStatus;
@@ -15,8 +16,8 @@ export class BranchAnalyticsPrismaRepository {
     private readonly branchTimezone: BranchTimezoneService,
   ) {}
 
-  findBranchTimezone(branchId: string): Promise<string | null> {
-    return this.branchTimezone.find(branchId);
+  findBranchClock(branchId: string): Promise<BranchClock | null> {
+    return this.branchTimezone.findClock(branchId);
   }
 
   countTables(branchId: string): Promise<number> {

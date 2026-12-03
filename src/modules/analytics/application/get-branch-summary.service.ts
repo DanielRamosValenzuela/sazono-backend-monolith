@@ -6,8 +6,14 @@ import {
   buildHierarchyView,
   type HierarchyNode,
 } from '../../reports/application/hierarchy-tree';
-import { toHierarchyLines } from '../../reports/application/get-sales-by-hierarchy.service';
-import { EMPTY_FILTERS } from '../../reports/application/report-types';
+import {
+  findHierarchyRecords,
+  toHierarchyLines,
+} from '../../reports/application/get-sales-by-hierarchy.service';
+import {
+  EMPTY_FILTERS,
+  type BranchClock,
+} from '../../reports/application/report-types';
 import { ReportsPrismaRepository } from '../../reports/infrastructure/reports.prisma.repository';
 import {
   ReportsInsightsPrismaRepository,
@@ -21,16 +27,16 @@ import type {
 } from '../presentation/http/dto/analytics.dto';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
+  DEFAULT_BUSINESS_DAY_START_HOUR,
   DEFAULT_RESTAURANT_TIMEZONE,
   addDaysToDateKey,
+  businessDateKey,
   daysBetweenDateKeys,
   isDateKey,
-  zonedDateKey,
-  zonedStartOfDay,
+  zonedInstantAt,
 } from '../../../common/time/restaurant-time';
 
 const DEFAULT_SERIES_DAYS = 7;
-const DEFAULT_TOP_ITEMS_WINDOW_DAYS = 30;
 const MAX_RANGE_DAYS = 92;
 const TOP_ITEMS_LIMIT = 5;
 
@@ -57,33 +63,31 @@ export class GetBranchSummaryService {
       Role.SUPERVISOR,
     ]);
 
-    const timeZone =
-      (await this.branchAnalyticsRepository.findBranchTimezone(branchId)) ??
-      DEFAULT_RESTAURANT_TIMEZONE;
-    const todayKey = zonedDateKey(new Date(), timeZone);
-    const todayRange = this.rangeFromKeys(todayKey, todayKey, timeZone);
+    const clock = (await this.branchAnalyticsRepository.findBranchClock(
+      branchId,
+    )) ?? {
+      timeZone: DEFAULT_RESTAURANT_TIMEZONE,
+      businessDayStartHour: DEFAULT_BUSINESS_DAY_START_HOUR,
+    };
+    const todayKey = businessDateKey(
+      new Date(),
+      clock.timeZone,
+      clock.businessDayStartHour,
+    );
+    const todayRange = this.rangeFromKeys(todayKey, todayKey, clock);
 
-    const customRange = this.resolveCustomRange(query, timeZone);
+    const customRange = this.resolveCustomRange(query, clock);
 
     const seriesRange: ResolvedRange =
       customRange ??
       this.rangeFromKeys(
         addDaysToDateKey(todayKey, -(DEFAULT_SERIES_DAYS - 1)),
         todayKey,
-        timeZone,
+        clock,
       );
-    const ordersByStatusRange: ResolvedRange = customRange ?? todayRange;
-    const topItemsRange: ResolvedRange =
-      customRange ??
-      this.rangeFromKeys(
-        addDaysToDateKey(todayKey, -(DEFAULT_TOP_ITEMS_WINDOW_DAYS - 1)),
-        todayKey,
-        timeZone,
-      );
-
     const seriesCoversToday =
-      zonedDateKey(seriesRange.start, timeZone) <= todayKey &&
-      todayKey <= zonedDateKey(seriesRange.end, timeZone);
+      this.dateKeyOf(seriesRange.start, clock) <= todayKey &&
+      todayKey <= this.dateKeyOf(seriesRange.end, clock);
 
     const [
       totalTables,
@@ -98,21 +102,21 @@ export class GetBranchSummaryService {
       this.branchAnalyticsRepository.countOccupiedTables(branchId),
       this.branchAnalyticsRepository.countOpenSessions(branchId),
       this.insightsRepository.findPeriodBuckets(
-        this.billFilter(branchId, seriesRange, timeZone),
+        this.billFilter(branchId, seriesRange, clock),
         'day',
       ),
       seriesCoversToday
         ? Promise.resolve<PeriodBucketRecord[] | null>(null)
         : this.insightsRepository.findPeriodBuckets(
-            this.billFilter(branchId, todayRange, timeZone),
+            this.billFilter(branchId, todayRange, clock),
             'day',
           ),
       this.branchAnalyticsRepository.groupOrdersByStatusInRange(
         branchId,
-        ordersByStatusRange.start,
-        ordersByStatusRange.end,
+        seriesRange.start,
+        seriesRange.end,
       ),
-      this.findTopItems(branchId, topItemsRange, timeZone),
+      this.findTopItems(branchId, seriesRange, clock),
     ]);
 
     const todayBucket = (todayBuckets ?? seriesBuckets).find(
@@ -136,7 +140,7 @@ export class GetBranchSummaryService {
       todayRefunded: todayRefunded.toFixed(2),
       todayPaymentsCount: todayBills,
       averageTicket: averageTicket.toFixed(2),
-      dailySeries: this.buildDailySeries(seriesRange, seriesBuckets, timeZone),
+      dailySeries: this.buildDailySeries(seriesRange, seriesBuckets, clock),
       ordersByStatus: orderGroups.sort((a, b) => b.count - a.count),
       topItems: topItems.map((item) => ({
         name: item.name,
@@ -149,12 +153,13 @@ export class GetBranchSummaryService {
   private async findTopItems(
     branchId: string,
     range: ResolvedRange,
-    timeZone: string,
+    clock: BranchClock,
   ): Promise<HierarchyNode[]> {
-    const records = await this.reportsRepository.findHierarchyLines({
-      ...this.billFilter(branchId, range, timeZone),
-      includeModifiers: true,
-    });
+    const records = await findHierarchyRecords(
+      this.reportsRepository,
+      this.billFilter(branchId, range, clock),
+      true,
+    );
 
     return buildHierarchyView(toHierarchyLines(records), 'item', null)
       .nodes.filter((node) => node.quantity > 0)
@@ -164,14 +169,15 @@ export class GetBranchSummaryService {
   private billFilter(
     branchId: string,
     range: ResolvedRange,
-    timeZone: string,
+    clock: BranchClock,
   ): BillFilter {
     return {
       ...EMPTY_FILTERS,
       branchId,
       start: range.start,
       end: new Date(range.end.getTime() + ONE_MILLISECOND),
-      timeZone,
+      timeZone: clock.timeZone,
+      businessDayStartHour: clock.businessDayStartHour,
       cashierId: null,
       methods: [],
     };
@@ -179,7 +185,7 @@ export class GetBranchSummaryService {
 
   private resolveCustomRange(
     query: GetBranchSummaryQueryDto,
-    timeZone: string,
+    clock: BranchClock,
   ): ResolvedRange | null {
     if (!query.from && !query.to) {
       return null;
@@ -210,34 +216,43 @@ export class GetBranchSummaryService {
       );
     }
 
-    return this.rangeFromKeys(fromKey, toKey, timeZone);
+    return this.rangeFromKeys(fromKey, toKey, clock);
   }
 
   private rangeFromKeys(
     fromKey: string,
     toKey: string,
-    timeZone: string,
+    clock: BranchClock,
   ): ResolvedRange {
+    const { businessDayStartHour, timeZone } = clock;
+
     return {
-      start: zonedStartOfDay(fromKey, timeZone),
+      start: zonedInstantAt(fromKey, businessDayStartHour, timeZone),
       end: new Date(
-        zonedStartOfDay(addDaysToDateKey(toKey, 1), timeZone).getTime() -
-          ONE_MILLISECOND,
+        zonedInstantAt(
+          addDaysToDateKey(toKey, 1),
+          businessDayStartHour,
+          timeZone,
+        ).getTime() - ONE_MILLISECOND,
       ),
     };
+  }
+
+  private dateKeyOf(date: Date, clock: BranchClock): string {
+    return businessDateKey(date, clock.timeZone, clock.businessDayStartHour);
   }
 
   private buildDailySeries(
     range: ResolvedRange,
     buckets: PeriodBucketRecord[],
-    timeZone: string,
+    clock: BranchClock,
   ): DailyPaymentsMetricDto[] {
     const byDate = new Map(buckets.map((bucket) => [bucket.bucket, bucket]));
     const series: DailyPaymentsMetricDto[] = [];
-    const lastKey = zonedDateKey(range.end, timeZone);
+    const lastKey = this.dateKeyOf(range.end, clock);
 
     for (
-      let dateKey = zonedDateKey(range.start, timeZone);
+      let dateKey = this.dateKeyOf(range.start, clock);
       dateKey <= lastKey;
       dateKey = addDaysToDateKey(dateKey, 1)
     ) {

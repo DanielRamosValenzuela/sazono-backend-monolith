@@ -10,6 +10,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
+import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { mapBranchToResponse } from './branch-mapper';
 import { BranchTipConfigService } from './branch-tip-config.service';
 import type { TipConfig } from './branch-tip-config.service';
@@ -25,6 +26,7 @@ export class UpdateBranchService {
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
     private readonly branchFloorSettings: BranchFloorSettingsService,
+    private readonly branchTimezone: BranchTimezoneService,
     private readonly branchTipConfigService: BranchTipConfigService,
   ) {}
 
@@ -348,7 +350,10 @@ export class UpdateBranchService {
     });
 
     if (dto.settings !== undefined) {
-      await this.branchFloorSettings.invalidate(branchId);
+      await Promise.all([
+        this.branchFloorSettings.invalidate(branchId),
+        this.branchTimezone.invalidateBranch(branchId),
+      ]);
     }
 
     return mapBranchToResponse(

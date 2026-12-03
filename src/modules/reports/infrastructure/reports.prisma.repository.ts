@@ -5,6 +5,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   SOLD_ORDER_STATUSES,
   UNCLASSIFIED_METHOD,
+  type BranchClock,
   type KeysetCursor,
   type PaymentsOrderBy,
   type RefundsOrderBy,
@@ -20,6 +21,7 @@ import {
   periodRefundsSql,
   refundsByMethodSql,
   refundsFilteredSql,
+  WAITER_ID_SQL,
   type BillFilter,
   type BillPageFilter,
   type PaymentsReportFilter,
@@ -51,7 +53,9 @@ export type RefundItemReportRecord = {
 export type RefundReportRecord = {
   items?: RefundItemReportRecord[];
   id: string;
-  completed_at: Date;
+  completed_at: Date | null;
+  created_at?: Date;
+  event_at?: Date;
   amount: Prisma.Decimal.Value;
   tip_amount: Prisma.Decimal.Value;
   net_amount: Prisma.Decimal.Value;
@@ -88,6 +92,8 @@ export type RefundTotalRecord = {
   net: Prisma.Decimal.Value;
   vat: Prisma.Decimal.Value;
 };
+
+export type DiscountOnlyTotal = { bills: number; amount: Prisma.Decimal };
 
 export type RefundsByMethodRecord = {
   method: string;
@@ -134,6 +140,7 @@ export type PaymentsPageFilter = PaymentsReportFilter & {
 
 export type BillRowRecord = {
   id: string;
+  bill_status?: string;
   closed_at: Date;
   ticket_number: number | null;
   bill_number?: number | null;
@@ -173,6 +180,8 @@ export type MethodTotalRecord = {
   refunded?: Prisma.Decimal.Value;
   refunded_tip?: Prisma.Decimal.Value;
   bills?: number;
+  partial_bills?: number;
+  partial_amount?: Prisma.Decimal.Value;
   discounts?: Prisma.Decimal.Value;
 };
 
@@ -228,6 +237,7 @@ export type HierarchyLineRecord = {
   amount: Prisma.Decimal.Value;
   quantity: number;
   cancelled_quantity: number;
+  modifiers_amount?: Prisma.Decimal.Value;
 };
 
 export type OrderDetailHeaderRecord = {
@@ -366,7 +376,7 @@ const SORT_COLUMNS = {
 } as const;
 
 const REFUND_SORT_COLUMNS = {
-  completedAt: { column: 'completed_at', cast: 'timestamptz' },
+  completedAt: { column: 'event_at', cast: 'timestamptz' },
   amount: { column: 'amount', cast: 'numeric' },
 } as const;
 
@@ -402,8 +412,8 @@ export class ReportsPrismaRepository {
     private readonly branchTimezone: BranchTimezoneService,
   ) {}
 
-  findBranchTimezone(branchId: string): Promise<string | null> {
-    return this.branchTimezone.find(branchId);
+  findBranchClock(branchId: string): Promise<BranchClock | null> {
+    return this.branchTimezone.findClock(branchId);
   }
 
   findBillPage(
@@ -418,6 +428,7 @@ export class ReportsPrismaRepository {
     return this.prisma.$queryRaw<BillPageRecord[]>(Prisma.sql`
       SELECT
         pg.id::text AS id,
+        pg.bill_status,
         pg.closed_at,
         pg.ticket_number,
         pg.bill_number,
@@ -470,7 +481,9 @@ export class ReportsPrismaRepository {
     return this.prisma.$queryRaw<MethodTotalRecord[]>(Prisma.sql`
       WITH e AS (${eligibleBillsSql(filter)}),
       bill_count AS (
-        SELECT COUNT(*)::int AS bills,
+        SELECT COUNT(*) FILTER (WHERE bill_status = 'PAID')::int AS bills,
+               COUNT(*) FILTER (WHERE bill_status <> 'PAID')::int AS partial_bills,
+               COALESCE(SUM(total) FILTER (WHERE bill_status <> 'PAID'), 0) AS partial_amount,
                COALESCE(SUM(discount_amount), 0) AS discounts
         FROM e
       )
@@ -482,6 +495,8 @@ export class ReportsPrismaRepository {
         COALESCE(SUM(rf.consumption), 0) AS refunded,
         COALESCE(SUM(rf.tip), 0) AS refunded_tip,
         (SELECT bills FROM bill_count) AS bills,
+        (SELECT partial_bills FROM bill_count) AS partial_bills,
+        (SELECT partial_amount FROM bill_count) AS partial_amount,
         (SELECT discounts FROM bill_count) AS discounts
       FROM e
       JOIN payments p ON p.bill_id = e.id AND ${paidPaymentConditionSql(filter)}
@@ -490,15 +505,20 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  async findDiscountOnlyTotal(filter: BillFilter): Promise<Prisma.Decimal> {
+  async findDiscountOnlyTotal(filter: BillFilter): Promise<DiscountOnlyTotal> {
     const rows = await this.prisma.$queryRaw<
-      { amount: Prisma.Decimal.Value }[]
+      { bills: number; amount: Prisma.Decimal.Value }[]
     >(Prisma.sql`
-      SELECT COALESCE(SUM(discount_amount), 0) AS amount
+      SELECT
+        COUNT(*)::int AS bills,
+        COALESCE(SUM(discount_amount), 0) AS amount
       FROM (${discountOnlyBillsSql(filter)}) d
     `);
 
-    return new Prisma.Decimal(rows[0]?.amount ?? 0);
+    return {
+      bills: Number(rows[0]?.bills ?? 0),
+      amount: new Prisma.Decimal(rows[0]?.amount ?? 0),
+    };
   }
 
   findRefundsByMethod(
@@ -575,6 +595,8 @@ export class ReportsPrismaRepository {
       SELECT
         x.id::text AS id,
         x.completed_at,
+        x.created_at,
+        x.event_at,
         x.amount,
         x.tip_amount,
         x.net_amount,
@@ -624,20 +646,7 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  async findHierarchyLines(
-    filter: HierarchyFilter,
-  ): Promise<HierarchyLineRecord[]> {
-    const [refundLines, lines] = await Promise.all([
-      this.findRefundItemLines(filter),
-      this.findSoldHierarchyLines(filter),
-    ]);
-
-    return [...lines, ...refundLines];
-  }
-
-  private findRefundItemLines(
-    filter: HierarchyFilter,
-  ): Promise<HierarchyLineRecord[]> {
+  findRefundItemLines(filter: HierarchyFilter): Promise<HierarchyLineRecord[]> {
     const modifierShare = filter.includeModifiers
       ? Prisma.sql`0`
       : Prisma.sql`ri.quantity * mods.delta`;
@@ -664,37 +673,35 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  findSoldHierarchyLines(
-    filter: HierarchyFilter,
+  findCancelledQuantityLines(
+    filter: BillFilter,
   ): Promise<HierarchyLineRecord[]> {
-    const unitPrice = filter.includeModifiers
-      ? Prisma.sql`oi.price_snapshot`
-      : Prisma.sql`(oi.price_snapshot - mods.delta)`;
-    const sold = Prisma.sql`(oi.status::text <> 'CANCELLED' AND o.status::text IN (${Prisma.join(SOLD_ORDER_STATUSES)}))`;
-
     return this.prisma.$queryRaw<HierarchyLineRecord[]>(Prisma.sql`
       SELECT
         oi.category_path_snapshot AS category_path,
         oi.name_snapshot AS item_name,
         ps.name AS station_name,
-        COALESCE(SUM(${unitPrice} * oi.quantity - COALESCE(bi.discount_amount, 0)) FILTER (WHERE ${sold}), 0) AS amount,
-        COALESCE(SUM(oi.quantity) FILTER (WHERE ${sold}), 0)::int AS quantity,
-        COALESCE(SUM(oi.quantity) FILTER (WHERE oi.status::text = 'CANCELLED'), 0)::int AS cancelled_quantity
+        0 AS amount,
+        0 AS quantity,
+        COALESCE(SUM(oi.quantity), 0)::int AS cancelled_quantity
       FROM (${eligibleBillsSql(filter)}) e
       JOIN orders o ON o.bill_id = e.id
       JOIN order_items oi ON oi.order_id = o.id
       JOIN preparation_stations ps ON ps.id = oi.preparation_station_id
-      LEFT JOIN bill_items bi
-        ON bi.order_item_id = oi.id AND bi.bill_id = e.id AND bi.status::text = 'OPEN'
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(SUM(m.price_delta_snapshot), 0) AS delta
-        FROM order_item_modifiers m
-        WHERE m.order_item_id = oi.id
-      ) mods ON TRUE
+      WHERE oi.status::text = 'CANCELLED'
       GROUP BY oi.category_path_snapshot, oi.name_snapshot, ps.name
-      HAVING COALESCE(SUM(oi.quantity) FILTER (WHERE ${sold}), 0) > 0
-        OR COALESCE(SUM(oi.quantity) FILTER (WHERE oi.status::text = 'CANCELLED'), 0) > 0
     `);
+  }
+
+  async findCollectedTotal(filter: BillFilter): Promise<Prisma.Decimal> {
+    const rows = await this.prisma.$queryRaw<
+      { total: Prisma.Decimal.Value }[]
+    >(Prisma.sql`
+      SELECT COALESCE(SUM(e.total), 0) AS total
+      FROM (${eligibleBillsSql(filter)}) e
+    `);
+
+    return new Prisma.Decimal(rows[0]?.total ?? 0);
   }
 
   findCollectedBillLines(
@@ -714,7 +721,8 @@ export class ReportsPrismaRepository {
         ps.name AS station_name,
         COALESCE(SUM(${unitPrice} * oi.quantity - COALESCE(bi.discount_amount, 0)), 0) AS amount,
         COALESCE(SUM(oi.quantity), 0)::int AS quantity,
-        0 AS cancelled_quantity
+        0 AS cancelled_quantity,
+        COALESCE(SUM(mods.delta * oi.quantity), 0) AS modifiers_amount
       FROM (${eligibleBillsSql(filter)}) e
       JOIN orders o ON o.bill_id = e.id
       JOIN order_items oi ON oi.order_id = o.id
@@ -837,7 +845,7 @@ export class ReportsPrismaRepository {
         JOIN table_sessions ts ON ts.id = b.table_session_id
         JOIN tables t ON t.id = ts.table_id
         LEFT JOIN table_zones z ON z.id = t.zone_id
-        LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+        LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
         LEFT JOIN staff_users ou ON ou.id = ts.opened_by_staff_user_id
         WHERE b.id = ${billId}::uuid AND b.branch_id = ${branchId}::uuid
       `),

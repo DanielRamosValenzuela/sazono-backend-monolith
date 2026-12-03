@@ -18,9 +18,10 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
+  DEFAULT_BUSINESS_DAY_START_HOUR,
   addDaysToDateKey,
-  zonedDateKey,
-  zonedStartOfDay,
+  businessDateKey,
+  zonedInstantAt,
 } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -199,11 +200,14 @@ export class RefundPaymentService {
       explicitTip = refundTip ? planned.tipAmount : undefined;
     }
 
+    const startHour =
+      settings?.businessDayStartHour ?? DEFAULT_BUSINESS_DAY_START_HOUR;
     const mode = resolveRefundMode({
       payment,
       isAdmin,
       now,
       timeZone,
+      businessDayStartHour: startHour,
       registerAsManual: dto.registerAsManual,
     });
 
@@ -246,9 +250,13 @@ export class RefundPaymentService {
     let approvalInfo: { limit: string; requiredTotal: string } | null = null;
 
     const limit = isAdmin ? null : (settings?.cashierRefundLimit ?? null);
-    const todayKey = zonedDateKey(now, timeZone);
-    const dayStart = zonedStartOfDay(todayKey, timeZone);
-    const dayEnd = zonedStartOfDay(addDaysToDateKey(todayKey, 1), timeZone);
+    const todayKey = businessDateKey(now, timeZone, startHour);
+    const dayStart = zonedInstantAt(todayKey, startHour, timeZone);
+    const dayEnd = zonedInstantAt(
+      addDaysToDateKey(todayKey, 1),
+      startHour,
+      timeZone,
+    );
 
     const needsApproval = async (
       cap: Prisma.Decimal,

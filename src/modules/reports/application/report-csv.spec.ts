@@ -27,6 +27,17 @@ describe('report-csv', () => {
     expect(csvCell('@cmd')).toBe("'@cmd");
   });
 
+  it('keeps identifiers that spreadsheets would read as numbers as text', () => {
+    expect(csvCell('0123')).toBe('"=""0123"""');
+    expect(csvCell('1E5321')).toBe('"=""1E5321"""');
+    expect(csvCell('12e3')).toBe('"=""12e3"""');
+    expect(csvCell('04138F')).toBe('04138F');
+    expect(csvCell('112C5E')).toBe('112C5E');
+    expect(csvCell('42')).toBe('42');
+    expect(csvCell('0')).toBe('0');
+    expect(csvCell('Mesa 01')).toBe('Mesa 01');
+  });
+
   it('emits the BOM once, before the header', async () => {
     async function* lines() {
       await Promise.resolve();

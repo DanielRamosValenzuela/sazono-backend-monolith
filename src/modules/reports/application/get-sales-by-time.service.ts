@@ -54,6 +54,7 @@ export type SalesByTimeResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   rows: SalesByTimeRow[];
   totals: SalesByTimeTotals;
@@ -277,6 +278,7 @@ export class GetSalesByTimeService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       rows,
       totals: sumTimeRows(rows),

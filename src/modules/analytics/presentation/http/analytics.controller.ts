@@ -26,7 +26,7 @@ export class AnalyticsController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Retorna el resumen operativo de una sucursal para el dashboard staff. Acepta from/to opcionales (YYYY-MM-DD) para acotar la serie diaria, pedidos por estado y top productos a un rango elegido; sin ellos usa las ventanas por defecto (7 y 30 dias).',
+      'Retorna el resumen operativo de una sucursal para el dashboard staff. Acepta from/to opcionales (YYYY-MM-DD) para acotar la serie diaria, pedidos por estado y top productos a un rango elegido; sin ellos usa los ultimos 7 dias para las tres.',
   })
   getBranchSummary(
     @CurrentAuthUser() authUser: JwtPayload,

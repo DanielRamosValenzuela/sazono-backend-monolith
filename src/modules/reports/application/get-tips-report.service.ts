@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   addDaysToDateKey,
+  businessDateKey,
   daysBetweenDateKeys,
-  zonedDateKey,
 } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
@@ -432,7 +432,7 @@ export class GetTipsReportService {
       response: buildTips(
         days,
         payouts,
-        zonedDateKey(new Date(), scope.timeZone),
+        businessDateKey(new Date(), scope.timeZone, scope.businessDayStartHour),
       ),
     };
   }

@@ -68,6 +68,7 @@ export type RefundsReportRow = {
   items: RefundReportItem[];
   refundId: string;
   completedAt: string | null;
+  createdAt: string | null;
   billId: string;
   orderNumber: string;
   table: string | null;
@@ -114,6 +115,7 @@ export type RefundsReportResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   orderBy: RefundsOrderBy;
   direction: SortDirection;
@@ -171,9 +173,16 @@ function sortValueOf(
   record: RefundReportRecord,
   orderBy: RefundsOrderBy,
 ): string {
-  return orderBy === 'amount'
-    ? new Prisma.Decimal(record.amount).toFixed(2)
-    : record.completed_at.toISOString();
+  if (orderBy === 'amount') {
+    return new Prisma.Decimal(record.amount).toFixed(2);
+  }
+
+  return (
+    record.event_at ??
+    record.completed_at ??
+    record.created_at ??
+    new Date(0)
+  ).toISOString();
 }
 
 export function buildRefundItems(
@@ -198,6 +207,7 @@ export function buildRefundsReportRow(
     items: buildRefundItems(record.items),
     refundId: record.id,
     completedAt: record.completed_at?.toISOString() ?? null,
+    createdAt: record.created_at?.toISOString() ?? null,
     billId: record.bill_id,
     orderNumber: record.order_number,
     table: record.table_name,
@@ -320,11 +330,15 @@ export const REFUNDS_CSV_HEADERS = [
   'Folio nota de crédito',
 ];
 
+function refundMoment(row: RefundsReportRow, timeZone: string): string | null {
+  const moment = row.completedAt ?? row.createdAt;
+
+  return moment ? formatZonedDateTime(new Date(moment), timeZone) : null;
+}
+
 function refundRowToCsv(row: RefundsReportRow, timeZone: string): CsvCell[] {
   return [
-    row.completedAt
-      ? formatZonedDateTime(new Date(row.completedAt), timeZone)
-      : null,
+    refundMoment(row, timeZone),
     row.orderNumber,
     row.table,
     METHOD_LABELS[row.paymentMethod],
@@ -404,6 +418,7 @@ export class GetRefundsReportService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       orderBy: filter.orderBy,
       direction: filter.direction,
@@ -472,6 +487,7 @@ export class GetRefundsReportService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       scopedToStaffUserId: scope.cashierScoped ? scope.cashierId : null,
       cashierId: scope.cashierScoped ? null : scope.cashierId,
       requestedById: scope.cashierScoped ? null : requestedById,

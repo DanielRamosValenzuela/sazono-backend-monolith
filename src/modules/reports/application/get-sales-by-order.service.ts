@@ -10,6 +10,7 @@ import {
   type BillPageRecord,
   type BillPaymentRecord,
   type BillRowRecord,
+  type DiscountOnlyTotal,
   type MethodTotalRecord,
   type RefundsByMethodRecord,
 } from '../infrastructure/reports.prisma.repository';
@@ -57,6 +58,9 @@ const CURSOR_KINDS: Record<SalesOrderBy, CursorValueKind> = {
   orderNumber: 'text',
 };
 
+export type PaymentStatusLabel =
+  'Pagado' | 'Mixto' | 'Parcial' | 'Abandonada con pago';
+
 export type SalesByOrderRow = {
   billId: string;
   closedAt: string;
@@ -67,7 +71,8 @@ export type SalesByOrderRow = {
   waiter: string | null;
   cashier: string | null;
   guests: number | null;
-  paymentStatus: 'Pagado' | 'Mixto';
+  billStatus: string;
+  paymentStatus: PaymentStatusLabel;
   total: string;
   discounts: string;
   payable: string;
@@ -88,6 +93,8 @@ export type SalesByOrderRow = {
 
 export type SalesByOrderTotals = {
   bills: number;
+  partialCollections: { bills: number; amount: string };
+  discountOnly: { bills: number; amount: string };
   paymentsCount: number;
   total: string;
   discounts: string;
@@ -112,6 +119,7 @@ export type SalesByOrderResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   cashierId: string | null;
   orderBy: SalesOrderBy;
   direction: SortDirection;
@@ -175,6 +183,23 @@ function toMethodAmounts(
 
 function methodKeyOf(method: string | null): MethodKey {
   return (method ?? UNCLASSIFIED_METHOD) as MethodKey;
+}
+
+export const BILL_STATUS_PAID = 'PAID';
+
+function paymentStatusOf(
+  billStatus: string,
+  distinctMethods: number,
+): PaymentStatusLabel {
+  if (billStatus === 'ABANDONED') {
+    return 'Abandonada con pago';
+  }
+
+  if (billStatus !== BILL_STATUS_PAID) {
+    return 'Parcial';
+  }
+
+  return distinctMethods > 1 ? 'Mixto' : 'Pagado';
 }
 
 function describeCaja(payments: BillPaymentRecord[]): string {
@@ -246,7 +271,11 @@ export function buildSalesByOrderRow(
     waiter: bill.waiter_name,
     cashier: cashiers.length > 0 ? cashiers.join(', ') : null,
     guests: bill.guest_count,
-    paymentStatus: distinctMethods.size > 1 ? 'Mixto' : 'Pagado',
+    billStatus: bill.bill_status ?? BILL_STATUS_PAID,
+    paymentStatus: paymentStatusOf(
+      bill.bill_status ?? BILL_STATUS_PAID,
+      distinctMethods.size,
+    ),
     total: money(total.add(discount)),
     discounts: money(discount),
     payable: money(total),
@@ -270,7 +299,7 @@ export function buildSalesByOrderTotals(
   billCount: number,
   methodTotals: MethodTotalRecord[],
   allRefundsByMethod: RefundsByMethodRecord[] | null = null,
-  discountOnlyAmount: Prisma.Decimal = ZERO,
+  discountOnly: DiscountOnlyTotal = { bills: 0, amount: ZERO },
 ): SalesByOrderTotals {
   const sums = emptyMethodSums();
   const rowRefunds = emptyMethodSums();
@@ -281,7 +310,7 @@ export function buildSalesByOrderTotals(
   let rowsTipRefunded = ZERO;
   let paymentsCount = 0;
   const discounts = new Prisma.Decimal(methodTotals[0]?.discounts ?? 0).add(
-    discountOnlyAmount,
+    discountOnly.amount,
   );
 
   for (const record of methodTotals) {
@@ -329,6 +358,14 @@ export function buildSalesByOrderTotals(
 
   return {
     bills: billCount,
+    partialCollections: {
+      bills: methodTotals[0]?.partial_bills ?? 0,
+      amount: money(methodTotals[0]?.partial_amount ?? 0),
+    },
+    discountOnly: {
+      bills: discountOnly.bills,
+      amount: money(discountOnly.amount),
+    },
     paymentsCount,
     total: money(total.add(discounts)),
     discounts: money(discounts),
@@ -405,6 +442,31 @@ function salesRowToCsv(row: SalesByOrderRow, timeZone: string): CsvCell[] {
 }
 
 const OTHER_PERIOD_LABEL = 'REEMBOLSOS DE OTROS PERIODOS';
+const DISCOUNT_ONLY_LABEL = 'CUENTAS CERRADAS 100% CON DESCUENTO SIN COBRO';
+
+function salesDiscountOnlyToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
+  const { discountOnly } = totals;
+
+  if (discountOnly.bills === 0 && Number(discountOnly.amount) === 0) {
+    return null;
+  }
+
+  return [
+    DISCOUNT_ONLY_LABEL,
+    discountOnly.bills,
+    '',
+    '',
+    '',
+    '',
+    '',
+    null,
+    '',
+    Number(discountOnly.amount),
+    Number(discountOnly.amount),
+    0,
+    ...Array<CsvCell>(SALES_BY_ORDER_CSV_HEADERS.length - 12).fill(''),
+  ];
+}
 
 function salesOtherPeriodToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   const other = totals.otherPeriod;
@@ -504,6 +566,7 @@ export class GetSalesByOrderService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       orderBy: filter.orderBy,
       direction: filter.direction,
@@ -593,6 +656,12 @@ export class GetSalesByOrderService {
       );
     } while (cursor !== null);
 
+    const discountOnlyRow = salesDiscountOnlyToCsv(totals);
+
+    if (discountOnlyRow) {
+      yield discountOnlyRow;
+    }
+
     const otherPeriodRow = salesOtherPeriodToCsv(totals);
 
     if (otherPeriodRow) {
@@ -612,6 +681,7 @@ export class GetSalesByOrderService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       methods: scope.methods,
       orderBy: query.orderBy ?? 'closedAt',

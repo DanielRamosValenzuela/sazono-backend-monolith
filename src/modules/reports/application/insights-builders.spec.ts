@@ -482,6 +482,7 @@ describe('summary kpis', () => {
     const scope: ReportScope = {
       branchId: 'b',
       timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
       from: '2026-07-14',
       to: '2026-07-16',
       start: new Date('2026-07-14T04:00:00.000Z'),
@@ -495,6 +496,26 @@ describe('summary kpis', () => {
 
     expect([previous.from, previous.to]).toEqual(['2026-07-11', '2026-07-13']);
     expect(previous.start.toISOString()).toBe('2026-07-11T04:00:00.000Z');
+    expect(previous.end).toEqual(scope.start);
+  });
+
+  it('starts the previous range at the business day hour', () => {
+    const scope: ReportScope = {
+      branchId: 'b',
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
+      from: '2026-07-14',
+      to: '2026-07-16',
+      start: new Date('2026-07-14T08:00:00.000Z'),
+      end: new Date('2026-07-17T08:00:00.000Z'),
+      cashierId: null,
+      methods: [],
+      cashierScoped: false,
+      filters: EMPTY_FILTERS,
+    };
+    const previous = previousScope(scope);
+
+    expect(previous.start.toISOString()).toBe('2026-07-11T08:00:00.000Z');
     expect(previous.end).toEqual(scope.start);
   });
 });

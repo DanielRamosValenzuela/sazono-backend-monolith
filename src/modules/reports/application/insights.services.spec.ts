@@ -20,6 +20,7 @@ const authUser = {
 const scope: ReportScope = {
   branchId: 'branch-1',
   timeZone: 'America/Santiago',
+  businessDayStartHour: 0,
   from: '2026-07-14',
   to: '2026-07-15',
   start: new Date('2026-07-14T04:00:00.000Z'),
@@ -291,6 +292,9 @@ describe('insights services', () => {
         pending: 0,
         cancelled_orders: null,
         cancelled_amount: null,
+        total_count: 800,
+        total_pending: 0,
+        total_alerts: 0,
       };
 
       repository.findOpenTabs.mockResolvedValue(
@@ -300,6 +304,7 @@ describe('insights services', () => {
 
       expect(response.rows).toHaveLength(500);
       expect(response.truncated).toBe(true);
+      expect(response.totals.count).toBe(800);
     });
   });
 

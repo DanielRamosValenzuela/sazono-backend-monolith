@@ -49,6 +49,7 @@ export function toBillFilter(scope: ReportScope): BillFilter {
     start: scope.start,
     end: scope.end,
     timeZone: scope.timeZone,
+    businessDayStartHour: scope.businessDayStartHour,
     cashierId: scope.cashierId,
     methods: scope.methods,
   };

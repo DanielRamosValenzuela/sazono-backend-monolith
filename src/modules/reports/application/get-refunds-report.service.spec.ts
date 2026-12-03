@@ -33,6 +33,7 @@ const authUser = {
 const scope: ReportScope = {
   branchId: 'branch-1',
   timeZone: 'America/Santiago',
+  businessDayStartHour: 0,
   from: '2026-07-14',
   to: '2026-07-15',
   start: new Date('2026-07-14T04:00:00.000Z'),
@@ -47,6 +48,7 @@ function record(extra: Partial<RefundReportRecord> = {}): RefundReportRecord {
   return {
     id: R1,
     completed_at: new Date('2026-07-16T03:30:00.000Z'),
+    created_at: new Date('2026-07-16T03:29:00.000Z'),
     amount: '3000.00',
     tip_amount: '0.00',
     net_amount: '2521.00',
@@ -99,6 +101,7 @@ describe('buildRefundsReportRow', () => {
       items: [],
       refundId: R1,
       completedAt: '2026-07-16T03:30:00.000Z',
+      createdAt: '2026-07-16T03:29:00.000Z',
       billId: '66666666-6666-4666-8666-666666666666',
       orderNumber: '7',
       table: 'Mesa 1',
@@ -122,6 +125,18 @@ describe('buildRefundsReportRow', () => {
       creditNoteStatus: 'PENDING',
       creditNoteFolio: null,
       billHasActiveOrders: true,
+    });
+  });
+
+  it('keeps a refund that never completed with an empty completion date and its request date', () => {
+    const row = buildRefundsReportRow(
+      record({ status: 'FAILED', completed_at: null }),
+    );
+
+    expect(row).toMatchObject({
+      status: 'FAILED',
+      completedAt: null,
+      createdAt: '2026-07-16T03:29:00.000Z',
     });
   });
 
@@ -279,6 +294,36 @@ describe('GetRefundsReportService', () => {
     });
   });
 
+  it('paginates over refunds that never completed using their request date as the cursor value', async () => {
+    findRefundsPageMock.mockResolvedValue([
+      record({
+        id: R1,
+        status: 'FAILED',
+        completed_at: null,
+        event_at: new Date('2026-07-16T03:29:00.000Z'),
+      }),
+      record({ id: R2, status: 'PENDING', completed_at: null }),
+    ]);
+
+    const result = await service.execute(authUser, 'branch-1', {
+      refundStatus: 'FAILED,PENDING',
+      limit: 1,
+    });
+
+    expect(result.rows[0]).toMatchObject({
+      refundId: R1,
+      status: 'FAILED',
+      completedAt: null,
+    });
+    expect(decodeCursor(result.nextCursor ?? undefined, 'timestamp')).toEqual({
+      value: '2026-07-16T03:29:00.000Z',
+      id: R1,
+    });
+    expect(findRefundsPageMock.mock.calls[0][0]).toMatchObject({
+      refundStatuses: ['FAILED', 'PENDING'],
+    });
+  });
+
   it('builds a numeric cursor when ordering by amount', async () => {
     findRefundsPageMock.mockResolvedValue([
       record({ id: R1, amount: '3000.00' }),
@@ -426,6 +471,28 @@ describe('GetRefundsReportService', () => {
     expect(new Set(lines.map((line) => line.split(';').length)).size).toBe(1);
   });
 
+  it('dates a refund that never completed with the day it was requested in the CSV', async () => {
+    findRefundsPageMock.mockResolvedValueOnce([
+      record({
+        status: 'FAILED',
+        completed_at: null,
+        created_at: new Date('2026-07-16T02:30:00.000Z'),
+      }),
+    ]);
+
+    const download = await service.executeCsv(authUser, 'branch-1', {
+      refundStatus: 'FAILED',
+    });
+    let text = '';
+
+    for await (const chunk of download.stream) {
+      text += String(chunk);
+    }
+
+    expect(text).toContain('15-07-2026 22:30;');
+    expect(text).toContain(';Fallido;');
+  });
+
   it('reads a refund at 22:30 Santiago on the local day it happened', async () => {
     findRefundsPageMock.mockResolvedValueOnce([
       record({ completed_at: new Date('2026-07-16T02:30:00.000Z') }),
@@ -444,11 +511,11 @@ describe('GetRefundsReportService', () => {
 
 describe('GetRefundsReportService role scope', () => {
   const ensureAccessMock = jest.fn();
-  const findBranchTimezoneMock = jest.fn();
+  const findBranchClockMock = jest.fn();
   const findRefundsPageMock = jest.fn();
   const findRefundTotalsMock = jest.fn();
   const repository = {
-    findBranchTimezone: findBranchTimezoneMock,
+    findBranchClock: findBranchClockMock,
     findRefundsPage: findRefundsPageMock,
     findRefundTotals: findRefundTotalsMock,
   } as unknown as ReportsPrismaRepository;
@@ -462,7 +529,10 @@ describe('GetRefundsReportService role scope', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    findBranchTimezoneMock.mockResolvedValue('America/Santiago');
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
     findRefundsPageMock.mockResolvedValue([]);
     findRefundTotalsMock.mockResolvedValue([]);
   });

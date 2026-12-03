@@ -16,6 +16,7 @@ const authUser = {
 const scope: ReportScope = {
   branchId: 'branch-1',
   timeZone: 'America/Santiago',
+  businessDayStartHour: 0,
   from: '2026-07-14',
   to: '2026-07-15',
   start: new Date('2026-07-14T04:00:00.000Z'),
@@ -123,6 +124,9 @@ describe('Spanish CSV cells and file names', () => {
         pending: 5000,
         cancelled_orders: null,
         cancelled_amount: null,
+        total_count: 1,
+        total_pending: 5000,
+        total_alerts: 0,
       },
     ]);
 

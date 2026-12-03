@@ -5,6 +5,7 @@ import {
   ReportsPrismaRepository,
   type HierarchyLineRecord,
 } from '../infrastructure/reports.prisma.repository';
+import { buildCollectedHierarchyLines } from './get-daily-z.service';
 import type { CsvDownload } from './get-sales-by-order.service';
 import {
   buildHierarchyView,
@@ -20,6 +21,7 @@ import {
   ReportScopeService,
   type ReportScopeQuery,
 } from './report-scope.service';
+import type { BillFilter } from '../infrastructure/report-sql';
 import type { ReportScope } from './report-types';
 
 export type SalesByHierarchyQuery = Pick<
@@ -45,6 +47,7 @@ export type SalesByHierarchyResponse = {
   from: string;
   to: string;
   timeZone: string;
+  businessDayStartHour: number;
   parentId: string | null;
   breadcrumb: HierarchyBreadcrumb[];
   groupBy: HierarchyGroupBy;
@@ -79,6 +82,36 @@ export function toHierarchyLines(
     quantity: record.quantity,
     cancelledQuantity: record.cancelled_quantity,
   }));
+}
+
+export async function findHierarchyRecords(
+  repository: ReportsPrismaRepository,
+  filter: BillFilter,
+  includeModifiers: boolean,
+): Promise<HierarchyLineRecord[]> {
+  const [collectedLines, collectedTotal, cancelledLines, refundLines] =
+    await Promise.all([
+      repository.findCollectedBillLines({
+        ...filter,
+        includeModifiers: true,
+      }),
+      repository.findCollectedTotal(filter),
+      repository.findCancelledQuantityLines(filter),
+      repository.findRefundItemLines({
+        ...filter,
+        includeModifiers,
+      }),
+    ]);
+
+  return [
+    ...buildCollectedHierarchyLines(
+      collectedLines,
+      collectedTotal,
+      includeModifiers,
+    ),
+    ...cancelledLines,
+    ...refundLines,
+  ];
 }
 
 function kindLabel(node: HierarchyNode, groupBy: HierarchyGroupBy): string {
@@ -191,14 +224,12 @@ export class GetSalesByHierarchyService {
       start: scope.start,
       end: scope.end,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       cashierId: scope.cashierId,
       methods: scope.methods,
     };
     const [records, refunds] = await Promise.all([
-      this.reportsRepository.findHierarchyLines({
-        ...filter,
-        includeModifiers,
-      }),
+      findHierarchyRecords(this.reportsRepository, filter, includeModifiers),
       this.reportsRepository.findPeriodRefundTotals(filter),
     ]);
     const view = buildHierarchyView(
@@ -211,6 +242,7 @@ export class GetSalesByHierarchyService {
       from: scope.from,
       to: scope.to,
       timeZone: scope.timeZone,
+      businessDayStartHour: scope.businessDayStartHour,
       parentId: parentPath ? (query.parentId ?? null) : null,
       breadcrumb: view.breadcrumb,
       groupBy,

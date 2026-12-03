@@ -16,7 +16,7 @@ Extiende M1 (`27-reporteria-m1.md`) y M2 (`28-reporteria-m2-jerarquia.md`). Todo
 | --- | --- | --- | --- |
 | `cashierId` | uuid | | Pagos cobrados por ese usuario (ya existía). |
 | `method` | lista | CASH, CREDIT_CARD, DEBIT_CARD, TRANSFER, MERCADO_PAGO, VOUCHER, MACH, OTHER, SIN_CLASIFICAR | Solo pagos con esos medios (ya existía). |
-| `waiterId` | uuid | | Mesero asignado a la sesión de la mesa de la comanda. |
+| `waiterId` | uuid | | Mesero de la cuenta: el asignado a la sesión de la mesa, si no el que abrió la sesión y, si tampoco, quien creó la primera orden de la cuenta (la misma regla de las columnas Mesero de todos los reportes, `sales-by-staff` y propinas). |
 | `tableId` | uuid | | Mesa de la comanda. |
 | `zoneId` | uuid | | Zona de la mesa de la comanda. |
 | `source` | lista | WEB_QR, CASHIER, WAITER | Origen del pago (`payments.source`). Los pagos históricos sin origen no coinciden con ningún valor. |
@@ -103,11 +103,18 @@ Una sola consulta SQL que devuelve un JSON. Roles: ADMIN, SUPERVISOR y CASHIER (
 - `categories[]` (`path`, `label`, `level`, `quantity`): cada categoría y cada prefijo de camino vendido en los últimos 90 días. `label` es el valor listo para `categoryPath`.
 - `products[]` (`id`, `name`, `categoryPath`, `categoryLabel`, `quantity`): hasta 500 productos vendidos (más vendidos primero). `id` es el ítem de carta más reciente con ese nombre; para filtrar usa `productName` si el producto cambió de versión de carta.
 
+## Día de negocio
+
+Todos los rangos `from`/`to` de los reportes, el Z diario, el resumen del dashboard, el "hoy" del cajero y el límite diario de reembolsos del cajero usan el día de negocio de la sucursal: va de `settings.businessDayStartHour` (por defecto 4) del día `from` hasta esa misma hora del día siguiente a `to`, en la zona horaria del restaurante. Con 4, una venta de las 01:30 del martes cuenta en el lunes. Los reportes devuelven `businessDayStartHour` para mostrar la ventana. Con `businessDayStartHour = 0` vuelven los días calendario. Los filtros `timeFrom`/`timeTo` siguen siendo hora de reloj, y las fechas de emisión de las boletas siguen siendo calendario.
+
 ## Totales consistentes entre reportes
 
 - `sales-by-order` y `payments` con los mismos filtros: `payments.totals.byMethod` (solo PAID) coincide con `sales-by-order.totals.methods` cuando se piden los mismos `from`, `to`, `cashierId`, `method`, `source`, `waiterId`, `tableId`, `zoneId`, hora y día, y no se usan filtros que solo existen en una de las dos (por ejemplo `status`, `productName` o `minAmount`). Una diferencia posible: `payments` filtra la fecha por cada pago y `sales-by-order` por el cierre de la cuenta (último pago), así que un pago de una cuenta que cerró otro día cae en rangos distintos.
 - `sales-by-hierarchy` suma líneas de cuentas completas. Con filtros a nivel de pago (`cashierId`, `method`, `source`) la jerarquía incluye toda la cuenta si alguno de sus pagos cumple, mientras que `sales-by-order` solo suma los pagos que cumplen. Coinciden cuando la cuenta se pagó entera con un solo cajero, medio y origen; difieren en cuentas divididas entre cajeros o medios (la jerarquía las cuenta completas) y en las limitaciones de M2 (pagos parciales, líneas canceladas después de cobrar). Los filtros de mesero, mesa, zona, hora y día son a nivel de cuenta y sí cuadran.
 - Con reembolsos (doc 32 y 33): `sales-by-order.totals.refunded` y `net` son la referencia. `sales-by-method`, `sales-by-staff`, `sales-by-time`, `summary-kpis` y `tips.totals.returned` (propina) dan los mismos valores para los mismos filtros, y `sales-by-hierarchy.refunds.consumption` también. Sin filtros propios del cierre (`timeFrom`, `timeTo`, `weekdays`, `status`, `minTotal`, `maxTotal`, `hasTip`, `minTip`, `q`, `productId`, `productName`, `categoryPath`), el total de `sales-by-order` es igual al del reporte `refunds` (`totals.consumption` y `totals.tip`) filtrado con `method`, `cashierId`, `source`, `waiterId`, `tableId` y `zoneId`, y también a `suma(payments.rows.refunded) + payments.otherPeriod.refunded`. Con filtros propios del cierre solo cuentan los reembolsos de las cuentas elegibles y `otherPeriod.included` es `false`.
+- Cuentas cerradas al 100 % con descuento y sin ningún pago: no tienen fila, pero sí entran en `sales-by-order.totals.total` y `totals.discounts`. `totals.discountOnly { bills, amount }` las cuenta aparte (no suman a `totals.bills`) y el CSV las lista en la línea `CUENTAS CERRADAS 100% CON DESCUENTO SIN COBRO`, de modo que filas + esa línea = fila TOTAL.
+- IVA y neto: cada fila calcula neto/IVA con el total de su cuenta y los totales lo calculan una sola vez con el total del filtro; la suma de las filas puede diferir en pocos CLP de los totales por el redondeo de cada boleta. El Z diario usa el mismo cálculo que `sales-by-order` y coinciden al peso.
+- `payments` no lista los intentos `MANUAL` en estado `PENDING` con más de 10 minutos (abandonados por un fallo al registrar el pago); los intentos pendientes de una pasarela (Mercado Pago, Transbank) siguen apareciendo.
 
 ## Rendimiento
 

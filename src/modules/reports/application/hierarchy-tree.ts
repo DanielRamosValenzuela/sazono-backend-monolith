@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 export const UNCATEGORIZED_LABEL = '(Sin categoria)';
+export const UNALLOCATED_LABEL = '(Sin detalle de productos)';
 export const HIERARCHY_GROUPS = ['category', 'item', 'station'] as const;
 
 export type HierarchyGroupBy = (typeof HIERARCHY_GROUPS)[number];

@@ -48,6 +48,7 @@ type Overrides = {
     cashierRefundLimit: Prisma.Decimal | null;
     refundTipDefault: boolean;
     requireOpenCashSession?: boolean;
+    businessDayStartHour?: number;
   } | null;
   orders?: Array<{ id: string; status: OrderStatus }>;
   billItems?: Array<Record<string, unknown>>;
@@ -230,13 +231,15 @@ function build(overrides: Overrides = {}) {
       findMany: jest.fn().mockResolvedValue(overrides.billItems ?? []),
     },
     branchSettings: {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue(
-          overrides.settings === undefined
-            ? { cashierRefundLimit: null, refundTipDefault: false }
-            : overrides.settings,
-        ),
+      findUnique: jest.fn().mockResolvedValue(
+        overrides.settings === undefined
+          ? {
+              cashierRefundLimit: null,
+              refundTipDefault: false,
+              businessDayStartHour: 0,
+            }
+          : overrides.settings,
+      ),
     },
     refund: {
       findUnique: jest.fn(
@@ -962,6 +965,21 @@ describe('RefundPaymentService', () => {
       expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it('lets a cashier refund a cash payment of the same business day after midnight', async () => {
+      jest.setSystemTime(new Date('2026-11-21T03:30:00.000Z'));
+      const ctx = build({
+        payment: { paidAt: new Date('2026-11-21T02:30:00.000Z') },
+        settings: {
+          cashierRefundLimit: null,
+          refundTipDefault: false,
+          businessDayStartHour: 4,
+        },
+      });
+
+      await expect(run(ctx)).resolves.toBeDefined();
+      expect(actions(ctx)).not.toContain('REFUND_DENIED');
+    });
+
     it('denies a cashier a cash payment of another day in the restaurant timezone', async () => {
       jest.setSystemTime(new Date('2026-11-21T03:30:00.000Z'));
       const ctx = build({
@@ -1032,9 +1050,10 @@ describe('RefundPaymentService', () => {
   });
 
   describe('cashier daily limit and approval', () => {
-    const limited = (limit: number) => ({
+    const limited = (limit: number, businessDayStartHour = 0) => ({
       cashierRefundLimit: d(limit),
       refundTipDefault: false,
+      businessDayStartHour,
     });
 
     it('does not require approval without a limit', async () => {
@@ -1068,6 +1087,44 @@ describe('RefundPaymentService', () => {
       );
       expect(args[0].where.completedAt.lt.toISOString()).toBe(
         '2026-11-21T03:00:00.000Z',
+      );
+    });
+
+    it('sums the cashier refunds of the business day, which opens at the start hour of the branch', async () => {
+      const ctx = build({
+        settings: limited(20000, 4),
+        dayTotal: d(10000),
+      });
+      await run(ctx, dto({ amount: '5000' }));
+
+      const args = ctx.prisma.refund.aggregate.mock.calls[0] as [
+        { where: { completedAt: { gte: Date; lt: Date } } },
+      ];
+      expect(args[0].where.completedAt.gte.toISOString()).toBe(
+        '2026-11-20T07:00:00.000Z',
+      );
+      expect(args[0].where.completedAt.lt.toISOString()).toBe(
+        '2026-11-21T07:00:00.000Z',
+      );
+    });
+
+    it('keeps the daily window of the previous business day at 00:30', async () => {
+      jest.setSystemTime(new Date('2026-11-21T03:30:00.000Z'));
+      const ctx = build({
+        settings: limited(20000, 4),
+        dayTotal: d(10000),
+        payment: { paidAt: new Date('2026-11-21T02:30:00.000Z') },
+      });
+      await run(ctx, dto({ amount: '5000' }));
+
+      const args = ctx.prisma.refund.aggregate.mock.calls[0] as [
+        { where: { completedAt: { gte: Date; lt: Date } } },
+      ];
+      expect(args[0].where.completedAt.gte.toISOString()).toBe(
+        '2026-11-20T07:00:00.000Z',
+      );
+      expect(args[0].where.completedAt.lt.toISOString()).toBe(
+        '2026-11-21T07:00:00.000Z',
       );
     });
 

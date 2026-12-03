@@ -12,12 +12,17 @@ import {
   type SortDirection,
 } from '../application/report-types';
 
+export type BusinessClock = {
+  timeZone: string;
+  businessDayStartHour?: number;
+};
+
 export type BillFilter = PaymentSqlFilter &
-  ReportFilters & {
+  ReportFilters &
+  BusinessClock & {
     branchId: string;
     start: Date;
     end: Date;
-    timeZone: string;
   };
 
 export type BillPageFilter = BillFilter & {
@@ -26,21 +31,20 @@ export type BillPageFilter = BillFilter & {
 };
 
 export type PaymentsReportFilter = PaymentSqlFilter &
-  ReportFilters & {
+  ReportFilters &
+  BusinessClock & {
     branchId: string;
     start: Date;
     end: Date;
-    timeZone: string;
     kind: 'payment' | 'attempt' | 'all';
     provider: string | null;
     status: string | null;
   };
 
-export type RefundsReportFilter = {
+export type RefundsReportFilter = BusinessClock & {
   branchId: string;
   start: Date;
   end: Date;
-  timeZone: string;
   scopedToStaffUserId: string | null;
   cashierId: string | null;
   requestedById: string | null;
@@ -69,6 +73,14 @@ export type RefundsByMethodFilter = PaymentSqlFilter &
     end: Date;
     provider?: string | null;
   };
+
+export const WAITER_ID_SQL = Prisma.sql`COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, (
+  SELECT wo.created_by_staff_user_id
+  FROM orders wo
+  WHERE wo.bill_id = b.id AND wo.created_by_staff_user_id IS NOT NULL
+  ORDER BY wo.created_at ASC, wo.id ASC
+  LIMIT 1
+))`;
 
 export function refundJoinSql(
   range: { start: Date; end: Date },
@@ -154,12 +166,24 @@ export function paidPaymentConditionSql(
   return joinAnd(conditions);
 }
 
+export function businessLocalSql(
+  column: Prisma.Sql,
+  clock: BusinessClock,
+): Prisma.Sql {
+  const local = Prisma.sql`(${column} AT TIME ZONE ${clock.timeZone}::text)`;
+  const hours = clock.businessDayStartHour ?? 0;
+
+  return hours > 0
+    ? Prisma.sql`(${local} - make_interval(hours => ${hours}::int))`
+    : local;
+}
+
 export function timeConditionsSql(
   column: Prisma.Sql,
   filter: Pick<ReportFilters, 'timeFromMinute' | 'timeToMinute' | 'weekdays'>,
-  timeZone: string,
+  clock: BusinessClock,
 ): Prisma.Sql[] {
-  const local = Prisma.sql`(${column} AT TIME ZONE ${timeZone}::text)`;
+  const local = Prisma.sql`(${column} AT TIME ZONE ${clock.timeZone}::text)`;
   const minute = Prisma.sql`(EXTRACT(HOUR FROM ${local})::int * 60 + EXTRACT(MINUTE FROM ${local})::int)`;
   const { timeFromMinute: from, timeToMinute: to } = filter;
   const conditions: Prisma.Sql[] = [];
@@ -180,7 +204,7 @@ export function timeConditionsSql(
 
   if (filter.weekdays.length > 0) {
     conditions.push(
-      Prisma.sql`EXTRACT(ISODOW FROM ${local})::int IN (${Prisma.join(filter.weekdays)})`,
+      Prisma.sql`EXTRACT(ISODOW FROM ${businessLocalSql(column, clock)})::int IN (${Prisma.join(filter.weekdays)})`,
     );
   }
 
@@ -286,9 +310,7 @@ function billConditionsSql(filter: BillFilter): Prisma.Sql[] {
   const conditions: Prisma.Sql[] = [];
 
   if (filter.waiterId) {
-    conditions.push(
-      Prisma.sql`ts.assigned_staff_user_id = ${filter.waiterId}::uuid`,
-    );
+    conditions.push(Prisma.sql`${WAITER_ID_SQL} = ${filter.waiterId}::uuid`);
   }
 
   if (filter.tableId) {
@@ -313,7 +335,7 @@ function billConditionsSql(filter: BillFilter): Prisma.Sql[] {
   conditions.push(
     ...amountConditionsSql(Prisma.sql`agg.total`, filter),
     ...tipConditionsSql(Prisma.sql`agg.tip`, filter),
-    ...timeConditionsSql(Prisma.sql`eff.closed_at`, filter, filter.timeZone),
+    ...timeConditionsSql(Prisma.sql`eff.closed_at`, filter, filter),
   );
 
   if (filter.q) {
@@ -335,6 +357,7 @@ export function eligibleBillsSql(filter: BillFilter): Prisma.Sql {
   return Prisma.sql`
     SELECT
       b.id,
+      b.status::text AS bill_status,
       eff.closed_at,
       agg.total,
       agg.tip,
@@ -364,7 +387,7 @@ export function eligibleBillsSql(filter: BillFilter): Prisma.Sql {
     ) rc ON TRUE
     JOIN tables t ON t.id = ts.table_id
     LEFT JOIN table_zones z ON z.id = t.zone_id
-    LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+    LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
     CROSS JOIN LATERAL (
       SELECT MAX(lp.paid_at) AS closed_at
       FROM payments lp
@@ -417,7 +440,7 @@ export function discountOnlyBillsSql(filter: BillFilter): Prisma.Sql {
       AND b.updated_at < ${filter.end}
       AND ${paymentScoped ? Prisma.sql`FALSE` : Prisma.sql`TRUE`}
       AND NOT EXISTS (SELECT 1 FROM payments np WHERE np.bill_id = b.id)
-      ${filter.waiterId ? Prisma.sql`AND ts.assigned_staff_user_id = ${filter.waiterId}::uuid` : Prisma.empty}
+      ${filter.waiterId ? Prisma.sql`AND ${WAITER_ID_SQL} = ${filter.waiterId}::uuid` : Prisma.empty}
       ${filter.tableId ? Prisma.sql`AND t.id = ${filter.tableId}::uuid` : Prisma.empty}
       ${filter.zoneId ? Prisma.sql`AND t.zone_id = ${filter.zoneId}::uuid` : Prisma.empty}
   `;
@@ -438,6 +461,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
     filter.sources.length > 0;
   const paymentConditions: Prisma.Sql[] = [
     Prisma.sql`b.branch_id = ${filter.branchId}::uuid`,
+    Prisma.sql`((p.paid_at >= ${filter.start} AND p.paid_at < ${filter.end}) OR (p.paid_at IS NULL AND p.created_at >= ${filter.start} AND p.created_at < ${filter.end}))`,
   ];
 
   if (filter.cashierId) {
@@ -515,14 +539,22 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
     FROM payment_attempts a
     JOIN bills b ON b.id = a.bill_id
     WHERE b.branch_id = ${filter.branchId}::uuid
+      AND a.created_at >= ${filter.start}
+      AND a.created_at < ${filter.end}
       AND NOT EXISTS (
         SELECT 1 FROM payments pa
         WHERE pa.payment_attempt_id = a.id
-          OR (
-            pa.bill_id = a.bill_id
-            AND pa.provider_reference IS NOT NULL
-            AND pa.provider_reference = a.provider_reference
-          )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM payments pa
+        WHERE pa.bill_id = a.bill_id
+          AND pa.provider_reference IS NOT NULL
+          AND pa.provider_reference = a.provider_reference
+      )
+      AND NOT (
+        a.provider = 'MANUAL'
+        AND a.status = 'PENDING'
+        AND a.created_at < NOW() - INTERVAL '10 minutes'
       )
   `;
 
@@ -555,7 +587,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
 
   if (filter.waiterId) {
     outerConditions.push(
-      Prisma.sql`ts.assigned_staff_user_id = ${filter.waiterId}::uuid`,
+      Prisma.sql`${WAITER_ID_SQL} = ${filter.waiterId}::uuid`,
     );
   }
 
@@ -570,7 +602,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
   outerConditions.push(
     ...amountConditionsSql(Prisma.sql`u.amount`, filter),
     ...tipConditionsSql(Prisma.sql`u.tip`, filter),
-    ...timeConditionsSql(Prisma.sql`u.event_at`, filter, filter.timeZone),
+    ...timeConditionsSql(Prisma.sql`u.event_at`, filter, filter),
   );
 
   if (filter.q) {
@@ -615,7 +647,7 @@ export function paymentsFilteredSql(filter: PaymentsReportFilter): Prisma.Sql {
     JOIN table_sessions ts ON ts.id = b.table_session_id
     JOIN tables t ON t.id = ts.table_id
     LEFT JOIN staff_users su ON su.id = u.staff_user_id
-    LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+    LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
     WHERE ${joinAnd(outerConditions)}
   `;
 }
@@ -636,9 +668,7 @@ function periodRefundConditionsSql(
   }
 
   if (filter.waiterId) {
-    conditions.push(
-      Prisma.sql`ts.assigned_staff_user_id = ${filter.waiterId}::uuid`,
-    );
+    conditions.push(Prisma.sql`${WAITER_ID_SQL} = ${filter.waiterId}::uuid`);
   }
 
   if (filter.tableId) {
@@ -688,29 +718,41 @@ export function periodRefundsSql(filter: BillFilter): Prisma.Sql {
       p.method::text AS method,
       p.staff_user_id::text AS cashier_id,
       (p.staff_user_id IS NULL AND p.source = 'WEB_QR') AS online,
-      COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, oc.staff_id)::text AS waiter_id
+      (${WAITER_ID_SQL})::text AS waiter_id
     FROM refunds r
     JOIN payments p ON p.id = r.payment_id
     JOIN bills b ON b.id = p.bill_id
     JOIN table_sessions ts ON ts.id = b.table_session_id
     JOIN tables t ON t.id = ts.table_id
-    LEFT JOIN LATERAL (
-      SELECT o.created_by_staff_user_id AS staff_id
-      FROM orders o
-      WHERE o.bill_id = b.id AND o.created_by_staff_user_id IS NOT NULL
-      ORDER BY o.created_at ASC, o.id ASC
-      LIMIT 1
-    ) oc ON TRUE
     WHERE ${joinAnd(conditions)}
   `;
 }
 
 export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
+  const succeededOnly = filter.refundStatuses.every(
+    (status) => status === 'SUCCEEDED',
+  );
+  const eventAt = succeededOnly
+    ? Prisma.sql`r.completed_at`
+    : Prisma.sql`COALESCE(r.completed_at, r.created_at)`;
   const conditions: Prisma.Sql[] = [
     Prisma.sql`r.branch_id = ${filter.branchId}::uuid`,
-    Prisma.sql`r.completed_at >= ${filter.start}`,
-    Prisma.sql`r.completed_at < ${filter.end}`,
   ];
+
+  if (succeededOnly) {
+    conditions.push(
+      Prisma.sql`r.completed_at >= ${filter.start}`,
+      Prisma.sql`r.completed_at < ${filter.end}`,
+    );
+  } else {
+    conditions.push(
+      Prisma.sql`((r.completed_at >= ${filter.start} AND r.completed_at < ${filter.end}) OR (r.completed_at IS NULL AND r.created_at >= ${filter.start} AND r.created_at < ${filter.end}))`,
+    );
+  }
+
+  if (filter.refundStatuses.length === 0) {
+    conditions.push(Prisma.sql`r.status::text = 'SUCCEEDED'`);
+  }
 
   if (filter.scopedToStaffUserId) {
     conditions.push(
@@ -755,9 +797,7 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
   }
 
   if (filter.waiterId) {
-    conditions.push(
-      Prisma.sql`ts.assigned_staff_user_id = ${filter.waiterId}::uuid`,
-    );
+    conditions.push(Prisma.sql`${WAITER_ID_SQL} = ${filter.waiterId}::uuid`);
   }
 
   if (filter.tableId) {
@@ -771,7 +811,7 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
   conditions.push(
     ...amountConditionsSql(Prisma.sql`r.amount`, filter),
     ...tipConditionsSql(Prisma.sql`r.tip_amount`, filter),
-    ...timeConditionsSql(Prisma.sql`r.completed_at`, filter, filter.timeZone),
+    ...timeConditionsSql(eventAt, filter, filter),
   );
 
   if (filter.q) {
@@ -792,6 +832,8 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
     SELECT
       r.id,
       r.completed_at,
+      r.created_at,
+      ${eventAt} AS event_at,
       r.amount,
       r.tip_amount,
       r.net_amount,
@@ -825,7 +867,7 @@ export function refundsFilteredSql(filter: RefundsReportFilter): Prisma.Sql {
     JOIN table_sessions ts ON ts.id = b.table_session_id
     JOIN tables t ON t.id = ts.table_id
     LEFT JOIN staff_users cu ON cu.id = p.staff_user_id
-    LEFT JOIN staff_users wu ON wu.id = ts.assigned_staff_user_id
+    LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL}
     LEFT JOIN staff_users ru ON ru.id = r.requested_by_staff_user_id
     LEFT JOIN staff_users au ON au.id = r.approved_by_staff_user_id
     WHERE ${joinAnd(conditions)}

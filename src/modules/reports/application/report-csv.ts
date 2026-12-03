@@ -4,6 +4,7 @@ const BOM = '\uFEFF';
 const SEPARATOR = ';';
 const LINE_BREAK = '\r\n';
 const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
+const SPREADSHEET_NUMBER_LOOKALIKE = /^(0\d+|\d+e[+-]?\d+)$/i;
 
 export type CsvCell = string | number | null | undefined;
 
@@ -18,7 +19,9 @@ export function csvCell(value: CsvCell): string {
 
   const text = FORMULA_PREFIXES.some((prefix) => value.startsWith(prefix))
     ? `'${value}`
-    : value;
+    : SPREADSHEET_NUMBER_LOOKALIKE.test(value)
+      ? `="${value}"`
+      : value;
 
   return /[;"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }

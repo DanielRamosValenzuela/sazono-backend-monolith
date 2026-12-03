@@ -11,6 +11,7 @@ import {
 } from '../../../common/branch-access/branch-access.service';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
+import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -94,6 +95,10 @@ describe('UpdateBranchService', () => {
   const branchFloorSettings = {
     invalidate: invalidateFloorSettingsMock,
   } as unknown as BranchFloorSettingsService;
+  const invalidateBranchTimezoneMock = jest.fn().mockResolvedValue(undefined);
+  const branchTimezone = {
+    invalidateBranch: invalidateBranchTimezoneMock,
+  } as unknown as BranchTimezoneService;
   const tipReadOneMock = jest.fn();
   const tipEnsureWritableMock = jest.fn();
   const tipWriteMock = jest.fn();
@@ -114,6 +119,7 @@ describe('UpdateBranchService', () => {
       branchAccessService,
       auditService,
       branchFloorSettings,
+      branchTimezone,
       tipConfigService,
     );
   });
@@ -198,6 +204,7 @@ describe('UpdateBranchService', () => {
     });
 
     expect(invalidateFloorSettingsMock).toHaveBeenCalledWith('branch-1');
+    expect(invalidateBranchTimezoneMock).toHaveBeenCalledWith('branch-1');
     expect(branchUpdateMock).toHaveBeenCalledWith({
       where: {
         id: 'branch-1',

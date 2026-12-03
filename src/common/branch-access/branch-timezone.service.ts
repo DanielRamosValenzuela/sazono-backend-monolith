@@ -2,11 +2,16 @@ import { Inject, Injectable } from '@nestjs/common';
 import { CACHE_STORE } from '../cache/cache-store';
 import type { CacheStore } from '../cache/cache-store';
 import { PrismaService } from '../prisma/prisma.service';
+import { DEFAULT_BUSINESS_DAY_START_HOUR } from '../time/restaurant-time';
 
 export const BRANCH_TIMEZONE_CACHE_TTL_MS = 5 * 60 * 1000;
 
-const branchTimezoneCacheKey = (branchId: string) =>
-  `branch-timezone:${branchId}`;
+export type BranchClock = {
+  timeZone: string;
+  businessDayStartHour: number;
+};
+
+const branchClockCacheKey = (branchId: string) => `branch-clock:${branchId}`;
 
 @Injectable()
 export class BranchTimezoneService {
@@ -16,8 +21,12 @@ export class BranchTimezoneService {
   ) {}
 
   async find(branchId: string): Promise<string | null> {
-    const key = branchTimezoneCacheKey(branchId);
-    const cached = await this.cache.get<string>(key);
+    return (await this.findClock(branchId))?.timeZone ?? null;
+  }
+
+  async findClock(branchId: string): Promise<BranchClock | null> {
+    const key = branchClockCacheKey(branchId);
+    const cached = await this.cache.get<BranchClock>(key);
 
     if (cached !== undefined) {
       return cached;
@@ -25,20 +34,30 @@ export class BranchTimezoneService {
 
     const branch = await this.prisma.branch.findUnique({
       where: { id: branchId },
-      select: { restaurant: { select: { timezone: true } } },
+      select: {
+        restaurant: { select: { timezone: true } },
+        settings: { select: { businessDayStartHour: true } },
+      },
     });
 
     if (!branch) {
       return null;
     }
 
-    await this.cache.set(
-      key,
-      branch.restaurant.timezone,
-      BRANCH_TIMEZONE_CACHE_TTL_MS,
-    );
+    const clock: BranchClock = {
+      timeZone: branch.restaurant.timezone,
+      businessDayStartHour:
+        branch.settings?.businessDayStartHour ??
+        DEFAULT_BUSINESS_DAY_START_HOUR,
+    };
 
-    return branch.restaurant.timezone;
+    await this.cache.set(key, clock, BRANCH_TIMEZONE_CACHE_TTL_MS);
+
+    return clock;
+  }
+
+  invalidateBranch(branchId: string): Promise<void> {
+    return this.cache.delete(branchClockCacheKey(branchId));
   }
 
   async invalidateRestaurant(restaurantId: string): Promise<void> {
@@ -48,9 +67,7 @@ export class BranchTimezoneService {
     });
 
     await Promise.all(
-      branches.map((branch) =>
-        this.cache.delete(branchTimezoneCacheKey(branch.id)),
-      ),
+      branches.map((branch) => this.invalidateBranch(branch.id)),
     );
   }
 }

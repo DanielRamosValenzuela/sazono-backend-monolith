@@ -13,15 +13,18 @@ describe('GetBranchSummaryService', () => {
   const countOpenSessionsMock = jest.fn();
   const findPeriodBucketsMock = jest.fn();
   const groupOrdersByStatusInRangeMock = jest.fn();
-  const findHierarchyLinesMock = jest.fn();
-  const findBranchTimezoneMock = jest.fn();
+  const findCollectedBillLinesMock = jest.fn();
+  const findCollectedTotalMock = jest.fn();
+  const findCancelledQuantityLinesMock = jest.fn();
+  const findRefundItemLinesMock = jest.fn();
+  const findBranchClockMock = jest.fn();
 
   const repository = {
     countTables: countTablesMock,
     countOccupiedTables: countOccupiedTablesMock,
     countOpenSessions: countOpenSessionsMock,
     groupOrdersByStatusInRange: groupOrdersByStatusInRangeMock,
-    findBranchTimezone: findBranchTimezoneMock,
+    findBranchClock: findBranchClockMock,
   } as unknown as BranchAnalyticsPrismaRepository;
 
   const insightsRepository = {
@@ -29,7 +32,10 @@ describe('GetBranchSummaryService', () => {
   } as unknown as ReportsInsightsPrismaRepository;
 
   const reportsRepository = {
-    findHierarchyLines: findHierarchyLinesMock,
+    findCollectedBillLines: findCollectedBillLinesMock,
+    findCollectedTotal: findCollectedTotalMock,
+    findCancelledQuantityLines: findCancelledQuantityLinesMock,
+    findRefundItemLines: findRefundItemLinesMock,
   } as unknown as ReportsPrismaRepository;
 
   const line = (
@@ -45,6 +51,26 @@ describe('GetBranchSummaryService', () => {
     quantity,
     cancelled_quantity: 0,
   });
+
+  const givenLines = (lines: ReturnType<typeof line>[]) => {
+    const sold = lines.filter((entry) => entry.quantity > 0);
+    const refunded = lines.filter((entry) => entry.quantity < 0);
+
+    findCollectedBillLinesMock.mockResolvedValue(
+      sold.map((entry, index) => ({
+        ...entry,
+        bill_id: `bill-${index}`,
+        collected: entry.amount,
+      })),
+    );
+    findCollectedTotalMock.mockResolvedValue(
+      sold.reduce(
+        (total, entry) => total.add(entry.amount),
+        new Prisma.Decimal(0),
+      ),
+    );
+    findRefundItemLinesMock.mockResolvedValue(refunded);
+  };
 
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
@@ -94,15 +120,21 @@ describe('GetBranchSummaryService', () => {
     countOpenSessionsMock.mockResolvedValue(3);
     findPeriodBucketsMock.mockResolvedValue([]);
     groupOrdersByStatusInRangeMock.mockResolvedValue([]);
-    findHierarchyLinesMock.mockResolvedValue([]);
-    findBranchTimezoneMock.mockResolvedValue('America/Santiago');
+    givenLines([]);
+    findCancelledQuantityLinesMock.mockResolvedValue([]);
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
   });
 
   afterEach(() => {
     jest.useRealTimers();
   });
 
-  it('uses independent default windows (7 day series including today, today orders, 30 day top items)', async () => {
+  it('uses the same 7 day window including today for the series, orders by status and top items when no range is given', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-16T18:00:00.000Z'));
+
     await service.execute(authUser, 'branch-1', {});
 
     expect(findPeriodBucketsMock).toHaveBeenCalledTimes(1);
@@ -112,27 +144,21 @@ describe('GetBranchSummaryService', () => {
     ];
     expect(grain).toBe('day');
     expect(filter.timeZone).toBe('America/Santiago');
-    expect(
-      Math.round(
-        (filter.end.getTime() - filter.start.getTime()) / (24 * 3600 * 1000),
-      ),
-    ).toBe(7);
+    expect(filter.start.toISOString()).toBe('2026-07-10T04:00:00.000Z');
+    expect(filter.end.toISOString()).toBe('2026-07-17T04:00:00.000Z');
 
     const [ordersStart, ordersEnd] =
       groupOrdersByStatusInRangeMock.mock.calls[0].slice(1);
-    expect(
-      (ordersEnd as Date).getTime() - (ordersStart as Date).getTime(),
-    ).toBeLessThan(24 * 60 * 60 * 1000);
+    expect((ordersStart as Date).toISOString()).toBe(
+      '2026-07-10T04:00:00.000Z',
+    );
+    expect((ordersEnd as Date).toISOString()).toBe('2026-07-17T03:59:59.999Z');
 
-    const [topFilter] = findHierarchyLinesMock.mock.calls[0] as [
+    const [topFilter] = findCollectedBillLinesMock.mock.calls[0] as [
       { start: Date; end: Date; includeModifiers: boolean },
     ];
-    expect(
-      Math.round(
-        (topFilter.end.getTime() - topFilter.start.getTime()) /
-          (24 * 60 * 60 * 1000),
-      ),
-    ).toBe(30);
+    expect(topFilter.start.toISOString()).toBe('2026-07-10T04:00:00.000Z');
+    expect(topFilter.end.toISOString()).toBe('2026-07-17T04:00:00.000Z');
     expect(topFilter.includeModifiers).toBe(true);
   });
 
@@ -155,7 +181,7 @@ describe('GetBranchSummaryService', () => {
     expect((ordersFrom as Date).toISOString()).toBe('2026-07-01T04:00:00.000Z');
     expect((ordersTo as Date).toISOString()).toBe('2026-07-04T03:59:59.999Z');
 
-    const [topFilter] = findHierarchyLinesMock.mock.calls[0] as [
+    const [topFilter] = findCollectedBillLinesMock.mock.calls[0] as [
       { start: Date; end: Date },
     ];
     expect(topFilter.start.toISOString()).toBe('2026-07-01T04:00:00.000Z');
@@ -163,7 +189,7 @@ describe('GetBranchSummaryService', () => {
   });
 
   it('builds the top items from the same sold lines as the product report, net of refunds', async () => {
-    findHierarchyLinesMock.mockResolvedValue([
+    givenLines([
       line('Carne', 90000, 10),
       line('Carne', 9000, 1, ['Fondos']),
       line('Carne', -9000, -1),
@@ -240,6 +266,32 @@ describe('GetBranchSummaryService', () => {
       { date: '2026-07-16', amount: '12000.00', count: 1, refunded: '0.00' },
     ]);
     expect(result.todayRevenue).toBe('12000.00');
+  });
+
+  it('follows the business day: the window opens at the start hour and 01:30 still belongs to yesterday', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-02T04:30:00.000Z'));
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 4,
+    });
+    findPeriodBucketsMock.mockResolvedValue([
+      bucket('2026-12-01', 2, 12000),
+      bucket('2026-12-02', 5, 99000),
+    ]);
+
+    const result = await service.execute(authUser, 'branch-1', {});
+
+    const [filter] = findPeriodBucketsMock.mock.calls[0] as [
+      { start: Date; end: Date; businessDayStartHour: number },
+    ];
+    expect(filter.businessDayStartHour).toBe(4);
+    expect(filter.start.toISOString()).toBe('2026-11-25T07:00:00.000Z');
+    expect(filter.end.toISOString()).toBe('2026-12-02T07:00:00.000Z');
+    expect(result.dailySeries).toHaveLength(7);
+    expect(result.dailySeries[0].date).toBe('2026-11-25');
+    expect(result.dailySeries[6].date).toBe('2026-12-01');
+    expect(result.todayRevenue).toBe('12000.00');
+    expect(result.todayPaymentsCount).toBe(2);
   });
 
   it('keeps todayRevenue independent from a custom past range', async () => {

@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsInsightsPrismaRepository } from './reports-insights.prisma.repository';
+import { WAITER_ID_SQL } from './report-sql';
 
 describe('ReportsInsightsPrismaRepository', () => {
   const queryRawMock = jest.fn();
@@ -9,6 +10,7 @@ describe('ReportsInsightsPrismaRepository', () => {
     $queryRaw: queryRawMock,
   } as unknown as PrismaService);
   const branchId = '11111111-1111-4111-8111-111111111111';
+  const now = new Date('2026-12-01T20:00:00.000Z');
   const filter = {
     ...EMPTY_FILTERS,
     branchId,
@@ -67,11 +69,11 @@ describe('ReportsInsightsPrismaRepository', () => {
     const query = await last(() => repository.findWaiterBreakdown(filter));
     const flat = query.sql.replace(/\s+/g, ' ');
 
-    expect(flat).toContain(
-      'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, oc.staff_id) AS waiter_id',
-    );
-    expect(flat).toContain(
-      'o.created_by_staff_user_id IS NOT NULL ORDER BY o.created_at ASC, o.id ASC LIMIT 1',
+    const waiter = WAITER_ID_SQL.sql.replace(/\s+/g, ' ');
+
+    expect(flat).toContain(`${waiter} AS waiter_id`);
+    expect(waiter).toContain(
+      'COALESCE(ts.assigned_staff_user_id, ts.opened_by_staff_user_id, ( SELECT wo.created_by_staff_user_id FROM orders wo WHERE wo.bill_id = b.id AND wo.created_by_staff_user_id IS NOT NULL ORDER BY wo.created_at ASC, wo.id ASC LIMIT 1 ))',
     );
   });
 
@@ -79,9 +81,32 @@ describe('ReportsInsightsPrismaRepository', () => {
     const query = await last(() => repository.findCashierBreakdown(filter));
     const flat = query.sql.replace(/\s+/g, ' ');
 
-    expect(flat).toContain('GROUP BY e.id, e.guest_count, p.staff_user_id');
+    expect(flat).toContain(
+      'GROUP BY e.id, e.bill_status, e.guest_count, p.staff_user_id',
+    );
     expect(flat).toContain("p.source = 'WEB_QR'");
   });
+
+  it.each([
+    ['method', () => repository.findMethodBreakdown(filter)],
+    ['waiter', () => repository.findWaiterBreakdown(filter)],
+    ['cashier', () => repository.findCashierBreakdown(filter)],
+    ['hour', () => repository.findHourWeekday(filter)],
+    ['day', () => repository.findPeriodBuckets(filter, 'day')],
+    ['tips', () => repository.findTipsByWaiterDay(filter)],
+    ['kpi', () => repository.findKpiTotals(filter)],
+  ])(
+    'counts only closed bills in the %s report while the collected money keeps every bill',
+    async (_name, run) => {
+      const query = await last(run);
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toMatch(
+        /COUNT\((DISTINCT )?(e\.id|\*)\) FILTER \(WHERE [a-z]+\.bill_status = 'PAID'/,
+      );
+      expect(flat).not.toMatch(/SUM\([a-z]+\.(total|amount|tip)\) FILTER/);
+    },
+  );
 
   it('buckets in the restaurant timezone with ISO weekdays and never inlines the zone', async () => {
     const heat = await last(() => repository.findHourWeekday(filter));
@@ -90,12 +115,62 @@ describe('ReportsInsightsPrismaRepository', () => {
       repository.findPeriodBuckets(filter, 'month'),
     );
 
-    expect(heat.sql).toContain('EXTRACT(ISODOW FROM x.local_at)');
+    expect(heat.sql).toContain('EXTRACT(ISODOW FROM x.business_at)');
+    expect(heat.sql).toContain('EXTRACT(HOUR FROM x.local_at)');
     expect(heat.sql).toContain('AT TIME ZONE');
     expect(heat.sql).not.toContain('America/Santiago');
+    expect(heat.sql).not.toContain('make_interval');
     expect(heat.values).toContain('America/Santiago');
     expect(days.values).toContain('YYYY-MM-DD');
     expect(months.values).toContain('YYYY-MM');
+  });
+
+  describe('business day', () => {
+    const shifted = { ...filter, businessDayStartHour: 4 };
+    const shift = 'make_interval(hours => ?::int)';
+
+    it('shifts the weekday of the heatmap but not the clock hour', async () => {
+      const heat = await last(() => repository.findHourWeekday(shifted));
+      const flat = heat.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('EXTRACT(ISODOW FROM x.business_at)');
+      expect(flat).toContain('EXTRACT(HOUR FROM x.local_at)');
+      expect(flat).toContain(shift);
+      expect(heat.values).toContain(4);
+    });
+
+    it.each([
+      ['day', 'YYYY-MM-DD'],
+      ['month', 'YYYY-MM'],
+    ] as const)(
+      'buckets the %s by the business day',
+      async (bucket, format) => {
+        const query = await last(() =>
+          repository.findPeriodBuckets(shifted, bucket),
+        );
+        const flat = query.sql.replace(/\s+/g, ' ');
+
+        expect(flat).toContain(`to_char((`);
+        expect(flat).toContain(shift);
+        expect(query.values).toContain(format);
+      },
+    );
+
+    it('shifts the tip days and the payout days', async () => {
+      const tips = await last(() => repository.findTipsByWaiterDay(shifted));
+      const payouts = await last(() => repository.findTipPayouts(shifted));
+
+      expect(tips.sql.replace(/\s+/g, ' ')).toContain(shift);
+      expect(payouts.sql.replace(/\s+/g, ' ')).toContain(shift);
+    });
+
+    it('leaves the day buckets untouched when the hour is 0', async () => {
+      const query = await last(() =>
+        repository.findPeriodBuckets(filter, 'day'),
+      );
+
+      expect(query.sql).not.toContain('make_interval');
+    });
   });
 
   it('computes tip payouts per paid day for card methods passed as parameters', async () => {
@@ -135,14 +210,58 @@ describe('ReportsInsightsPrismaRepository', () => {
           tableId: null,
           zoneId: null,
           limit: 501,
+          now,
+          alertAfterMinutes: 180,
         }),
       );
       const flat = query.sql.replace(/\s+/g, ' ');
 
       expect(flat).toContain(condition);
       expect(flat).toContain(order);
-      expect(flat).toContain('ts.assigned_staff_user_id = ?::uuid');
+      expect(flat).toContain(
+        `${WAITER_ID_SQL.sql.replace(/\s+/g, ' ')} = ?::uuid`,
+      );
+      expect(flat).toContain(
+        `LEFT JOIN staff_users wu ON wu.id = ${WAITER_ID_SQL.sql.replace(/\s+/g, ' ')}`,
+      );
       expect(query.values).toEqual(expect.arrayContaining([branchId, 501]));
+    },
+  );
+
+  it.each(['open', 'abandoned', 'cancelled'] as const)(
+    'reads the totals of the whole %s filter in the same statement before the limit',
+    async (kind) => {
+      const query = await last(() =>
+        repository.findOpenTabs({
+          kind,
+          branchId,
+          start: filter.start,
+          end: filter.end,
+          waiterId: null,
+          tableId: null,
+          zoneId: null,
+          limit: 501,
+          now,
+          alertAfterMinutes: 180,
+        }),
+      );
+      const flat = query.sql.replace(/\s+/g, ' ');
+
+      expect(flat).toContain('(COUNT(*) OVER ())::int AS total_count');
+      expect(flat).toContain(
+        'COALESCE(SUM(COALESCE(b.remaining_amount, 0)) OVER (), 0) AS total_pending',
+      );
+
+      if (kind === 'open') {
+        expect(flat).toContain(
+          '(COUNT(*) FILTER (WHERE ts.opened_at <= ?::timestamptz - make_interval(mins => ?::int)) OVER ())::int AS total_alerts',
+        );
+        expect(query.values).toContain(181);
+        expect(query.values).toContain(now);
+      } else {
+        expect(flat).toContain('0::int AS total_alerts');
+        expect(flat).not.toContain('make_interval');
+      }
     },
   );
 

@@ -15,7 +15,7 @@ const OTHER = '33333333-3333-4333-8333-333333333333';
 
 describe('ReportScopeService filters and branch access', () => {
   let currentRoles: Role[] = [];
-  const findBranchTimezoneMock = jest.fn();
+  const findBranchClockMock = jest.fn();
   const branchAccessService = {
     ensureAccess: jest.fn(
       (_authUser: unknown, _branchId: string, allowed: Role[]) => {
@@ -33,7 +33,7 @@ describe('ReportScopeService filters and branch access', () => {
     ),
   } as unknown as BranchAccessService;
   const service = new ReportScopeService(branchAccessService, {
-    findBranchTimezone: findBranchTimezoneMock,
+    findBranchClock: findBranchClockMock,
   } as unknown as ReportsPrismaRepository);
   const authUser = {
     sub: 'auth-1',
@@ -46,7 +46,10 @@ describe('ReportScopeService filters and branch access', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useRealTimers();
-    findBranchTimezoneMock.mockResolvedValue('America/Santiago');
+    findBranchClockMock.mockResolvedValue({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
     currentRoles = [Role.ADMIN];
   });
 
@@ -198,7 +201,7 @@ describe('ReportScopeService filters and branch access', () => {
     );
 
     it('answers 404 for an unknown branch', async () => {
-      findBranchTimezoneMock.mockResolvedValue(null);
+      findBranchClockMock.mockResolvedValue(null);
 
       await expect(
         service.resolveAccess(authUser, 'branch-1'),
