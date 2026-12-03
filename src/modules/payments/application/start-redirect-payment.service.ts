@@ -19,6 +19,7 @@ import { computeOrderChargeDelta } from '../../orders/application/apply-order-ch
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { assertNever } from '../domain/assert-never';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -109,6 +110,8 @@ export class StartRedirectPaymentService {
         'La orden indicada no esta pendiente de pago.',
       );
     }
+
+    assertQrOrderSessionActive(order.tableSession.status);
 
     const tipDelta = this.parseTipAmount(dto.tipAmount);
     const orderAmount = await computeOrderChargeDelta(

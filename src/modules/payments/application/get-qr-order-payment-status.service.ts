@@ -1,7 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { TableStatus } from '@prisma/client';
+import { OrderStatus, TableStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { QrOrderPaymentStatusResponseDto } from '../presentation/http/dto/payments.dto';
+import {
+  isQrOrderSessionActive,
+  TABLE_SESSION_CLOSED_MESSAGE,
+} from './assert-qr-order-session-active';
+
+const UNPAID_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.AWAITING_PAYMENT,
+  OrderStatus.PAYMENT_FAILED,
+];
 
 @Injectable()
 export class GetQrOrderPaymentStatusService {
@@ -47,6 +56,23 @@ export class GetQrOrderPaymentStatusService {
         payment: true,
       },
     });
+
+    if (
+      UNPAID_ORDER_STATUSES.includes(order.status) &&
+      !isQrOrderSessionActive(order.tableSession.status)
+    ) {
+      return {
+        orderId: order.id,
+        orderStatus: OrderStatus.CANCELLED,
+        attemptStatus: latestAttempt?.status ?? null,
+        paymentStatus: latestAttempt?.payment?.status ?? null,
+        providerReference: latestAttempt?.providerReference ?? null,
+        failureReason: TABLE_SESSION_CLOSED_MESSAGE,
+        updatedAt: (
+          latestAttempt?.updatedAt ?? order.updatedAt
+        ).toISOString(),
+      };
+    }
 
     return {
       orderId: order.id,

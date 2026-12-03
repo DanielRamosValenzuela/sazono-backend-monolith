@@ -30,6 +30,7 @@ import {
   type BillAfterPayment,
 } from './apply-payment-to-bill';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import {
@@ -121,6 +122,8 @@ export class PayQrOrderService {
         'La orden indicada no esta pendiente de pago.',
       );
     }
+
+    assertQrOrderSessionActive(order.tableSession.status);
 
     const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
 
