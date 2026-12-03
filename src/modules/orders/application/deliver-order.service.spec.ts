@@ -9,14 +9,16 @@ describe('DeliverOrderService', () => {
   const orderFindUniqueMock = jest.fn();
   const orderFindUniqueOrThrowMock = jest.fn();
   const transactionMock = jest.fn();
+  const orderUpdateManyMock = jest.fn();
+  const orderItemUpdateManyMock = jest.fn();
   const prisma = {
     order: {
       findUnique: orderFindUniqueMock,
       findUniqueOrThrow: orderFindUniqueOrThrowMock,
-      update: jest.fn(),
+      updateMany: orderUpdateManyMock,
     },
     orderItem: {
-      updateMany: jest.fn(),
+      updateMany: orderItemUpdateManyMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -38,6 +40,15 @@ describe('DeliverOrderService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     service = new DeliverOrderService(prisma, BranchAccessService);
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          order: { updateMany: orderUpdateManyMock },
+          orderItem: { updateMany: orderItemUpdateManyMock },
+        }),
+    );
+    orderUpdateManyMock.mockResolvedValue({ count: 1 });
+    orderItemUpdateManyMock.mockResolvedValue({ count: 1 });
   });
 
   it('marks a ready order as delivered', async () => {
@@ -51,7 +62,6 @@ describe('DeliverOrderService', () => {
       branchId: 'branch-1',
       roles: ['WAITER'],
     });
-    transactionMock.mockResolvedValue([]);
     orderFindUniqueOrThrowMock.mockResolvedValue({
       id: 'order-1',
       tableSessionId: 'session-1',
@@ -70,6 +80,30 @@ describe('DeliverOrderService', () => {
     const result = await service.execute(authUser, 'order-1');
 
     expect(result.status).toBe(OrderStatus.DELIVERED);
+    expect(orderUpdateManyMock).toHaveBeenCalledWith({
+      where: { id: 'order-1', status: OrderStatus.READY },
+      data: { status: OrderStatus.DELIVERED },
+    });
+  });
+
+  it('answers 409 and leaves the items alone when the order was cancelled after the read', async () => {
+    orderFindUniqueMock.mockResolvedValue({
+      id: 'order-1',
+      branchId: 'branch-1',
+      status: OrderStatus.READY,
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      branchId: 'branch-1',
+      roles: ['WAITER'],
+    });
+    orderUpdateManyMock.mockResolvedValue({ count: 0 });
+
+    await expect(service.execute(authUser, 'order-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(orderItemUpdateManyMock).not.toHaveBeenCalled();
+    expect(orderFindUniqueOrThrowMock).not.toHaveBeenCalled();
   });
 
   it('rejects delivery when the order is not ready', async () => {
