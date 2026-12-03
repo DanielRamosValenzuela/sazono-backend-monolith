@@ -13,6 +13,10 @@ import {
   Role,
   TerminalChargeStatus,
 } from '@prisma/client';
+import {
+  ApprovalPinService,
+  type ApprovalRequestMeta,
+} from '../../../common/approval/approval-pin.service';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -64,6 +68,7 @@ export class TerminalChargesService {
     private readonly registry: CardTerminalRegistry,
     private readonly advance: AdvanceTerminalChargeService,
     private readonly config: CardTerminalsConfigService,
+    private readonly approvalPinService: ApprovalPinService,
   ) {}
 
   private async assertBillStillChargeable(
@@ -373,6 +378,7 @@ export class TerminalChargesService {
     branchId: string,
     chargeId: string,
     dto: ResolveTerminalChargeDto,
+    requestMeta: ApprovalRequestMeta,
   ): Promise<TerminalChargeResponse> {
     const context = await this.branchAccess.ensureAccess(
       authUser,
@@ -391,6 +397,15 @@ export class TerminalChargesService {
       });
     }
 
+    const approverStaffUserId = context.roles.includes(Role.ADMIN)
+      ? null
+      : await this.requireApproval(
+          context,
+          branchId,
+          chargeId,
+          dto,
+          requestMeta,
+        );
     const note = dto.note?.trim() || null;
 
     if (dto.resolution === 'NOT_CHARGED') {
@@ -455,10 +470,64 @@ export class TerminalChargesService {
         resolution: dto.resolution,
         provider: providerNameFor(charge.terminal.adapter),
         operationNumber: dto.operationNumber ?? null,
+        approverStaffUserId,
       },
     });
 
     return this.fetch(branchId, chargeId);
+  }
+
+  private async requireApproval(
+    context: { staffUserId: string; restaurantId: string; roles: Role[] },
+    branchId: string,
+    chargeId: string,
+    dto: ResolveTerminalChargeDto,
+    requestMeta: ApprovalRequestMeta,
+  ): Promise<string> {
+    if (!dto.approverStaffUserId || !dto.approverPin) {
+      const approvers = await this.approvalPinService.listApprovers(
+        branchId,
+        context.restaurantId,
+      );
+
+      await this.audit.record(null, {
+        restaurantId: context.restaurantId,
+        branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: context.roles[0] ?? null,
+        action: 'TERMINAL_RESOLVE_DENIED',
+        entityType: 'TerminalCharge',
+        entityId: chargeId,
+        after: {
+          code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL',
+          resolution: dto.resolution,
+        },
+        ip: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+      });
+
+      throw new ForbiddenException({
+        message:
+          'Resolver un cobro dudoso requiere el PIN de un administrador.',
+        code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL',
+        approvers,
+      });
+    }
+
+    return this.approvalPinService.verify(
+      context,
+      branchId,
+      dto.approverStaffUserId,
+      dto.approverPin,
+      requestMeta,
+      {
+        failureAction: 'TERMINAL_RESOLVE_APPROVAL_FAILED',
+        codePrefix: 'TERMINAL_RESOLVE',
+        entityContext: { chargeId },
+        blockedMessage:
+          'Demasiados intentos de aprobacion fallidos. Pide a un administrador que resuelva el cobro.',
+      },
+    );
   }
 
   private async refresh(chargeId: string): Promise<TerminalChargeResponse> {

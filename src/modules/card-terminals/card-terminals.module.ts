@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ApprovalPinService } from '../../common/approval/approval-pin.service';
 import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { PaymentsModule } from '../payments/payments.module';
@@ -22,6 +23,7 @@ import {
   imports: [AuthModule, AuditModule, PaymentsModule],
   controllers: [CardTerminalsController, TerminalChargesController],
   providers: [
+    ApprovalPinService,
     FinalizePaymentService,
     CardTerminalsConfigService,
     SimulatedCardTerminalAdapter,

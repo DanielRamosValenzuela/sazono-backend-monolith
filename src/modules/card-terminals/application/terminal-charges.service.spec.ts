@@ -1,4 +1,5 @@
-import { BillStatus, Prisma, Role } from '@prisma/client';
+import { BillStatus, PaymentMethod, Prisma, Role } from '@prisma/client';
+import type { ApprovalPinService } from '../../../common/approval/approval-pin.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -49,6 +50,7 @@ describe('TerminalChargesService.create', () => {
     { get: jest.fn() } as unknown as CardTerminalRegistry,
     { load: advanceLoadMock } as unknown as AdvanceTerminalChargeService,
     { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {} as unknown as ApprovalPinService,
   );
 
   const dto = { billId: 'bill-1', terminalId: 'terminal-1', amount: '5000' };
@@ -153,5 +155,202 @@ describe('TerminalChargesService.create', () => {
       select: { id: true },
     });
     expect(chargeCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('TerminalChargesService.resolve', () => {
+  const chargeFindFirstMock = jest.fn();
+  const advanceLoadMock = jest.fn();
+  const advanceApproveMock = jest.fn();
+  const advanceTransitionMock = jest.fn();
+  const auditRecordMock = jest.fn();
+  const ensureAccessMock = jest.fn();
+  const listApproversMock = jest.fn();
+  const verifyMock = jest.fn();
+  const prisma = {
+    terminalCharge: { findFirst: chargeFindFirstMock },
+  } as unknown as PrismaService;
+
+  const service = new TerminalChargesService(
+    prisma,
+    { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
+    { record: auditRecordMock } as unknown as AuditService,
+    { get: jest.fn() } as unknown as CardTerminalRegistry,
+    {
+      load: advanceLoadMock,
+      approve: advanceApproveMock,
+      transition: advanceTransitionMock,
+    } as unknown as AdvanceTerminalChargeService,
+    { chargeTimeoutMs: 60000 } as unknown as CardTerminalsConfigService,
+    {
+      listApprovers: listApproversMock,
+      verify: verifyMock,
+    } as unknown as ApprovalPinService,
+  );
+
+  const meta = { ip: '10.0.0.1', userAgent: 'jest' };
+  const charge = {
+    id: 'charge-1',
+    status: 'UNKNOWN',
+    terminal: { adapter: 'SIMULATED', name: 'Terminal 1' },
+    amount: d(5000),
+    tipAmount: d(0),
+    currency: 'CLP',
+    createdAt: new Date('2026-12-01T12:00:00.000Z'),
+  };
+  const approvedDto = {
+    resolution: 'APPROVED' as const,
+    operationNumber: '123456',
+    paymentMethod: PaymentMethod.CREDIT_CARD as 'CREDIT_CARD',
+    cardLast4: '4242',
+  };
+  const notChargedDto = { resolution: 'NOT_CHARGED' as const };
+  const run = (dto: Parameters<TerminalChargesService['resolve']>[3]) =>
+    service.resolve(
+      { sub: 'user-1' } as JwtPayload,
+      'branch-1',
+      'charge-1',
+      dto,
+      meta,
+    );
+
+  const accessAs = (...roles: Role[]) =>
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles,
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    accessAs(Role.CASHIER);
+    chargeFindFirstMock.mockResolvedValue(charge);
+    advanceLoadMock.mockResolvedValue(charge);
+    advanceApproveMock.mockResolvedValue(undefined);
+    advanceTransitionMock.mockResolvedValue(true);
+    auditRecordMock.mockResolvedValue(undefined);
+    listApproversMock.mockResolvedValue([
+      { staffUserId: 'admin-1', name: 'Ana Admin' },
+    ]);
+    verifyMock.mockResolvedValue('admin-1');
+  });
+
+  it.each([Role.CASHIER, Role.SUPERVISOR])(
+    'asks a %s for an administrator PIN before confirming the charge as paid',
+    async (role) => {
+      accessAs(role);
+
+      await expect(run(approvedDto)).rejects.toMatchObject({
+        status: 403,
+        response: {
+          code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL',
+          approvers: [{ staffUserId: 'admin-1', name: 'Ana Admin' }],
+        },
+      });
+
+      expect(advanceApproveMock).not.toHaveBeenCalled();
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({
+          action: 'TERMINAL_RESOLVE_DENIED',
+          entityId: 'charge-1',
+          actorStaffUserId: 'staff-1',
+        }),
+      );
+    },
+  );
+
+  it('also asks for approval before declaring a charge as not charged', async () => {
+    await expect(run(notChargedDto)).rejects.toMatchObject({
+      response: { code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL' },
+    });
+
+    expect(advanceTransitionMock).not.toHaveBeenCalled();
+  });
+
+  it('confirms the payment when a cashier brings a valid administrator PIN and audits the approver', async () => {
+    await run({
+      ...approvedDto,
+      approverStaffUserId: 'admin-1',
+      approverPin: '1234',
+    });
+
+    expect(verifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ staffUserId: 'staff-1' }),
+      'branch-1',
+      'admin-1',
+      '1234',
+      meta,
+      expect.objectContaining({
+        failureAction: 'TERMINAL_RESOLVE_APPROVAL_FAILED',
+        codePrefix: 'TERMINAL_RESOLVE',
+      }),
+    );
+    expect(advanceApproveMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        action: 'TERMINAL_CHARGE_RESOLVED_MANUALLY',
+        after: expect.objectContaining({
+          resolution: 'APPROVED',
+          operationNumber: '123456',
+          approverStaffUserId: 'admin-1',
+        }),
+      }),
+    );
+  });
+
+  it('does not confirm anything when the administrator PIN is rejected', async () => {
+    verifyMock.mockRejectedValue(
+      Object.assign(new Error('PIN invalido.'), { status: 403 }),
+    );
+
+    await expect(
+      run({
+        ...approvedDto,
+        approverStaffUserId: 'admin-1',
+        approverPin: '0000',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    expect(advanceApproveMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).not.toHaveBeenCalled();
+  });
+
+  it('lets an ADMIN resolve directly without approver', async () => {
+    accessAs(Role.ADMIN);
+
+    await run(approvedDto);
+
+    expect(verifyMock).not.toHaveBeenCalled();
+    expect(listApproversMock).not.toHaveBeenCalled();
+    expect(advanceApproveMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        after: expect.objectContaining({ approverStaffUserId: null }),
+      }),
+    );
+  });
+
+  it('lets an ADMIN declare the charge as not charged directly', async () => {
+    accessAs(Role.ADMIN, Role.CASHIER);
+
+    await run(notChargedDto);
+
+    expect(verifyMock).not.toHaveBeenCalled();
+    expect(advanceTransitionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to resolve a charge that is not UNKNOWN before asking for any PIN', async () => {
+    advanceLoadMock.mockResolvedValue({ ...charge, status: 'APPROVED' });
+
+    await expect(run(approvedDto)).rejects.toMatchObject({
+      response: { code: 'TERMINAL_CHARGE_NOT_UNKNOWN' },
+    });
+
+    expect(listApproversMock).not.toHaveBeenCalled();
+    expect(verifyMock).not.toHaveBeenCalled();
   });
 });

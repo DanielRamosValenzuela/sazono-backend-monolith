@@ -12,10 +12,12 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { API_V1_PREFIX } from '../../../../common/http/api-version';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
@@ -33,6 +35,16 @@ import {
 } from './dto/card-terminals.dto';
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
+const MAX_IP_LENGTH = 200;
+
+function readRequestMeta(request: Request) {
+  const userAgent = request.headers['user-agent'];
+
+  return {
+    ip: request.ip?.slice(0, MAX_IP_LENGTH) ?? null,
+    userAgent: typeof userAgent === 'string' ? userAgent : null,
+  };
+}
 
 @ApiTags('card-terminals')
 @ApiBearerAuth()
@@ -176,14 +188,21 @@ export class TerminalChargesController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Resuelve a mano un cobro dudoso (UNKNOWN) con el voucher en la mano. ADMIN, SUPERVISOR o CASHIER.',
+      'Resuelve a mano un cobro dudoso (UNKNOWN) con el voucher en la mano. ADMIN resuelve directo; SUPERVISOR y CASHIER necesitan el PIN de un administrador (403 TERMINAL_RESOLVE_NEEDS_APPROVAL con la lista de aprobadores).',
   })
   resolve(
     @CurrentAuthUser() user: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
     @Param('chargeId', ParseUUIDPipe) chargeId: string,
     @Body() dto: ResolveTerminalChargeDto,
+    @Req() request: Request,
   ) {
-    return this.charges.resolve(user, branchId, chargeId, dto);
+    return this.charges.resolve(
+      user,
+      branchId,
+      chargeId,
+      dto,
+      readRequestMeta(request),
+    );
   }
 }
