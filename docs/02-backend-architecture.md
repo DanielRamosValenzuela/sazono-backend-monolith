@@ -131,6 +131,29 @@ Hoy la arquitectura activa del backend sigue ese criterio pragmatica:
 
 Esto deja abierta una futura migracion de auth sin reescribir casos de uso ni contratos del dominio.
 
+
+## Control de drift del esquema
+
+`prisma db pull` y `prisma migrate diff` no sirven contra la base real: `staff_users` y `platform_admins` tienen llaves foraneas a `auth.users` (P4002), por eso las migraciones se escriben a mano. Para detectar divergencias entre `prisma/schema.prisma` y la base existe `npm run db:drift` (`scripts/check-schema-drift.mjs`), de solo lectura (`BEGIN READ ONLY`, solo SELECT sobre `information_schema`, `pg_enum`, `pg_indexes`). Usa `DIRECT_URL` o `DATABASE_URL`, termina con codigo 1 si hay diferencias y deberia correrse despues de cada `prisma migrate deploy` (y en CI cuando exista).
+
+Verifica: tablas, nombres de columna y nulabilidad (las columnas lista `String[]` quedan nulables en Postgres, se omiten), valores de cada enum y los 11 indices parciales o de expresion que viven solo en SQL y que `schema.prisma` no puede representar:
+
+| Indice | Tabla | Migracion |
+| --- | --- | --- |
+| `bill_discounts_one_active_per_bill_idx` | `bill_discounts` | `20261126130000_baseline` |
+| `bill_discounts_one_active_per_item_idx` | `bill_discounts` | `20261126130000_baseline` |
+| `cash_sessions_one_open_per_cashier_idx` | `cash_sessions` | `20261126130000_baseline` |
+| `cash_sessions_one_open_per_register_idx` (usa `lower(register_label)`) | `cash_sessions` | `20261126130000_baseline` |
+| `table_sessions_counter_branch_status_idx` | `table_sessions` | `20261126130000_baseline` |
+| `table_sessions_one_active_counter_ticket` | `table_sessions` | `20261126130000_baseline` |
+| `table_sessions_one_active_per_table` | `table_sessions` | `20261126130000_baseline` |
+| `tables_one_virtual_per_branch` | `tables` | `20261126130000_baseline` |
+| `tax_documents_one_active_boleta_per_bill` | `tax_documents` | `20261127120000_tax_provider_integration` |
+| `terminal_charges_one_active_per_bill` | `terminal_charges` | `20261130120000_card_terminals` |
+| `terminal_charges_one_active_per_terminal` | `terminal_charges` | `20261130120000_card_terminals` |
+
+Si una migracion toca una de estas tablas hay que revisar a mano que el indice siga igual: Prisma no lo regenera. Al agregar un indice parcial nuevo, sumarlo a `RAW_SQL_INVARIANTS` en el script. Tipos de columna y llaves foraneas no se comparan (el DMMF de ejecucion de Prisma 7 no los expone).
+
 ## Reglas de diseno
 
 1. No poner toda la logica en services gigantes de Nest.

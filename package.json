@@ -24,6 +24,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "db:drift": "node scripts/check-schema-drift.mjs",
     "printer:emulator": "ts-node tools/escpos-emulator/emulator.ts",
     "printer:emulator:test": "ts-node tools/escpos-emulator/send-sample.ts"
   },
