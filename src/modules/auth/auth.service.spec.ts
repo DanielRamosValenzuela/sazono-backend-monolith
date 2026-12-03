@@ -1167,27 +1167,30 @@ describe('AuthService restaurant status, lockout and sessions', () => {
     });
   });
 
-  it('keeps INACTIVE branches in the profile with their status', async () => {
-    staffUserFindManyMock.mockResolvedValue([
-      buildStaffUser(
-        'staff-1',
-        'restaurant-1',
-        RestaurantStatus.ACTIVE,
-        BranchStatus.INACTIVE,
-      ),
-    ]);
+  it.each([BranchStatus.ACTIVE, BranchStatus.INACTIVE])(
+    'keeps %s branches in the profile with their status',
+    async (branchStatus) => {
+      staffUserFindManyMock.mockResolvedValue([
+        buildStaffUser(
+          'staff-1',
+          'restaurant-1',
+          RestaurantStatus.ACTIVE,
+          branchStatus,
+        ),
+      ]);
 
-    const profile = await service.getCurrentUser(staffPayload);
+      const profile = await service.getCurrentUser(staffPayload);
 
-    expect(profile.branchRoles).toEqual([
-      {
-        branchId: 'branch-staff-1',
-        branchName: 'Centro',
-        role: 'ADMIN',
-        branchStatus: BranchStatus.INACTIVE,
-      },
-    ]);
-  });
+      expect(profile.branchRoles).toEqual([
+        {
+          branchId: 'branch-staff-1',
+          branchName: 'Centro',
+          role: 'ADMIN',
+          branchStatus,
+        },
+      ]);
+    },
+  );
 
   it('rejects a token issued before the password was changed', async () => {
     staffUserFindManyMock.mockResolvedValue([
