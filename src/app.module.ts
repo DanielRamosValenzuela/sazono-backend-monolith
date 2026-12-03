@@ -59,7 +59,11 @@ import { StaffModule } from './modules/staff/staff.module';
             return randomUUID();
           },
           redact: {
-            paths: ['req.headers.authorization', 'req.headers.cookie'],
+            paths: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'req.headers["x-sazono-proxy-secret"]',
+            ],
             remove: true,
           },
         },

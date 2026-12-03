@@ -8,6 +8,7 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { forwardedClientIpMiddleware } from './common/http/forwarded-client-ip';
 import { startTelemetry } from './common/observability/tracing';
 
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -28,11 +29,17 @@ async function bootstrap() {
   const apiPrefix = configService.get<string>('API_PREFIX') ?? 'api';
   const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED') ?? true;
   const trustProxyHops = configService.get<number>('TRUST_PROXY_HOPS') ?? 0;
+  const proxySharedSecret = configService.get<string>('PROXY_SHARED_SECRET');
   const corsEnabled = configService.get<boolean>('CORS_ENABLED') ?? true;
   const corsOrigin = configService.get<string>('CORS_ORIGIN') ?? '*';
 
   if (trustProxyHops > 0) {
     app.getHttpAdapter().getInstance().set('trust proxy', trustProxyHops);
+  }
+
+  if (proxySharedSecret) {
+    app.use(forwardedClientIpMiddleware(proxySharedSecret));
+    Logger.log('Forwarded client IP enabled', 'Bootstrap');
   }
 
   if (corsEnabled) {

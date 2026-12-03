@@ -84,6 +84,11 @@ class EnvironmentVariables {
   @Max(10)
   TRUST_PROXY_HOPS = 0;
 
+  @IsOptional()
+  @IsString()
+  @MinLength(32)
+  PROXY_SHARED_SECRET?: string;
+
   @Transform(({ value }) => toNumber(value, 60))
   @IsInt()
   @Min(1)
