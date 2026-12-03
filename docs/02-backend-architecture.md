@@ -131,7 +131,6 @@ Hoy la arquitectura activa del backend sigue ese criterio pragmatica:
 
 Esto deja abierta una futura migracion de auth sin reescribir casos de uso ni contratos del dominio.
 
-
 ## Control de drift del esquema
 
 `prisma db pull` y `prisma migrate diff` no sirven contra la base real: `staff_users` y `platform_admins` tienen llaves foraneas a `auth.users` (P4002), por eso las migraciones se escriben a mano. Para detectar divergencias entre `prisma/schema.prisma` y la base existe `npm run db:drift` (`scripts/check-schema-drift.mjs`), de solo lectura (`BEGIN READ ONLY`, solo SELECT sobre `information_schema`, `pg_enum`, `pg_indexes`). Usa `DIRECT_URL` o `DATABASE_URL`, termina con codigo 1 si hay diferencias y deberia correrse despues de cada `prisma migrate deploy` (y en CI cuando exista).
