@@ -83,9 +83,9 @@ export class UpdateStaffUserService {
 
     await this.branchAccessService.invalidateStaff(updatedStaffUser.id);
 
-    const identity = await this.authProvider.getUserById(
-      updatedStaffUser.authUserId,
-    );
+    const [identity] = await this.authProvider
+      .getUsersByIds([updatedStaffUser.authUserId])
+      .catch(() => []);
 
     return {
       staffUserId: updatedStaffUser.id,
@@ -282,30 +282,36 @@ export class UpdateStaffUserService {
       ),
     );
 
-    for (const assignment of assignments) {
-      if (alreadyActive.has(`${assignment.branchId}:${assignment.role}`)) {
-        continue;
-      }
+    const toActivate = assignments
+      .filter(
+        (assignment) =>
+          !alreadyActive.has(`${assignment.branchId}:${assignment.role}`),
+      )
+      .map(({ branchId, role }) => ({ branchId, role }));
 
-      await tx.staffUserBranchRole.upsert({
-        where: {
-          staffUserId_branchId_role: {
-            staffUserId: targetStaffUser.id,
-            branchId: assignment.branchId,
-            role: assignment.role,
-          },
-        },
-        update: {
-          status: BranchRoleStatus.ACTIVE,
-        },
-        create: {
-          staffUserId: targetStaffUser.id,
-          branchId: assignment.branchId,
-          role: assignment.role,
-          status: BranchRoleStatus.ACTIVE,
-        },
-      });
+    if (toActivate.length === 0) {
+      return;
     }
+
+    await tx.staffUserBranchRole.updateMany({
+      where: {
+        staffUserId: targetStaffUser.id,
+        OR: toActivate,
+      },
+      data: {
+        status: BranchRoleStatus.ACTIVE,
+      },
+    });
+
+    await tx.staffUserBranchRole.createMany({
+      data: toActivate.map(({ branchId, role }) => ({
+        staffUserId: targetStaffUser.id,
+        branchId,
+        role,
+        status: BranchRoleStatus.ACTIVE,
+      })),
+      skipDuplicates: true,
+    });
   }
 
   private async assertAssignableBranches(

@@ -102,6 +102,8 @@ export class CreateBillSplitService {
       new Prisma.Decimal(0),
     );
 
+    const baseTime = Date.now();
+
     try {
       const split = await this.prisma.$transaction(async (tx) => {
         await lockBill(tx, bill.id);
@@ -149,7 +151,8 @@ export class CreateBillSplitService {
             splitMode: BillSplitMode.BY_AMOUNT,
             status: BillSplitStatus.OPEN,
             participants: {
-              create: allocations.map((participant) => ({
+              create: allocations.map((participant, index) => ({
+                createdAt: new Date(baseTime + index),
                 participantToken: randomUUID(),
                 displayName: participant.displayName,
                 allocatedAmount: participant.amount,

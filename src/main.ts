@@ -8,7 +8,12 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { API_V1_PREFIX } from './common/http/api-version';
 import { forwardedClientIpMiddleware } from './common/http/forwarded-client-ip';
+import {
+  gzipJsonResponses,
+  noStoreResponses,
+} from './common/http/response-headers.middleware';
 import { securityHeaders } from './common/http/security-headers';
 import { startTelemetry } from './common/observability/tracing';
 
@@ -67,6 +72,9 @@ async function bootstrap() {
       });
     }
   }
+
+  app.use(gzipJsonResponses);
+  app.use(`/${apiPrefix}/${API_V1_PREFIX}/reports`, noStoreResponses);
 
   app.setGlobalPrefix(apiPrefix, {
     exclude: [{ path: '', method: RequestMethod.GET }],

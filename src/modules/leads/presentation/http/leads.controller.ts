@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -8,7 +8,12 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import { CreateLeadService } from '../../application/create-lead.service';
 import { ListLeadsService } from '../../application/list-leads.service';
-import { CreateLeadDto, LeadResponseDto } from './dto/leads.dto';
+import {
+  CreateLeadDto,
+  LeadResponseDto,
+  ListLeadsQueryDto,
+  PaginatedLeadsResponseDto,
+} from './dto/leads.dto';
 
 @ApiTags('leads')
 @Controller(buildVersionedControllerPath('leads'))
@@ -33,9 +38,12 @@ export class LeadsController {
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Lista los leads capturados, mas recientes primero.',
+    summary:
+      'Lista los leads capturados, mas recientes primero. Sin parametros devuelve un arreglo (maximo 200); con q, status, limit u offset devuelve { items, total, limit, offset }.',
   })
-  list(): Promise<LeadResponseDto[]> {
-    return this.listLeadsService.execute();
+  list(
+    @Query() query: ListLeadsQueryDto,
+  ): Promise<LeadResponseDto[] | PaginatedLeadsResponseDto> {
+    return this.listLeadsService.execute(query);
   }
 }

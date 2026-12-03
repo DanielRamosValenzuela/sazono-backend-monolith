@@ -16,6 +16,7 @@ import {
   type OrderCreatedEvent,
 } from '../../orders/domain/order-events';
 import { routeOrderToStations } from '../../orders/application/route-order-to-stations';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import type { BillAfterPayment } from './apply-payment-to-bill';
 import { assertNever } from '../domain/assert-never';
@@ -85,6 +86,7 @@ const MISSING_PROVIDER_REFERENCE_FAILURE_REASON =
 type ApprovedPayment = {
   payment: PaymentResultResponseDto;
   routedOrder?: OrderCreatedEvent;
+  ticketIds?: string[];
 };
 
 type AttemptContext = {
@@ -493,9 +495,13 @@ export class ConfirmRedirectPaymentService {
       };
     }
 
-    const { payment, routedOrder } = await this.prisma.$transaction((tx) =>
-      this.finalizeApproved(tx, attempt, context, outcome),
+    const { payment, routedOrder, ticketIds } = await this.prisma.$transaction(
+      (tx) => this.finalizeApproved(tx, attempt, context, outcome),
     );
+
+    if (ticketIds) {
+      await enqueueStationTicketPrintsAfterCommit(this.prisma, ticketIds);
+    }
 
     if (routedOrder) {
       try {
@@ -615,7 +621,6 @@ export class ConfirmRedirectPaymentService {
       };
     }
 
-    const bill = await tx.bill.findUniqueOrThrow({ where: { id: billId } });
     const chargeItems = order.orderItems.map((item) => ({
       orderItemId: item.id,
       name: item.nameSnapshot,
@@ -624,14 +629,14 @@ export class ConfirmRedirectPaymentService {
       preparationStationId: item.preparationStationId,
     }));
 
-    await applyOrderChargeToBill(tx, bill, chargeItems);
+    await applyOrderChargeToBill(tx, billId, chargeItems);
     const billAfterPayment = await applyPaymentToBill(
       tx,
       billId,
       amount,
       tipDelta,
     );
-    await routeOrderToStations(
+    const ticketIds = await routeOrderToStations(
       tx,
       { id: order.id, branchId: order.branchId },
       chargeItems,
@@ -647,6 +652,7 @@ export class ConfirmRedirectPaymentService {
         status: updatedOrder.status,
       }),
       routedOrder: { orderId: order.id, branchId: order.branchId },
+      ticketIds,
     };
   }
 

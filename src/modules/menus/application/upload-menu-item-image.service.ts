@@ -9,9 +9,14 @@ import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapMenuItemModifierGroups } from './menu-mapper';
+import {
+  MENU_MEDIA_BUCKET,
+  MENU_MEDIA_CACHE_CONTROL,
+  buildMediaStoragePath,
+  removeUnsharedMenuItemMedia,
+} from './menu-media-storage';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
-const BUCKET_NAME = 'menu-media';
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
@@ -58,6 +63,11 @@ export class UploadMenuItemImageService {
             menu: true,
           },
         },
+        media: {
+          select: {
+            url: true,
+          },
+        },
       },
     });
 
@@ -77,13 +87,14 @@ export class UploadMenuItemImageService {
       );
     }
 
-    const storagePath = `menu-items/${menuItemId}/primary`;
+    const storagePath = buildMediaStoragePath('menu-items', menuItemId, file);
 
     const { error: uploadError } =
       await this.supabaseService.adminClient.storage
-        .from(BUCKET_NAME)
+        .from(MENU_MEDIA_BUCKET)
         .upload(storagePath, file.buffer, {
           contentType: file.mimetype,
+          cacheControl: MENU_MEDIA_CACHE_CONTROL,
           upsert: true,
         });
 
@@ -94,7 +105,7 @@ export class UploadMenuItemImageService {
     }
 
     const { data: publicUrlData } = this.supabaseService.adminClient.storage
-      .from(BUCKET_NAME)
+      .from(MENU_MEDIA_BUCKET)
       .getPublicUrl(storagePath);
 
     await this.prisma.$transaction([
@@ -112,6 +123,15 @@ export class UploadMenuItemImageService {
         },
       }),
     ]);
+
+    await removeUnsharedMenuItemMedia(
+      this.prisma,
+      this.supabaseService,
+      menuItemId,
+      item.media
+        .map((row) => row.url)
+        .filter((url) => url !== publicUrlData.publicUrl),
+    );
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({
       where: {

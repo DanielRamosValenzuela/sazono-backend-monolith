@@ -28,6 +28,7 @@ describe('OrderableMenuItemResolverService', () => {
         menuCategoryId: 'calientes',
         preparationStationId: 'station-1',
         menuCategory: {
+          menuId: 'menu-1',
           id: 'calientes',
           name: 'Bebidas Calientes',
           status: 'ACTIVE',
@@ -59,6 +60,7 @@ describe('OrderableMenuItemResolverService', () => {
         menuCategoryId: 'calientes',
         preparationStationId: 'station-1',
         menuCategory: {
+          menuId: 'menu-1',
           id: 'calientes',
           name: 'Bebidas Calientes',
           status: 'ACTIVE',
@@ -84,6 +86,7 @@ describe('OrderableMenuItemResolverService', () => {
         menuCategoryId: 'postres',
         preparationStationId: 'station-1',
         menuCategory: {
+          menuId: 'menu-1',
           id: 'postres',
           name: 'Postres',
           status: 'ACTIVE',
@@ -111,6 +114,7 @@ describe('OrderableMenuItemResolverService', () => {
         menuCategoryId: 'fondos',
         preparationStationId: 'station-1',
         menuCategory: {
+          menuId: 'menu-1',
           id: 'fondos',
           name: 'Fondos',
           status: 'ACTIVE',
@@ -155,6 +159,7 @@ describe('OrderableMenuItemResolverService', () => {
       menuCategoryId: 'fondos',
       preparationStationId: 'station-1',
       menuCategory: {
+        menuId: 'menu-1',
         id: 'fondos',
         name: 'Fondos',
         status: 'ACTIVE',
@@ -242,5 +247,36 @@ describe('OrderableMenuItemResolverService', () => {
         },
       ]),
     ).rejects.toThrow('bajo cero');
+  });
+
+  it('looks up the settings and the items together and rejects an item of another menu', async () => {
+    menuItemFindManyMock.mockResolvedValue([
+      {
+        id: 'torta',
+        name: 'Torta',
+        price: new Prisma.Decimal(3000),
+        isAvailable: true,
+        menuCategoryId: 'postres',
+        preparationStationId: 'station-1',
+        menuCategory: {
+          menuId: 'menu-2',
+          id: 'postres',
+          name: 'Postres',
+          status: 'ACTIVE',
+          parent: null,
+        },
+        preparationStation: { status: 'ACTIVE' },
+        modifierGroups: [],
+      },
+    ]);
+
+    await expect(
+      service.resolve('branch-1', [{ menuItemId: 'torta', quantity: 1 }]),
+    ).rejects.toThrow('no pertenece a la carta publicada');
+    expect(branchSettingsFindUniqueMock).toHaveBeenCalledTimes(1);
+    expect(menuItemFindManyMock).toHaveBeenCalledTimes(1);
+    expect(menuItemFindManyMock.mock.calls[0][0].where).toEqual({
+      id: { in: ['torta'] },
+    });
   });
 });

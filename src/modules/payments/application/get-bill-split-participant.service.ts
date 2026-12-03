@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
+import { CONNECTED_PAYMENT_ACCOUNTS } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 import { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 import type { BillSplitParticipantDetailResponseDto } from '../presentation/http/dto/payments.dto';
 import { buildPaymentOptions } from './build-payment-options';
@@ -11,7 +11,6 @@ import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 export class GetBillSplitParticipantService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly restaurantPaymentAccountRepository: RestaurantPaymentAccountRepository,
     private readonly paymentGatewayRegistry: PaymentGatewayRegistry,
   ) {}
 
@@ -22,14 +21,33 @@ export class GetBillSplitParticipantService {
       where: {
         participantToken,
       },
-      include: {
+      select: {
+        id: true,
+        displayName: true,
+        allocatedAmount: true,
+        paidAmount: true,
+        status: true,
         billSplit: {
-          include: {
+          select: {
             bill: {
-              include: {
+              select: {
+                status: true,
+                remainingAmount: true,
                 branch: {
-                  include: {
-                    restaurant: true,
+                  select: {
+                    restaurant: {
+                      select: {
+                        currency: true,
+                        paymentAccounts: {
+                          ...CONNECTED_PAYMENT_ACCOUNTS,
+                          select: {
+                            provider: true,
+                            publicKey: true,
+                            environment: true,
+                          },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -53,11 +71,7 @@ export class GetBillSplitParticipantService {
         )
       : new Prisma.Decimal(0);
     const payableAmount = Prisma.Decimal.min(pending, bill.remainingAmount);
-
-    const connectedAccounts =
-      await this.restaurantPaymentAccountRepository.findConnectedByRestaurant(
-        bill.branch.restaurantId,
-      );
+    const restaurant = bill.branch.restaurant;
 
     return {
       participantId: participant.id,
@@ -65,12 +79,12 @@ export class GetBillSplitParticipantService {
       allocatedAmount: participant.allocatedAmount.toString(),
       paidAmount: participant.paidAmount.toString(),
       status: participant.status,
-      currency: bill.branch.restaurant.currency,
+      currency: restaurant.currency,
       billStatus: bill.status,
       payableAmount: payableAmount.toString(),
       outOfSync: pending.gt(bill.remainingAmount),
       options: buildPaymentOptions(
-        connectedAccounts,
+        restaurant.paymentAccounts,
         this.paymentGatewayRegistry,
       ),
     };

@@ -1,5 +1,6 @@
 import { Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { ListBranchReadySummaryService } from './list-branch-ready-summary.service';
@@ -20,6 +21,19 @@ describe('ListBranchReadySummaryService', () => {
     {
       ensureAccess: jest.fn().mockResolvedValue({ roles: [Role.WAITER] }),
     } as unknown as BranchAccessService,
+    {
+      find: async () => {
+        const settings = (await settingsMock()) as {
+          autoDeliverAfterMinutes: number | null;
+          tableAssignmentEnabled: boolean;
+        } | null;
+
+        return {
+          autoDeliverAfterMinutes: settings?.autoDeliverAfterMinutes ?? null,
+          tableAssignmentEnabled: settings?.tableAssignmentEnabled ?? false,
+        };
+      },
+    } as unknown as BranchFloorSettingsService,
   );
   const authUser = {
     sub: 'auth-1',

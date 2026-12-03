@@ -267,7 +267,8 @@ Comportamiento del cliente web y Android (sazono-ui):
 - Al menos una vez, no exactamente una: si un dispositivo imprime y muere antes del `ack`, otro puede reimprimir. El primer `ack` gana; uno tardio devuelve `DUPLICATE` y suma `duplicateAcks`. Un `ack` tardio sobre un trabajo que el lease devolvio a `PENDING` se acepta.
 - `fail` solo lo acepta el dispositivo que tiene el reclamo; `retryable=false` o intentos agotados dejan el trabajo en `FAILED` (alerta a ADMIN y SUPERVISOR) y se recupera con `POST /jobs/:id/retry` o reimprimiendo.
 - Si el `StationTicket` ya esta `READY` o `CANCELLED` al reclamar, la comanda original no se entrega (`CANCELLED`, `TICKET_NOT_PENDING`); las reimpresiones, los reintentos manuales y las hojas `VOID` y `TEST` siempre se entregan.
-- Long-poll: espera hasta `wait` segundos revisando la base cada 2 s y despertando al instante con una senal en memoria de la sucursal (la senal se emite al detectar trabajos nuevos, al reimprimir, reintentar o imprimir una prueba). Si el cliente corta la conexion la espera termina; si la corta justo despues de reclamar, los trabajos se liberan (`release`) en vez de esperar al vencimiento del lease. Con varias instancias del backend funciona el sondeo cada 2 s.
+- Long-poll: espera hasta `wait` segundos. Reclama una vez al entrar y vuelve a reclamar solo cuando llega la senal en memoria de la sucursal (la senal se emite al detectar trabajos nuevos, al reimprimir, reintentar o imprimir una prueba) o, como respaldo, cada `PRINTING_DEVICE_POLL_FALLBACK_MS` (10 s). La suscripcion a la senal se hace antes de cada reclamo, asi que un aviso que llega durante el reclamo no se pierde. Si el cliente corta la conexion la espera termina y se libera el oyente; si la corta justo despues de reclamar, los trabajos se liberan (`release`) en vez de esperar al vencimiento del lease. Con varias instancias del backend el scheduler de cada una detecta los trabajos (cada 2 s) y despierta a sus propios dispositivos. Una comanda nueva llega al dispositivo en unos 2 s (intervalo del scheduler), igual que antes, con unas 3 consultas por ciclo de 25 s en vez de 16.
+- Worker del servidor: el reclamo de impresoras SIMULATED/TCP solo corre cuando existe alguna impresora activa de esos transportes (consulta cacheada 15 s por instancia); sin ellas el scheduler solo hace el escaneo de despertar. Una impresora SIMULATED recien creada se atiende en 17 s como maximo.
 - Despertar por FCM: el scheduler detecta trabajos nuevos (o reintentos que vencen) de impresoras de dispositivo y envia un mensaje de datos de alta prioridad, sin `notification`, a los tokens FCM de los usuarios KITCHEN y BAR de la sucursal (maximo uno cada 3 s por sucursal). No toca los canales ni sonidos de los avisos visibles existentes (`sazono_alerts`, `sazono_silent`). Si el push no llega, el long-poll lo encuentra igual.
 
 ## 11. Auditoria
@@ -280,6 +281,7 @@ Comportamiento del cliente web y Android (sazono-ui):
 |---|---|---|
 | `PRINTING_PAIRING_TTL_MINUTES` | 10 (1-60) | Vigencia del codigo de emparejamiento |
 | `PRINTING_LONGPOLL_MAX_SECONDS` | 25 (1-55) | Espera maxima de `GET /print/device/jobs/next` |
+| `PRINTING_DEVICE_POLL_FALLBACK_MS` | 10000 (500-60000) | Reintento de respaldo del long-poll si no llega la senal |
 | `PRINTING_WAKE_PUSH_ENABLED` | true | Push FCM de datos que despierta a los dispositivos |
 
 ## 12.1 Limitaciones conocidas

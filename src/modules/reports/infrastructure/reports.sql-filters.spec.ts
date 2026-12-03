@@ -1,13 +1,17 @@
 import type { Prisma } from '@prisma/client';
+import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsPrismaRepository } from './reports.prisma.repository';
 
 describe('ReportsPrismaRepository filters', () => {
   const queryRawMock = jest.fn();
-  const repository = new ReportsPrismaRepository({
-    $queryRaw: queryRawMock,
-  } as unknown as PrismaService);
+  const repository = new ReportsPrismaRepository(
+    {
+      $queryRaw: queryRawMock,
+    } as unknown as PrismaService,
+    {} as unknown as BranchTimezoneService,
+  );
   const branchId = '11111111-1111-4111-8111-111111111111';
   const uuid = '22222222-2222-4222-8222-222222222222';
   const base = {

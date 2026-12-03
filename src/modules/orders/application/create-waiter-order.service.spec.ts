@@ -1,4 +1,4 @@
-﻿import { BadRequestException } from '@nestjs/common';
+﻿import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   BillStatus,
@@ -14,12 +14,22 @@ import { ORDER_CREATED_EVENT } from '../domain/order-events';
 import { CreateWaiterOrderService } from './create-waiter-order.service';
 import type { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 
 jest.mock('../../payments/application/reconcile-bill-split', () => ({
   reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (
+      tx: { bill: { findUniqueOrThrow: (args: unknown) => unknown } },
+      id: string,
+    ) => tx.bill.findUniqueOrThrow({ where: { id } }),
+  ),
+}));
+jest.mock('../../printing/application/enqueue-station-ticket-print', () => ({
+  enqueueStationTicketPrintsAfterCommit: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest
@@ -132,19 +142,24 @@ describe('CreateWaiterOrderService', () => {
         id: 'order-1',
         branchId: 'branch-1',
       });
-    const orderItemCreateMock = jest
+    const orderItemCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValueOnce({ id: 'order-item-1' })
-      .mockResolvedValueOnce({ id: 'order-item-2' });
+      .mockResolvedValue({ count: 2 });
+    const orderItemModifierCreateManyMock = jest
+      .fn<Promise<unknown>, [unknown]>()
+      .mockResolvedValue({ count: 0 });
     const billItemCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ count: 2 });
     const billUpdateMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({});
-    const stationTicketCreateMock = jest
+    const stationTicketCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
+      .mockResolvedValue({ count: 2 });
+    const stationTicketItemCreateManyMock = jest
+      .fn<Promise<unknown>, [unknown]>()
+      .mockResolvedValue({ count: 2 });
     const tableSessionUpdateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ count: 0 });
@@ -153,7 +168,8 @@ describe('CreateWaiterOrderService', () => {
       (callback: (tx: unknown) => Promise<unknown>) =>
         callback({
           order: { create: orderCreateMock },
-          orderItem: { create: orderItemCreateMock },
+          orderItem: { createMany: orderItemCreateManyMock },
+          orderItemModifier: { createMany: orderItemModifierCreateManyMock },
           billItem: { createMany: billItemCreateManyMock },
           bill: {
             update: billUpdateMock,
@@ -166,7 +182,8 @@ describe('CreateWaiterOrderService', () => {
               remainingAmount: new Prisma.Decimal(0),
             }),
           },
-          stationTicket: { create: stationTicketCreateMock },
+          stationTicket: { createMany: stationTicketCreateManyMock },
+          stationTicketItem: { createMany: stationTicketItemCreateManyMock },
           tableSession: { updateMany: tableSessionUpdateManyMock },
         }),
     );
@@ -216,7 +233,42 @@ describe('CreateWaiterOrderService', () => {
       totalAmount: new Prisma.Decimal(23700),
       remainingAmount: new Prisma.Decimal(23700),
     });
-    expect(stationTicketCreateMock).toHaveBeenCalledTimes(2);
+    expect(orderItemCreateManyMock).toHaveBeenCalledTimes(1);
+    const itemRows = (
+      orderItemCreateManyMock.mock.calls[0][0] as {
+        data: Array<{ id: string; menuItemId: string; createdAt: Date }>;
+      }
+    ).data;
+    expect(itemRows.map((row) => row.menuItemId)).toEqual([
+      'menu-item-1',
+      'menu-item-2',
+    ]);
+    expect(itemRows[1].createdAt.getTime()).toBeGreaterThan(
+      itemRows[0].createdAt.getTime(),
+    );
+    expect(orderItemModifierCreateManyMock).not.toHaveBeenCalled();
+    expect(billItemCreateManyMock.mock.calls[0][0]).toMatchObject({
+      data: [
+        { orderItemId: itemRows[0].id, quantity: 2 },
+        { orderItemId: itemRows[1].id, quantity: 1 },
+      ],
+    });
+    expect(stationTicketCreateManyMock).toHaveBeenCalledTimes(1);
+    expect(stationTicketItemCreateManyMock).toHaveBeenCalledTimes(1);
+    const ticketRows = (
+      stationTicketCreateManyMock.mock.calls[0][0] as {
+        data: Array<{ id: string; preparationStationId: string }>;
+      }
+    ).data;
+    expect(ticketRows.map((row) => row.preparationStationId)).toEqual([
+      'station-bar',
+      'station-kitchen',
+    ]);
+    expect(enqueueStationTicketPrintsAfterCommit).toHaveBeenCalledTimes(1);
+    expect(enqueueStationTicketPrintsAfterCommit).toHaveBeenCalledWith(
+      prisma,
+      ticketRows.map((row) => row.id),
+    );
     expect(reconcileBillSplit).toHaveBeenCalledWith(
       expect.anything(),
       'bill-1',
@@ -281,18 +333,24 @@ describe('CreateWaiterOrderService', () => {
     const orderCreateMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ id: 'order-1', branchId: 'branch-1' });
-    const orderItemCreateMock = jest
+    const orderItemCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'order-item-1' });
+      .mockResolvedValue({ count: 1 });
+    const orderItemModifierCreateManyMock = jest
+      .fn<Promise<unknown>, [unknown]>()
+      .mockResolvedValue({ count: 2 });
     const billItemCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ count: 1 });
     const billUpdateMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({});
-    const stationTicketCreateMock = jest
+    const stationTicketCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
+      .mockResolvedValue({ count: 2 });
+    const stationTicketItemCreateManyMock = jest
+      .fn<Promise<unknown>, [unknown]>()
+      .mockResolvedValue({ count: 2 });
     const tableSessionUpdateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ count: 0 });
@@ -301,7 +359,8 @@ describe('CreateWaiterOrderService', () => {
       (callback: (tx: unknown) => Promise<unknown>) =>
         callback({
           order: { create: orderCreateMock },
-          orderItem: { create: orderItemCreateMock },
+          orderItem: { createMany: orderItemCreateManyMock },
+          orderItemModifier: { createMany: orderItemModifierCreateManyMock },
           billItem: { createMany: billItemCreateManyMock },
           bill: {
             update: billUpdateMock,
@@ -314,7 +373,8 @@ describe('CreateWaiterOrderService', () => {
               remainingAmount: new Prisma.Decimal(0),
             }),
           },
-          stationTicket: { create: stationTicketCreateMock },
+          stationTicket: { createMany: stationTicketCreateManyMock },
+          stationTicketItem: { createMany: stationTicketItemCreateManyMock },
           tableSession: { updateMany: tableSessionUpdateManyMock },
         }),
     );
@@ -345,27 +405,34 @@ describe('CreateWaiterOrderService', () => {
       ],
     });
 
-    const orderItemCreateArgs = orderItemCreateMock.mock.calls[0][0] as {
-      data: {
-        menuCategoryId: string;
-        categoryPathSnapshot: string[];
-        priceSnapshot: Prisma.Decimal;
-        modifiers: { createMany: { data: Array<Record<string, unknown>> } };
-      };
-    };
-    expect(orderItemCreateArgs.data.menuCategoryId).toBe('category-latte');
-    expect(orderItemCreateArgs.data.categoryPathSnapshot).toEqual([
+    const itemRows = (
+      orderItemCreateManyMock.mock.calls[0][0] as {
+        data: Array<{
+          id: string;
+          menuCategoryId: string;
+          categoryPathSnapshot: string[];
+          priceSnapshot: Prisma.Decimal;
+        }>;
+      }
+    ).data;
+    expect(itemRows).toHaveLength(1);
+    expect(itemRows[0].menuCategoryId).toBe('category-latte');
+    expect(itemRows[0].categoryPathSnapshot).toEqual([
       'Cafe',
       'Bebidas Calientes',
       'Latte',
     ]);
-    expect(orderItemCreateArgs.data.priceSnapshot).toEqual(
-      new Prisma.Decimal(13400),
-    );
-    const rows = orderItemCreateArgs.data.modifiers.createMany.data;
+    expect(itemRows[0].priceSnapshot).toEqual(new Prisma.Decimal(13400));
+    expect(orderItemModifierCreateManyMock).toHaveBeenCalledTimes(1);
+    const rows = (
+      orderItemModifierCreateManyMock.mock.calls[0][0] as {
+        data: Array<Record<string, unknown>>;
+      }
+    ).data;
     expect(rows).toEqual([
       {
         id: expect.any(String),
+        orderItemId: itemRows[0].id,
         modifierOptionId: 'option-1',
         parentOrderItemModifierId: null,
         depth: 1,
@@ -376,6 +443,7 @@ describe('CreateWaiterOrderService', () => {
       },
       {
         id: expect.any(String),
+        orderItemId: itemRows[0].id,
         modifierOptionId: 'option-2',
         parentOrderItemModifierId: rows[0].id,
         depth: 2,
@@ -385,6 +453,47 @@ describe('CreateWaiterOrderService', () => {
         createdAt: expect.any(Date),
       },
     ]);
+  });
+
+  describe('with an active session', () => {
+    beforeEach(() => {
+      tableSessionFindUniqueMock.mockResolvedValue({
+        id: 'session-1',
+        branchId: 'branch-1',
+        status: TableSessionStatus.OPEN,
+        bill: null,
+      });
+    });
+
+    it('reports the missing branch role even when an item is not orderable', async () => {
+      ensureAccessMock.mockRejectedValue(new ForbiddenException());
+      resolveMock.mockRejectedValue(new BadRequestException('item'));
+
+      await expect(
+        service.execute(authUser, {
+          tableSessionId: 'session-1',
+          items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('does not queue prints nor emit the event when the transaction fails', async () => {
+      ensureAccessMock.mockResolvedValue({ staffUserId: 'staff-1' });
+      resolveMock.mockResolvedValue([]);
+      transactionMock.mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service.execute(authUser, {
+          tableSessionId: 'session-1',
+          items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+        }),
+      ).rejects.toThrow('boom');
+
+      expect(enqueueStationTicketPrintsAfterCommit).not.toHaveBeenCalled();
+      expect(emitMock).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects orders over a session that is not active', async () => {

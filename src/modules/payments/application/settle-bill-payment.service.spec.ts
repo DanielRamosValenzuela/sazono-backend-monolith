@@ -25,6 +25,12 @@ import type { ApprovedChargeCompensationService } from './approved-charge-compen
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (
+      tx: { bill: { findUniqueOrThrow: (args: unknown) => unknown } },
+      id: string,
+    ) => tx.bill.findUniqueOrThrow({ where: { id } }),
+  ),
 }));
 jest.mock('./reserve-payment-attempt', () => ({
   reservePaymentAttempt: jest.fn(
@@ -223,8 +229,8 @@ describe('SettleBillPaymentService', () => {
               remainingAmount: new Prisma.Decimal(23600),
             }),
             update: jest.fn().mockResolvedValue({}),
-            findUnique: jest.fn().mockResolvedValue(null),
           },
+          $queryRaw: jest.fn().mockResolvedValue([]),
           tableSession: { updateMany: jest.fn() },
           order: { updateMany: jest.fn() },
           orderItem: { updateMany: jest.fn() },
@@ -814,6 +820,7 @@ describe('SettleBillPaymentService', () => {
               update: jest.fn().mockResolvedValue({}),
               findUnique: jest.fn().mockResolvedValue(null),
             },
+            $queryRaw: jest.fn().mockResolvedValue([]),
             tableSession: { updateMany: jest.fn() },
             order: { updateMany: jest.fn() },
             orderItem: { updateMany: jest.fn() },

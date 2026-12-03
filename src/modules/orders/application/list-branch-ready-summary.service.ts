@@ -3,6 +3,7 @@ import { OrderStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { COUNTER_TABLE_CODE } from '../../floor/domain/counter-table';
 import { isAutoDeliveryDue } from '../domain/auto-delivery';
@@ -16,6 +17,7 @@ export class ListBranchReadySummaryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchFloorSettings: BranchFloorSettingsService,
   ) {}
 
   async execute(
@@ -31,11 +33,8 @@ export class ListBranchReadySummaryService {
       Role.BAR,
     ]);
 
-    const [branchSettings, readyOrders] = await Promise.all([
-      this.prisma.branchSettings.findUnique({
-        where: { branchId: query.branchId },
-        select: { autoDeliverAfterMinutes: true, tableAssignmentEnabled: true },
-      }),
+    const [floorSettings, readyOrders] = await Promise.all([
+      this.branchFloorSettings.find(query.branchId),
       this.prisma.order.findMany({
         where: {
           branchId: query.branchId,
@@ -66,10 +65,10 @@ export class ListBranchReadySummaryService {
         },
       }),
     ]);
-    const autoDeliverAfterMinutes =
-      branchSettings?.autoDeliverAfterMinutes ?? null;
-    const isTableAssignmentEnabled =
-      branchSettings?.tableAssignmentEnabled ?? false;
+    const {
+      autoDeliverAfterMinutes,
+      tableAssignmentEnabled: isTableAssignmentEnabled,
+    } = floorSettings;
     const now = Date.now();
 
     const bySession = new Map<string, BranchReadySummaryItemDto>();

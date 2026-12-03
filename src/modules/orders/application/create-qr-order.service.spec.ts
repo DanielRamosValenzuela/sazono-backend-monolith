@@ -87,9 +87,13 @@ describe('CreateQrOrderService', () => {
     const orderCreateMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({ id: 'order-1' });
-    const orderItemCreateMock = jest
+    const orderItemCreateManyMock = jest
       .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'order-item-1' });
+      .mockResolvedValue({ count: 1 });
+    const orderItemModifierCreateManyMock = jest.fn<
+      Promise<unknown>,
+      [unknown]
+    >();
     const billItemCreateManyMock = jest.fn<Promise<unknown>, [unknown]>();
     const stationTicketCreateMock = jest.fn<Promise<unknown>, [unknown]>();
 
@@ -103,7 +107,8 @@ describe('CreateQrOrderService', () => {
           bill: { create: billCreateMock },
           table: { update: tableUpdateMock },
           order: { create: orderCreateMock },
-          orderItem: { create: orderItemCreateMock },
+          orderItem: { createMany: orderItemCreateManyMock },
+          orderItemModifier: { createMany: orderItemModifierCreateManyMock },
           billItem: { createMany: billItemCreateManyMock },
           stationTicket: { create: stationTicketCreateMock },
         }),
@@ -137,15 +142,18 @@ describe('CreateQrOrderService', () => {
     expect(sessionCreateArgs.data).toMatchObject({
       openedBySource: TableSessionOpenedBySource.QR,
     });
-    const orderItemCreateArgs = orderItemCreateMock.mock.calls[0][0] as {
-      data: Record<string, unknown>;
+    expect(orderItemCreateManyMock).toHaveBeenCalledTimes(1);
+    const orderItemCreateArgs = orderItemCreateManyMock.mock.calls[0][0] as {
+      data: Array<Record<string, unknown>>;
     };
-    expect(orderItemCreateArgs.data).toMatchObject({
+    expect(orderItemCreateArgs.data).toHaveLength(1);
+    expect(orderItemCreateArgs.data[0]).toMatchObject({
       menuItemId: 'menu-item-1',
       menuCategoryId: 'category-bar',
       categoryPathSnapshot: ['Bar', 'Cocteles'],
       nameSnapshot: 'Pisco Sour',
     });
+    expect(orderItemModifierCreateManyMock).not.toHaveBeenCalled();
     expect(billItemCreateManyMock).not.toHaveBeenCalled();
     expect(stationTicketCreateMock).not.toHaveBeenCalled();
   });

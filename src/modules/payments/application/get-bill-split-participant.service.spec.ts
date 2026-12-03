@@ -2,12 +2,12 @@ import { NotFoundException } from '@nestjs/common';
 import {
   BillSplitParticipantStatus,
   BillStatus,
+  PaymentAccountStatus,
   PaymentGatewayProvider,
   Prisma,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { GetBillSplitParticipantService } from './get-bill-split-participant.service';
-import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 import type { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 
 describe('GetBillSplitParticipantService', () => {
@@ -17,11 +17,6 @@ describe('GetBillSplitParticipantService', () => {
       findFirst: findFirstMock,
     },
   } as unknown as PrismaService;
-
-  const findConnectedByRestaurantMock = jest.fn();
-  const restaurantPaymentAccountRepository = {
-    findConnectedByRestaurant: findConnectedByRestaurantMock,
-  } as unknown as RestaurantPaymentAccountRepository;
 
   const gateways = {
     [PaymentGatewayProvider.MERCADO_PAGO]: { checkoutMode: 'embedded' },
@@ -35,14 +30,10 @@ describe('GetBillSplitParticipantService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new GetBillSplitParticipantService(
-      prisma,
-      restaurantPaymentAccountRepository,
-      registry,
-    );
+    service = new GetBillSplitParticipantService(prisma, registry);
   });
 
-  const participant = {
+  const participantWith = (paymentAccounts: unknown[]) => ({
     id: 'participant-1',
     displayName: 'Ana',
     allocatedAmount: new Prisma.Decimal(11800),
@@ -53,14 +44,14 @@ describe('GetBillSplitParticipantService', () => {
         status: BillStatus.PARTIALLY_PAID,
         remainingAmount: new Prisma.Decimal(11800),
         branch: {
-          restaurantId: 'restaurant-1',
           restaurant: {
             currency: 'CLP',
+            paymentAccounts,
           },
         },
       },
     },
-  };
+  });
 
   const expectedDetail = {
     participantId: 'participant-1',
@@ -74,6 +65,8 @@ describe('GetBillSplitParticipantService', () => {
     outOfSync: false,
   };
 
+  const participant = participantWith([]);
+
   it('caps the payable amount and flags the link when the bill owes less than the share', async () => {
     findFirstMock.mockResolvedValue({
       ...participant,
@@ -84,7 +77,6 @@ describe('GetBillSplitParticipantService', () => {
         },
       },
     });
-    findConnectedByRestaurantMock.mockResolvedValue([]);
 
     const result = await service.execute('participant-token-1');
 
@@ -96,7 +88,6 @@ describe('GetBillSplitParticipantService', () => {
       ...participant,
       status: BillSplitParticipantStatus.CANCELLED,
     });
-    findConnectedByRestaurantMock.mockResolvedValue([]);
 
     const result = await service.execute('participant-token-1');
 
@@ -119,7 +110,6 @@ describe('GetBillSplitParticipantService', () => {
         },
       },
     });
-    findConnectedByRestaurantMock.mockResolvedValue([]);
 
     const result = await service.execute('participant-token-1');
 
@@ -131,29 +121,65 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('returns no options when there is no connected account', async () => {
-    findFirstMock.mockResolvedValue(participant);
-    findConnectedByRestaurantMock.mockResolvedValue([]);
+    findFirstMock.mockResolvedValue(participantWith([]));
 
     const result = await service.execute('participant-token-1');
 
     expect(result).toEqual({ ...expectedDetail, options: [] });
-    expect(findFirstMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { participantToken: 'participant-token-1' },
-      }),
-    );
-    expect(findConnectedByRestaurantMock).toHaveBeenCalledWith('restaurant-1');
+  });
+
+  it('reads the participant, the bill status, the currency and the connected accounts in a single query', async () => {
+    findFirstMock.mockResolvedValue(participantWith([]));
+
+    await service.execute('participant-token-1');
+
+    expect(findFirstMock).toHaveBeenCalledTimes(1);
+    const args = findFirstMock.mock.calls[0][0] as {
+      where: unknown;
+      select: {
+        billSplit: {
+          select: {
+            bill: {
+              select: {
+                branch: {
+                  select: {
+                    restaurant: {
+                      select: { paymentAccounts: Record<string, unknown> };
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+
+    expect(args.where).toEqual({ participantToken: 'participant-token-1' });
+    expect(
+      args.select.billSplit.select.bill.select.branch.select.restaurant.select
+        .paymentAccounts,
+    ).toEqual({
+      where: { status: PaymentAccountStatus.CONNECTED },
+      orderBy: [
+        { displayPriority: 'desc' },
+        { connectedAt: 'asc' },
+        { id: 'asc' },
+      ],
+      select: { provider: true, publicKey: true, environment: true },
+    });
   });
 
   it('returns an embedded option for a connected Mercado Pago account', async () => {
-    findFirstMock.mockResolvedValue(participant);
-    findConnectedByRestaurantMock.mockResolvedValue([
-      {
-        provider: PaymentGatewayProvider.MERCADO_PAGO,
-        publicKey: 'public-key-1',
-        environment: 'sandbox',
-      },
-    ]);
+    findFirstMock.mockResolvedValue(
+      participantWith([
+        {
+          provider: PaymentGatewayProvider.MERCADO_PAGO,
+          publicKey: 'public-key-1',
+          environment: 'sandbox',
+        },
+      ]),
+    );
 
     const result = await service.execute('participant-token-1');
 
@@ -172,14 +198,15 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('returns a redirect option for a restaurant connected only to Transbank', async () => {
-    findFirstMock.mockResolvedValue(participant);
-    findConnectedByRestaurantMock.mockResolvedValue([
-      {
-        provider: PaymentGatewayProvider.TRANSBANK,
-        publicKey: null,
-        environment: 'integration',
-      },
-    ]);
+    findFirstMock.mockResolvedValue(
+      participantWith([
+        {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          publicKey: null,
+          environment: 'integration',
+        },
+      ]),
+    );
 
     const result = await service.execute('participant-token-1');
 

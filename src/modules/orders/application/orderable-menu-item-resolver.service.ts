@@ -42,14 +42,19 @@ export class OrderableMenuItemResolverService {
     branchId: string,
     itemDtos: CreateOrderItemDto[],
   ): Promise<OrderableMenuItem[]> {
-    const branchSettings = await this.prisma.branchSettings.findUnique({
-      where: {
-        branchId,
-      },
-      include: {
-        defaultMenu: true,
-      },
-    });
+    const menuItemIds = [...new Set(itemDtos.map((item) => item.menuItemId))];
+
+    const [branchSettings, menuItems] = await Promise.all([
+      this.prisma.branchSettings.findUnique({
+        where: {
+          branchId,
+        },
+        include: {
+          defaultMenu: true,
+        },
+      }),
+      this.loadMenuItems(menuItemIds),
+    ]);
 
     const defaultMenu = branchSettings?.defaultMenu;
 
@@ -59,39 +64,11 @@ export class OrderableMenuItemResolverService {
       );
     }
 
-    const menuItemIds = [...new Set(itemDtos.map((item) => item.menuItemId))];
-
-    const menuItems = await this.prisma.menuItem.findMany({
-      where: {
-        id: {
-          in: menuItemIds,
-        },
-        menuCategory: {
-          menuId: defaultMenu.id,
-        },
-      },
-      include: {
-        menuCategory: {
-          include: {
-            parent: {
-              include: {
-                parent: true,
-              },
-            },
-          },
-        },
-        preparationStation: true,
-        modifierGroups: {
-          include: {
-            modifierGroup: {
-              include: MODIFIER_GROUP_TREE_INCLUDE,
-            },
-          },
-        },
-      },
-    });
-
-    const menuItemsById = new Map(menuItems.map((item) => [item.id, item]));
+    const menuItemsById = new Map(
+      menuItems
+        .filter((item) => item.menuCategory.menuId === defaultMenu.id)
+        .map((item) => [item.id, item]),
+    );
 
     return itemDtos.map((itemDto) => {
       const menuItem = menuItemsById.get(itemDto.menuItemId);
@@ -150,6 +127,35 @@ export class OrderableMenuItemResolverService {
         notes: itemDto.notes?.trim() || null,
         modifiers,
       };
+    });
+  }
+
+  private loadMenuItems(menuItemIds: string[]) {
+    return this.prisma.menuItem.findMany({
+      where: {
+        id: {
+          in: menuItemIds,
+        },
+      },
+      include: {
+        menuCategory: {
+          include: {
+            parent: {
+              include: {
+                parent: true,
+              },
+            },
+          },
+        },
+        preparationStation: true,
+        modifierGroups: {
+          include: {
+            modifierGroup: {
+              include: MODIFIER_GROUP_TREE_INCLUDE,
+            },
+          },
+        },
+      },
     });
   }
 

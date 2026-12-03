@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { OrderStatus, TableSessionStatus, TableStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { ORDER_CREATED_EVENT } from '../../orders/domain/order-events';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import type { ChargePaymentService } from './charge-payment.service';
 import type { FinalizePaymentService } from './finalize-payment.service';
 import { PayQrOrderService } from './pay-qr-order.service';
@@ -35,7 +36,10 @@ jest.mock('../../orders/application/apply-order-charge-to-bill', () => ({
     ),
 }));
 jest.mock('../../orders/application/route-order-to-stations', () => ({
-  routeOrderToStations: jest.fn().mockResolvedValue(undefined),
+  routeOrderToStations: jest.fn().mockResolvedValue(['st-1']),
+}));
+jest.mock('../../printing/application/enqueue-station-ticket-print', () => ({
+  enqueueStationTicketPrintsAfterCommit: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('./apply-payment-to-bill', () => ({
   applyPaymentToBill: jest.fn().mockResolvedValue({}),
@@ -127,13 +131,22 @@ describe('PayQrOrderService order created event', () => {
         return result;
       },
     );
+    jest
+      .mocked(enqueueStationTicketPrintsAfterCommit)
+      .mockImplementation(() => {
+        events.push('enqueue');
+        return Promise.resolve();
+      });
     emitMock.mockImplementation(() => {
       events.push('emit');
     });
 
     await service.execute('qr', 'order-1', {});
 
-    expect(events).toEqual(['commit', 'emit']);
+    expect(events).toEqual(['commit', 'enqueue', 'emit']);
+    expect(enqueueStationTicketPrintsAfterCommit).toHaveBeenCalledWith(prisma, [
+      'st-1',
+    ]);
     expect(emitMock).toHaveBeenCalledTimes(1);
     expect(emitMock).toHaveBeenCalledWith(ORDER_CREATED_EVENT, {
       orderId: 'order-1',
@@ -157,6 +170,7 @@ describe('PayQrOrderService order created event', () => {
     await expect(service.execute('qr', 'order-1', {})).rejects.toThrow('boom');
 
     expect(emitMock).not.toHaveBeenCalled();
+    expect(enqueueStationTicketPrintsAfterCommit).not.toHaveBeenCalled();
   });
 
   it('does not emit when the provider rejects the payment', async () => {

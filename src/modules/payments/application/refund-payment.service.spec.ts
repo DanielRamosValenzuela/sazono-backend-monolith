@@ -268,7 +268,10 @@ function build(overrides: Overrides = {}) {
           { staffUser: { id: 'admin-1', firstName: 'Ada', lastName: 'Admin' } },
         ]),
     },
-    order: { count: jest.fn().mockResolvedValue(0) },
+    order: {
+      count: jest.fn().mockResolvedValue(0),
+      findMany: tx.order.findMany,
+    },
     $transaction: jest.fn((callback: (client: typeof tx) => Promise<unknown>) =>
       callback(tx),
     ),
@@ -379,6 +382,38 @@ describe('RefundPaymentService', () => {
   });
 
   describe('cash refunds', () => {
+    it('reads the payment, settings, replay key and orders together before opening the transaction', async () => {
+      const ctx = build({
+        orders: [{ id: 'o1', status: OrderStatus.DELIVERED }],
+      });
+      const order: string[] = [];
+
+      const loadPayment = ctx.prisma.payment.findFirst.getMockImplementation();
+
+      ctx.prisma.payment.findFirst.mockImplementation(() => {
+        order.push('payment');
+        return loadPayment!();
+      });
+      ctx.prisma.order.findMany.mockImplementation(() => {
+        order.push('orders');
+        return Promise.resolve([{ id: 'o1', status: OrderStatus.DELIVERED }]);
+      });
+      ctx.prisma.$transaction.mockImplementation(
+        (callback: (client: typeof ctx.tx) => Promise<unknown>) => {
+          order.push('transaction');
+          return callback(ctx.tx);
+        },
+      );
+
+      await run(ctx);
+
+      expect(order.indexOf('transaction')).toBeGreaterThan(
+        order.indexOf('orders'),
+      );
+      expect(ctx.prisma.order.findMany).toHaveBeenCalledTimes(1);
+      expect(ctx.prisma.branchSettings.findUnique).toHaveBeenCalledTimes(1);
+    });
+
     it('refunds the full payment with a cash movement, bill increment and audit', async () => {
       const ctx = build({
         orders: [

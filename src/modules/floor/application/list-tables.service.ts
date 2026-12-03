@@ -4,6 +4,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type {
   ListTablesQueryDto,
   TableResponseDto,
@@ -14,6 +15,7 @@ export class ListTablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchFloorSettings: BranchFloorSettingsService,
   ) {}
 
   async execute(
@@ -28,38 +30,30 @@ export class ListTablesService {
       Role.KITCHEN,
     ]);
 
-    const [branchSettings, tables] = await Promise.all([
-      this.prisma.branchSettings.findUnique({
-        where: {
-          branchId: query.branchId,
-        },
-        select: {
-          tableAssignmentEnabled: true,
-        },
-      }),
-      this.prisma.table.findMany({
-        where: {
-          branchId: query.branchId,
-          isVirtual: false,
-        },
-        include: {
-          tableSessions: {
-            where: {
-              status: {
-                in: ACTIVE_TABLE_SESSION_STATUSES,
-              },
-            },
-            orderBy: {
-              openedAt: 'desc',
-            },
-            take: 1,
+    const [{ tableAssignmentEnabled: isTableAssignmentEnabled }, tables] =
+      await Promise.all([
+        this.branchFloorSettings.find(query.branchId),
+        this.prisma.table.findMany({
+          where: {
+            branchId: query.branchId,
+            isVirtual: false,
           },
-        },
-        orderBy: [{ code: 'asc' }, { name: 'asc' }],
-      }),
-    ]);
-    const isTableAssignmentEnabled =
-      branchSettings?.tableAssignmentEnabled ?? false;
+          include: {
+            tableSessions: {
+              where: {
+                status: {
+                  in: ACTIVE_TABLE_SESSION_STATUSES,
+                },
+              },
+              orderBy: {
+                openedAt: 'desc',
+              },
+              take: 1,
+            },
+          },
+          orderBy: [{ code: 'asc' }, { name: 'asc' }],
+        }),
+      ]);
 
     return tables.map((table) => ({
       tableId: table.id,

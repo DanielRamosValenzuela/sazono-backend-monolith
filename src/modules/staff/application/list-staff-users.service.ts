@@ -55,18 +55,12 @@ export class ListStaffUsersService {
       isStaffVisibleToAdmin(context.adminBranchIds, staffUser.branchRoles),
     );
 
-    const identities = await Promise.all(
-      visibleStaffUsers.map((staffUser) =>
-        this.authProvider.getUserById(staffUser.authUserId),
-      ),
+    const identities = await this.authProvider.getUsersByIds(
+      visibleStaffUsers.map((staffUser) => staffUser.authUserId),
     );
-    const emailByAuthUserId = new Map<string, string | null>();
-
-    identities.forEach((identity) => {
-      if (identity) {
-        emailByAuthUserId.set(identity.authUserId, identity.email);
-      }
-    });
+    const emailByAuthUserId = new Map(
+      identities.map((identity) => [identity.authUserId, identity.email]),
+    );
 
     return visibleStaffUsers.map((staffUser) => ({
       staffUserId: staffUser.id,

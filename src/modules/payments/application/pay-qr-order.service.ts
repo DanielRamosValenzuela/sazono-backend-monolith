@@ -25,6 +25,7 @@ import {
   type OrderCreatedEvent,
 } from '../../orders/domain/order-events';
 import { routeOrderToStations } from '../../orders/application/route-order-to-stations';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import {
   applyPaymentToBill,
   type BillAfterPayment,
@@ -165,6 +166,7 @@ export class PayQrOrderService {
           payment: Payment;
           billAfterPayment: BillAfterPayment;
           updatedOrder: Order;
+          ticketIds: string[];
         }
       | undefined;
 
@@ -243,12 +245,6 @@ export class PayQrOrderService {
           gatewayMeta: chargeResult.gatewayMeta,
         });
 
-        const bill = await tx.bill.findUniqueOrThrow({
-          where: {
-            id: order.billId,
-          },
-        });
-
         const chargeItems = order.orderItems.map((item) => ({
           orderItemId: item.id,
           name: item.nameSnapshot,
@@ -257,7 +253,7 @@ export class PayQrOrderService {
           preparationStationId: item.preparationStationId,
         }));
 
-        await applyOrderChargeToBill(tx, bill, chargeItems);
+        await applyOrderChargeToBill(tx, order.billId, chargeItems);
 
         const billAfterPayment = await applyPaymentToBill(
           tx,
@@ -266,7 +262,7 @@ export class PayQrOrderService {
           tipDelta,
         );
 
-        await routeOrderToStations(
+        const ticketIds = await routeOrderToStations(
           tx,
           { id: order.id, branchId: order.branchId },
           chargeItems,
@@ -278,7 +274,7 @@ export class PayQrOrderService {
           },
         });
 
-        return { payment, billAfterPayment, updatedOrder };
+        return { payment, billAfterPayment, updatedOrder, ticketIds };
       });
     } catch (error) {
       await releaseFailedAttempt(this.prisma, {
@@ -299,6 +295,8 @@ export class PayQrOrderService {
 
       throw mapPaymentTransactionError(error);
     }
+
+    await enqueueStationTicketPrintsAfterCommit(this.prisma, result.ticketIds);
 
     const event: OrderCreatedEvent = {
       orderId: order.id,

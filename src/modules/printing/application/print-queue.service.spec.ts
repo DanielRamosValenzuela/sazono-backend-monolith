@@ -405,6 +405,50 @@ describe('PrintWorkerService', () => {
     expect(prisma.printer.update.mock.calls[0][0].data.status).toBe('ONLINE');
   });
 
+  describe('hasServerPrinters', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('counts only active printers of the server transports', async () => {
+      const off = build([]);
+      const on = build([], { tcpEnabled: true });
+
+      off.prisma.printer.count = jest.fn().mockResolvedValue(1);
+      on.prisma.printer.count = jest.fn().mockResolvedValue(0);
+
+      await expect(off.worker.hasServerPrinters()).resolves.toBe(true);
+      await expect(on.worker.hasServerPrinters()).resolves.toBe(false);
+      expect(off.prisma.printer.count).toHaveBeenCalledWith({
+        where: { active: true, transport: { in: ['SIMULATED'] } },
+      });
+      expect(on.prisma.printer.count).toHaveBeenCalledWith({
+        where: { active: true, transport: { in: ['SIMULATED', 'TCP'] } },
+      });
+    });
+
+    it('caches the answer for 15 seconds', async () => {
+      jest.useFakeTimers();
+
+      const { worker, prisma } = build([]);
+
+      prisma.printer.count = jest
+        .fn()
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(2);
+
+      await expect(worker.hasServerPrinters()).resolves.toBe(false);
+      jest.advanceTimersByTime(14_000);
+      await expect(worker.hasServerPrinters()).resolves.toBe(false);
+      expect(prisma.printer.count).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(1_001);
+
+      await expect(worker.hasServerPrinters()).resolves.toBe(true);
+      expect(prisma.printer.count).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('only claims SIMULATED unless TCP is enabled', async () => {
     const off = build([]);
     const on = build([], { tcpEnabled: true });

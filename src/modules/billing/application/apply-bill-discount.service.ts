@@ -6,7 +6,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BillItemStatus, DiscountType, Prisma, Role } from '@prisma/client';
+import {
+  BillItemStatus,
+  DiscountType,
+  Prisma,
+  Role,
+  type BillDiscount,
+  type BranchSettings,
+} from '@prisma/client';
 import {
   ApprovalPinService,
   type ApprovalRequestMeta,
@@ -14,6 +21,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readQueries } from '../../../common/prisma/read-queries';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeDiscounts,
@@ -28,18 +36,23 @@ import type {
 import {
   DISCOUNT_INCLUDE,
   assertBillAcceptsDiscountChanges,
-  assertNoPaymentInProgress,
+  assertNoPendingPaymentAttempts,
   cancelSplit,
-  loadDiscountBill,
+  countPendingPaymentAttempts,
+  findDiscountBill,
   mapBillTotals,
   mapDiscount,
   paidAmountOf,
+  requireDiscountBill,
   resolveActiveSplit,
   writeBillTotals,
   type DiscountBillRecord,
 } from './bill-discount-support';
 import { lockBill } from './lock-bill';
-import { refreshBillDiscounts } from './refresh-bill-discounts';
+import {
+  refreshBillDiscounts,
+  type RefreshableBillItem,
+} from './refresh-bill-discounts';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -49,6 +62,9 @@ type Evaluation = {
   totalDiscount: Prisma.Decimal;
   max: Prisma.Decimal;
   needsApproval: boolean;
+  settings: BranchSettings | null;
+  active: BillDiscount[];
+  items: RefreshableBillItem[];
 };
 
 @Injectable()
@@ -76,6 +92,7 @@ export class ApplyBillDiscountService {
       value,
       context.isAdmin,
       false,
+      true,
     );
     const approvers = evaluation.needsApproval
       ? await this.approvalPinService.listApprovers(
@@ -126,21 +143,37 @@ export class ApplyBillDiscountService {
         ].join('|'),
       )
       .digest('hex');
-    const existing = await this.findByKey(billId, idempotencyKey);
+    const [existingResult, preResult] = await Promise.allSettled([
+      this.findByKey(billId, idempotencyKey),
+      this.evaluate(
+        this.prisma,
+        branchId,
+        billId,
+        dto,
+        value,
+        context.isAdmin,
+        true,
+        true,
+      ),
+    ]);
 
-    if (existing) {
-      return this.replay(existing, context.staffUserId, fingerprint);
+    if (existingResult.status === 'rejected') {
+      throw existingResult.reason;
     }
 
-    const pre = await this.evaluate(
-      this.prisma,
-      branchId,
-      billId,
-      dto,
-      value,
-      context.isAdmin,
-      true,
-    );
+    if (existingResult.value) {
+      return this.replay(
+        existingResult.value,
+        context.staffUserId,
+        fingerprint,
+      );
+    }
+
+    if (preResult.status === 'rejected') {
+      throw preResult.reason;
+    }
+
+    const pre = preResult.value;
     let approverStaffUserId: string | null = null;
 
     if (pre.needsApproval) {
@@ -182,6 +215,8 @@ export class ApplyBillDiscountService {
           value,
           context.isAdmin,
           true,
+          false,
+          pre.settings,
         );
 
         if (evaluation.needsApproval && !approverStaffUserId) {
@@ -216,7 +251,12 @@ export class ApplyBillDiscountService {
               : null,
           },
         });
-        const totalDiscount = await refreshBillDiscounts(tx, billId);
+        const totalDiscount = await refreshBillDiscounts(tx, billId, {
+          preloaded: {
+            active: [...evaluation.active, created],
+            items: evaluation.items,
+          },
+        });
         const updated = await writeBillTotals(tx, bill, totalDiscount);
 
         if (split) {
@@ -371,23 +411,44 @@ export class ApplyBillDiscountService {
     value: Prisma.Decimal,
     isAdmin: boolean,
     checkInProgress: boolean,
+    concurrent: boolean,
+    knownSettings?: BranchSettings | null,
   ): Promise<Evaluation> {
-    const bill = await loadDiscountBill(client, branchId, billId);
+    const [foundBill, pendingPayments, allItems, active, settings] =
+      await readQueries(concurrent, [
+        () => findDiscountBill(client, branchId, billId),
+        () =>
+          checkInProgress
+            ? countPendingPaymentAttempts(client, billId)
+            : Promise.resolve(0),
+        () =>
+          client.billItem.findMany({
+            where: { billId },
+            select: {
+              id: true,
+              totalPrice: true,
+              status: true,
+              discountAmount: true,
+            },
+          }),
+        () =>
+          client.billDiscount.findMany({
+            where: { billId, voidedAt: null },
+            orderBy: { createdAt: 'asc' },
+          }),
+        () =>
+          knownSettings === undefined
+            ? client.branchSettings.findUnique({ where: { branchId } })
+            : Promise.resolve(knownSettings),
+      ]);
+    const bill = requireDiscountBill(foundBill);
 
     assertBillAcceptsDiscountChanges(bill);
+    assertNoPendingPaymentAttempts(pendingPayments);
 
-    if (checkInProgress) {
-      await assertNoPaymentInProgress(client, billId);
-    }
-
-    const [items, active, settings] = await Promise.all([
-      client.billItem.findMany({
-        where: { billId, status: BillItemStatus.OPEN },
-        select: { id: true, totalPrice: true },
-      }),
-      client.billDiscount.findMany({ where: { billId, voidedAt: null } }),
-      client.branchSettings.findUnique({ where: { branchId } }),
-    ]);
+    const items = allItems.filter(
+      (item) => item.status === BillItemStatus.OPEN,
+    );
 
     const targetItem = dto.billItemId
       ? items.find((item) => item.id === dto.billItemId)
@@ -470,6 +531,9 @@ export class ApplyBillDiscountService {
       newAmount,
       totalDiscount: computed.totalDiscount,
       max,
+      settings,
+      active,
+      items: allItems,
       needsApproval: requiresApproval({
         isAdmin,
         subtotal,

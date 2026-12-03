@@ -16,6 +16,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readQueries } from '../../../common/prisma/read-queries';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeDifference,
@@ -313,8 +314,9 @@ export class CashSessionsService {
     client: Pick<Prisma.TransactionClient, 'payment' | 'cashMovement'>,
     sessionId: string,
     openingFloat: Prisma.Decimal,
+    concurrent = false,
   ): Promise<CashSessionFigures> {
-    const [sales, movements] = await Promise.all([
+    const readSales = () =>
       client.payment.aggregate({
         where: {
           cashSessionId: sessionId,
@@ -322,12 +324,16 @@ export class CashSessionsService {
           status: PaymentStatus.PAID,
         },
         _sum: { amount: true },
-      }),
+      });
+    const readMovements = () =>
       client.cashMovement.groupBy({
         by: ['type'],
         where: { cashSessionId: sessionId },
         _sum: { amount: true },
-      }),
+      });
+    const [sales, movements] = await readQueries(concurrent, [
+      readSales,
+      readMovements,
     ]);
 
     return computeSessionFigures(
@@ -496,18 +502,16 @@ export class CashSessionsService {
     branchId: string,
     sessionId: string,
   ): Promise<CashSessionWarnings> {
-    const [openBills, partialBillsCollectedInSession] = await Promise.all([
-      tx.bill.count({
-        where: { branchId, status: { in: OPEN_BILL_STATUSES } },
-      }),
-      tx.bill.count({
-        where: {
-          branchId,
-          status: BillStatus.PARTIALLY_PAID,
-          payments: { some: { cashSessionId: sessionId } },
-        },
-      }),
-    ]);
+    const openBills = await tx.bill.count({
+      where: { branchId, status: { in: OPEN_BILL_STATUSES } },
+    });
+    const partialBillsCollectedInSession = await tx.bill.count({
+      where: {
+        branchId,
+        status: BillStatus.PARTIALLY_PAID,
+        payments: { some: { cashSessionId: sessionId } },
+      },
+    });
 
     return { openBills, partialBillsCollectedInSession };
   }
@@ -587,7 +591,12 @@ export class CashSessionsService {
   ): Promise<CashSessionDto> {
     return this.toDto(
       session,
-      await this.computeFigures(this.prisma, session.id, session.openingFloat),
+      await this.computeFigures(
+        this.prisma,
+        session.id,
+        session.openingFloat,
+        true,
+      ),
       session.status === CashSessionStatus.CLOSED,
     );
   }

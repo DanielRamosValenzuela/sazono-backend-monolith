@@ -73,7 +73,10 @@ describe('UploadModifierOptionImageService', () => {
     size: 1024,
   };
 
-  it('uploads with upsert and stores the public url', async () => {
+  it('uploads to a content-versioned path with a long cache lifetime and stores the public url', async () => {
+    getPublicUrlMock.mockImplementation((path: string) => ({
+      data: { publicUrl: `https://cdn/menu-media/${path}` },
+    }));
     updateMock.mockImplementation(({ data }: { data: { imageUrl: string } }) =>
       Promise.resolve(updatedRow(data.imageUrl)),
     );
@@ -81,12 +84,34 @@ describe('UploadModifierOptionImageService', () => {
     const result = await service.execute(authUser, 'option-1', validFile);
 
     expect(uploadMock).toHaveBeenCalledWith(
-      'modifier-options/option-1/primary',
+      expect.stringMatching(/^modifier-options\/option-1\/[0-9a-f]{16}\.png$/),
       validFile.buffer,
-      { contentType: 'image/png', upsert: true },
+      { contentType: 'image/png', cacheControl: '31536000', upsert: true },
     );
     expect(result.modifierOptionId).toBe('option-1');
-    expect(result.imageUrl).toMatch(/^https:\/\/cdn\/x\?v=\d+$/);
+    expect(result.imageUrl).toMatch(
+      /^https:\/\/cdn\/menu-media\/modifier-options\/option-1\/[0-9a-f]{16}\.png$/,
+    );
+    expect(removeMock).not.toHaveBeenCalled();
+  });
+
+  it('removes the previous object when the image is replaced', async () => {
+    findUniqueMock.mockResolvedValue({
+      ...optionRow,
+      imageUrl: 'https://cdn/menu-media/modifier-options/option-1/primary?v=1',
+    });
+    getPublicUrlMock.mockImplementation((path: string) => ({
+      data: { publicUrl: `https://cdn/menu-media/${path}` },
+    }));
+    updateMock.mockImplementation(({ data }: { data: { imageUrl: string } }) =>
+      Promise.resolve(updatedRow(data.imageUrl)),
+    );
+
+    await service.execute(authUser, 'option-1', validFile);
+
+    expect(removeMock).toHaveBeenCalledWith([
+      'modifier-options/option-1/primary',
+    ]);
   });
 
   it('rejects a missing file', async () => {

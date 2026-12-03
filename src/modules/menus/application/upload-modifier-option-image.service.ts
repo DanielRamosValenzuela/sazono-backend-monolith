@@ -5,9 +5,14 @@ import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapModifierOption } from './menu-mapper';
+import {
+  MENU_MEDIA_BUCKET,
+  MENU_MEDIA_CACHE_CONTROL,
+  buildMediaStoragePath,
+  removeStoredMedia,
+} from './menu-media-storage';
 import type { ModifierOptionResponseDto } from '../presentation/http/dto/menus.dto';
 
-const BUCKET_NAME = 'menu-media';
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
@@ -61,13 +66,18 @@ export class UploadModifierOptionImageService {
       [Role.ADMIN],
     );
 
-    const storagePath = `modifier-options/${modifierOptionId}/primary`;
+    const storagePath = buildMediaStoragePath(
+      'modifier-options',
+      modifierOptionId,
+      file,
+    );
 
     const { error: uploadError } =
       await this.supabaseService.adminClient.storage
-        .from(BUCKET_NAME)
+        .from(MENU_MEDIA_BUCKET)
         .upload(storagePath, file.buffer, {
           contentType: file.mimetype,
+          cacheControl: MENU_MEDIA_CACHE_CONTROL,
           upsert: true,
         });
 
@@ -78,13 +88,17 @@ export class UploadModifierOptionImageService {
     }
 
     const { data: publicUrlData } = this.supabaseService.adminClient.storage
-      .from(BUCKET_NAME)
+      .from(MENU_MEDIA_BUCKET)
       .getPublicUrl(storagePath);
 
     const updated = await this.prisma.modifierOption.update({
       where: { id: modifierOptionId },
-      data: { imageUrl: `${publicUrlData.publicUrl}?v=${Date.now()}` },
+      data: { imageUrl: publicUrlData.publicUrl },
     });
+
+    if (option.imageUrl !== publicUrlData.publicUrl) {
+      await removeStoredMedia(this.supabaseService, [option.imageUrl]);
+    }
 
     return mapModifierOption(updated);
   }

@@ -13,7 +13,10 @@ jest.mock('../../orders/application/apply-order-charge-to-bill', () => ({
   applyOrderChargeToBill: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../orders/application/route-order-to-stations', () => ({
-  routeOrderToStations: jest.fn().mockResolvedValue(undefined),
+  routeOrderToStations: jest.fn().mockResolvedValue(['st-1']),
+}));
+jest.mock('../../printing/application/enqueue-station-ticket-print', () => ({
+  enqueueStationTicketPrintsAfterCommit: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('./apply-payment-to-bill', () => ({
   applyPaymentToBill: jest.fn().mockResolvedValue({}),

@@ -9,6 +9,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import { mapBranchToResponse } from './branch-mapper';
 import type {
   BranchResponseDto,
@@ -21,6 +22,7 @@ export class UpdateBranchService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    private readonly branchFloorSettings: BranchFloorSettingsService,
   ) {}
 
   async execute(
@@ -304,6 +306,10 @@ export class UpdateBranchService {
         },
       });
     });
+
+    if (dto.settings !== undefined) {
+      await this.branchFloorSettings.invalidate(branchId);
+    }
 
     return mapBranchToResponse(updatedBranch);
   }

@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import {
   BadRequestException,
   ConflictException,
@@ -17,7 +18,7 @@ import {
   type DeviceContext,
 } from './device-protocol.service';
 import type { PrintQueueService } from './print-queue.service';
-import type { PrintWakeService } from './print-wake.service';
+import { PrintWakeService } from './print-wake.service';
 import type { PrintingConfigService } from './printing-config.service';
 
 type Mocks = Record<string, jest.Mock>;
@@ -27,6 +28,8 @@ const config = {
   deviceLeaseSeconds: 45,
   lateMinutes: 10,
   longPollMaxSeconds: 25,
+  devicePollFallbackMs: 10000,
+  wakePushEnabled: false,
   tcpAllowLocal: false,
   pairingSecret: 'test-pairing-secret-0123456789abcdef',
 } as unknown as PrintingConfigService;
@@ -715,13 +718,144 @@ describe('DeviceProtocolService', () => {
 
       const jobs = await service.claimNext(ctx, 10);
 
-      expect(wake.waitFor).toHaveBeenCalledTimes(1);
+      expect(wake.waitFor).toHaveBeenCalledTimes(2);
       expect(wake.waitFor).toHaveBeenCalledWith(
         'br-1',
-        expect.any(Number),
-        undefined,
+        10000,
+        expect.any(AbortSignal),
       );
       expect(jobs.map((j) => j.jobId)).toEqual(['j2']);
+    });
+
+    describe('with the real wake service', () => {
+      const flush = async () => {
+        for (let i = 0; i < 20; i += 1) {
+          await Promise.resolve();
+        }
+      };
+
+      function realWakeSetup() {
+        const { prisma, queue, audit } = setup();
+        const wake = new PrintWakeService(prisma as never, {} as never, config);
+        const service = new DeviceProtocolService(
+          prisma as never,
+          queue as unknown as PrintQueueService,
+          audit as never,
+          config,
+          wake,
+        );
+        const listeners = () =>
+          (wake as unknown as { emitter: EventEmitter }).emitter.listenerCount(
+            'br-1',
+          );
+
+        return { queue, wake, service, listeners };
+      }
+
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('claims once on entry and sleeps until woken instead of polling every 2 seconds', async () => {
+        const { queue, wake, service, listeners } = realWakeSetup();
+
+        queue.claim
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([claimed('j2')]);
+
+        const pending = service.claimNext(ctx, 25);
+
+        await flush();
+        await jest.advanceTimersByTimeAsync(9000);
+
+        expect(queue.claim).toHaveBeenCalledTimes(1);
+        expect(listeners()).toBe(1);
+
+        wake.notifyBranch('br-1');
+
+        const jobs = await pending;
+
+        expect(queue.claim).toHaveBeenCalledTimes(2);
+        expect(jobs.map((j) => j.jobId)).toEqual(['j2']);
+        expect(listeners()).toBe(0);
+      });
+
+      it('retries on the fallback interval when no notification arrives', async () => {
+        const { queue, service, listeners } = realWakeSetup();
+
+        queue.claim.mockResolvedValue([]);
+
+        const pending = service.claimNext(ctx, 25);
+
+        await flush();
+        await jest.advanceTimersByTimeAsync(10000);
+        await jest.advanceTimersByTimeAsync(10000);
+
+        expect(queue.claim).toHaveBeenCalledTimes(3);
+
+        await jest.advanceTimersByTimeAsync(5000);
+
+        await expect(pending).resolves.toEqual([]);
+        expect(queue.claim.mock.calls.length).toBeLessThanOrEqual(4);
+        expect(listeners()).toBe(0);
+      });
+
+      it('does not lose a notification that lands while the first claim is in flight', async () => {
+        const { queue, wake, service, listeners } = realWakeSetup();
+        let finishFirst: (jobs: unknown[]) => void = () => undefined;
+
+        queue.claim
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finishFirst = resolve;
+              }),
+          )
+          .mockResolvedValueOnce([claimed('j3')]);
+
+        const pending = service.claimNext(ctx, 25);
+
+        await flush();
+        wake.notifyBranch('br-1');
+        finishFirst([]);
+
+        const jobs = await pending;
+
+        expect(queue.claim).toHaveBeenCalledTimes(2);
+        expect(jobs.map((j) => j.jobId)).toEqual(['j3']);
+        expect(listeners()).toBe(0);
+      });
+
+      it('frees the wake listener when the client aborts mid-wait', async () => {
+        const { queue, service, listeners } = realWakeSetup();
+        const abort = new AbortController();
+
+        queue.claim.mockResolvedValue([]);
+
+        const pending = service.claimNext(ctx, 25, abort.signal);
+
+        await flush();
+
+        expect(listeners()).toBe(1);
+
+        abort.abort();
+
+        await expect(pending).resolves.toEqual([]);
+        expect(listeners()).toBe(0);
+      });
+
+      it('frees the wake listener when the claim throws', async () => {
+        const { queue, service, listeners } = realWakeSetup();
+
+        queue.claim.mockRejectedValue(new Error('db down'));
+
+        await expect(service.claimNext(ctx, 25)).rejects.toThrow('db down');
+        expect(listeners()).toBe(0);
+      });
     });
 
     it('stops waiting when the client aborts', async () => {

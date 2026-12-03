@@ -9,6 +9,7 @@ import {
   type StaffContext,
 } from '../../../common/branch-access/branch-access.service';
 import type { AuditService } from '../../../common/audit/audit.service';
+import type { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -87,6 +88,10 @@ describe('UpdateBranchService', () => {
 
   const auditRecordMock = jest.fn().mockResolvedValue(undefined);
   const auditService = { record: auditRecordMock } as unknown as AuditService;
+  const invalidateFloorSettingsMock = jest.fn().mockResolvedValue(undefined);
+  const branchFloorSettings = {
+    invalidate: invalidateFloorSettingsMock,
+  } as unknown as BranchFloorSettingsService;
   let service: UpdateBranchService;
 
   beforeEach(() => {
@@ -95,6 +100,7 @@ describe('UpdateBranchService', () => {
       prisma,
       branchAccessService,
       auditService,
+      branchFloorSettings,
     );
   });
 
@@ -177,6 +183,7 @@ describe('UpdateBranchService', () => {
       },
     });
 
+    expect(invalidateFloorSettingsMock).toHaveBeenCalledWith('branch-1');
     expect(branchUpdateMock).toHaveBeenCalledWith({
       where: {
         id: 'branch-1',

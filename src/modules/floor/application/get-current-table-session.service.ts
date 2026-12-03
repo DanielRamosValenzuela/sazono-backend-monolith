@@ -4,6 +4,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import type { TableSessionResponseDto } from '../presentation/http/dto/floor.dto';
 
 @Injectable()
@@ -11,6 +12,7 @@ export class GetCurrentTableSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchFloorSettings: BranchFloorSettingsService,
   ) {}
 
   async execute(
@@ -40,16 +42,8 @@ export class GetCurrentTableSessionService {
       Role.CASHIER,
     ]);
 
-    const branchSettings = await this.prisma.branchSettings.findUnique({
-      where: {
-        branchId: table.branchId,
-      },
-      select: {
-        tableAssignmentEnabled: true,
-      },
-    });
-    const isTableAssignmentEnabled =
-      branchSettings?.tableAssignmentEnabled ?? false;
+    const { tableAssignmentEnabled: isTableAssignmentEnabled } =
+      await this.branchFloorSettings.find(table.branchId);
 
     const currentSession = await this.prisma.tableSession.findFirst({
       where: {

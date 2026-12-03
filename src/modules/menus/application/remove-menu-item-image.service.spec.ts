@@ -14,6 +14,7 @@ describe('RemoveMenuItemImageService', () => {
   const itemFindUniqueMock = jest.fn();
   const itemFindUniqueOrThrowMock = jest.fn();
   const mediaDeleteManyMock = jest.fn();
+  const mediaFindManyMock = jest.fn();
   const removeMock = jest.fn();
   const fromMock = jest.fn(() => ({ remove: removeMock }));
 
@@ -24,6 +25,7 @@ describe('RemoveMenuItemImageService', () => {
     },
     menuItemMedia: {
       deleteMany: mediaDeleteManyMock,
+      findMany: mediaFindManyMock,
     },
   } as unknown as PrismaService;
 
@@ -63,6 +65,7 @@ describe('RemoveMenuItemImageService', () => {
     });
     mediaDeleteManyMock.mockResolvedValue({ count: 1 });
     removeMock.mockResolvedValue({ error: null });
+    mediaFindManyMock.mockResolvedValue([]);
   });
 
   it('removes the stored object and the media row, returning imageUrl null', async () => {
@@ -72,6 +75,11 @@ describe('RemoveMenuItemImageService', () => {
         id: 'category-1',
         menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
       },
+      media: [
+        {
+          url: 'https://cdn.example.com/storage/v1/object/public/menu-media/menu-items/item-1/primary',
+        },
+      ],
     });
     itemFindUniqueOrThrowMock.mockResolvedValue({
       id: 'item-1',
@@ -100,6 +108,44 @@ describe('RemoveMenuItemImageService', () => {
     });
     expect(removeMock).toHaveBeenCalledWith(['menu-items/item-1/primary']);
     expect(result.imageUrl).toBeNull();
+  });
+
+  it('keeps the stored object when a duplicated menu item still uses it', async () => {
+    const url =
+      'https://cdn.example.com/storage/v1/object/public/menu-media/menu-items/item-1/primary';
+    itemFindUniqueMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategory: {
+        id: 'category-1',
+        menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      },
+      media: [{ url }],
+    });
+    mediaFindManyMock.mockResolvedValue([{ url }]);
+    itemFindUniqueOrThrowMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategoryId: 'category-1',
+      name: 'Pisco Sour',
+      description: null,
+      price: { toString: () => '5900' },
+      sku: null,
+      itemType: 'DRINK',
+      isAvailable: true,
+      sortOrder: 0,
+      media: [],
+      preparationStation: {
+        id: 'station-1',
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.ACTIVE,
+      },
+      modifierGroups: [],
+    });
+
+    await service.execute(authUser, 'item-1');
+
+    expect(mediaDeleteManyMock).toHaveBeenCalledTimes(1);
+    expect(removeMock).not.toHaveBeenCalled();
   });
 
   it('rejects removing on a published menu', async () => {

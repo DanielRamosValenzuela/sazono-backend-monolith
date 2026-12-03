@@ -128,7 +128,15 @@ export class RefundPaymentService {
       });
     }
 
-    const payment = await this.loadPayment(branchId, paymentId);
+    const [payment, settings, existing, orders] = await Promise.all([
+      this.loadPayment(branchId, paymentId),
+      this.prisma.branchSettings.findUnique({ where: { branchId } }),
+      this.findByKey(paymentId, idempotencyKey),
+      this.prisma.order.findMany({
+        where: { bill: { payments: { some: { id: paymentId } } } },
+        select: { id: true, status: true },
+      }),
+    ]);
 
     if (!payment) {
       throw new NotFoundException({
@@ -161,9 +169,6 @@ export class RefundPaymentService {
         userAgent: requestMeta.userAgent,
       });
 
-    const settings = await this.prisma.branchSettings.findUnique({
-      where: { branchId },
-    });
     const refundTip = dto.refundTip ?? settings?.refundTipDefault ?? false;
     let explicitTip =
       refundTip && dto.tipAmount !== undefined
@@ -186,8 +191,6 @@ export class RefundPaymentService {
         ].join('|'),
       )
       .digest('hex');
-
-    const existing = await this.findByKey(paymentId, idempotencyKey);
 
     if (existing) {
       return this.replay(existing, context.staffUserId, fingerprint);
@@ -485,11 +488,6 @@ export class RefundPaymentService {
           });
           cashMovementId = movement.id;
         }
-
-        const orders = await tx.order.findMany({
-          where: { billId: payment.billId },
-          select: { id: true, status: true },
-        });
 
         await this.auditService.record(tx, {
           restaurantId: context.restaurantId,
@@ -813,15 +811,17 @@ export class RefundPaymentService {
       });
     }
 
-    const payment = await this.prisma.payment.findUniqueOrThrow({
-      where: { id: existing.paymentId },
-    });
-    const activeOrders = await this.prisma.order.count({
-      where: {
-        billId: existing.billId,
-        status: { in: ACTIVE_ORDER_STATUSES },
-      },
-    });
+    const [payment, activeOrders] = await Promise.all([
+      this.prisma.payment.findUniqueOrThrow({
+        where: { id: existing.paymentId },
+      }),
+      this.prisma.order.count({
+        where: {
+          billId: existing.billId,
+          status: { in: ACTIVE_ORDER_STATUSES },
+        },
+      }),
+    ]);
 
     return {
       refund: mapRefund(existing),
@@ -888,15 +888,41 @@ export class RefundPaymentService {
     requestMeta: RefundRequestMeta,
     now: Date,
   ): Promise<string> {
-    const recentFailures = await this.prisma.auditLog.count({
-      where: {
-        actorStaffUserId: context.staffUserId,
-        action: 'REFUND_APPROVAL_FAILED',
-        createdAt: {
-          gte: new Date(now.getTime() - APPROVAL_FAILURE_WINDOW_MS),
+    const [recentFailures, approverRole] = await Promise.all([
+      this.prisma.auditLog.count({
+        where: {
+          actorStaffUserId: context.staffUserId,
+          action: 'REFUND_APPROVAL_FAILED',
+          createdAt: {
+            gte: new Date(now.getTime() - APPROVAL_FAILURE_WINDOW_MS),
+          },
         },
-      },
-    });
+      }),
+      this.prisma.staffUserBranchRole.findFirst({
+        where: {
+          branchId,
+          role: Role.ADMIN,
+          status: BranchRoleStatus.ACTIVE,
+          staffUserId: approverStaffUserId,
+          staffUser: {
+            status: StaffUserStatus.ACTIVE,
+            restaurantId: context.restaurantId,
+          },
+        },
+        include: {
+          staffUser: {
+            select: {
+              id: true,
+              pinHash: true,
+              pinFailedAttempts: true,
+              pinLockedUntil: true,
+              approvalPinFailedAttempts: true,
+              approvalPinLockedUntil: true,
+            },
+          },
+        },
+      }),
+    ]);
 
     if (recentFailures >= APPROVAL_FAILURE_LIMIT) {
       throw new ForbiddenException({
@@ -905,31 +931,6 @@ export class RefundPaymentService {
         code: 'REFUND_APPROVAL_BLOCKED',
       });
     }
-
-    const approverRole = await this.prisma.staffUserBranchRole.findFirst({
-      where: {
-        branchId,
-        role: Role.ADMIN,
-        status: BranchRoleStatus.ACTIVE,
-        staffUserId: approverStaffUserId,
-        staffUser: {
-          status: StaffUserStatus.ACTIVE,
-          restaurantId: context.restaurantId,
-        },
-      },
-      include: {
-        staffUser: {
-          select: {
-            id: true,
-            pinHash: true,
-            pinFailedAttempts: true,
-            pinLockedUntil: true,
-            approvalPinFailedAttempts: true,
-            approvalPinLockedUntil: true,
-          },
-        },
-      },
-    });
 
     if (
       !approverRole ||

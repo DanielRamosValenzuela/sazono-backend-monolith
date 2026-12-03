@@ -40,7 +40,6 @@ import {
 } from './render-job';
 
 const CLAIM_LIMIT = 5;
-const POLL_INTERVAL_MS = 2000;
 const PAIR_FAILURE_WINDOW_MS = 5 * 60 * 1000;
 const PAIR_IP_FAILURE_LIMIT = 10;
 const PAIR_CODE_FAILURE_LIMIT = 5;
@@ -400,9 +399,30 @@ export class DeviceProtocolService {
         return [];
       }
 
-      const jobs = await this.claimOnce(ctx);
+      const wakeAbort = new AbortController();
+      const remainingBefore = deadline - Date.now();
+      const woken =
+        remainingBefore > 0
+          ? this.wake.waitFor(
+              ctx.branchId,
+              Math.min(this.config.devicePollFallbackMs, remainingBefore),
+              signal
+                ? AbortSignal.any([signal, wakeAbort.signal])
+                : wakeAbort.signal,
+            )
+          : null;
+      let jobs: DeviceJobDto[];
+
+      try {
+        jobs = await this.claimOnce(ctx);
+      } catch (error) {
+        wakeAbort.abort();
+        throw error;
+      }
 
       if (jobs.length > 0) {
+        wakeAbort.abort();
+
         if (signal?.aborted) {
           await this.queue.release(
             jobs.map((j) => j.jobId),
@@ -415,17 +435,13 @@ export class DeviceProtocolService {
         return jobs;
       }
 
-      const remaining = deadline - Date.now();
+      if (!woken || deadline - Date.now() <= 0) {
+        wakeAbort.abort();
 
-      if (remaining <= 0) {
         return [];
       }
 
-      await this.wake.waitFor(
-        ctx.branchId,
-        Math.min(POLL_INTERVAL_MS, remaining),
-        signal,
-      );
+      await woken;
     }
   }
 

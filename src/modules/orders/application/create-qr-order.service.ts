@@ -16,7 +16,7 @@ import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-s
 import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
 import { ORDER_INCLUDE, mapOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
-import { buildOrderItemModifierRows } from './order-item-modifier-rows';
+import { insertOrderItems } from './insert-order-items';
 import type {
   CreateQrOrderDto,
   OrderResponseDto,
@@ -141,24 +141,7 @@ export class CreateQrOrderService {
         },
       });
 
-      for (const item of resolvedItems) {
-        await tx.orderItem.create({
-          data: {
-            orderId: order.id,
-            menuItemId: item.menuItemId,
-            menuCategoryId: item.menuCategoryId,
-            preparationStationId: item.preparationStationId,
-            nameSnapshot: item.name,
-            categoryPathSnapshot: item.categoryPath,
-            priceSnapshot: item.price,
-            quantity: item.quantity,
-            notes: item.notes,
-            modifiers: {
-              createMany: { data: buildOrderItemModifierRows(item.modifiers) },
-            },
-          },
-        });
-      }
+      await insertOrderItems(tx, order.id, resolvedItems);
 
       return order.id;
     });

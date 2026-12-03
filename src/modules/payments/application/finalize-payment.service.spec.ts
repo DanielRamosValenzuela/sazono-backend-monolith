@@ -10,17 +10,13 @@ function buildTx(options: { sessionId?: string; require?: boolean }) {
   return {
     paymentAttempt: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     payment: { create: jest.fn().mockResolvedValue({ id: 'p1' }) },
-    bill: {
-      findUnique: jest.fn().mockResolvedValue({
+    $queryRaw: jest.fn().mockResolvedValue([
+      {
         branchId: 'b1',
-        branch: {
-          settings: { requireOpenCashSession: !!options.require },
-        },
-      }),
-    },
-    $queryRaw: jest
-      .fn()
-      .mockResolvedValue(options.sessionId ? [{ id: options.sessionId }] : []),
+        requireOpenCashSession: !!options.require,
+        cashSessionId: options.sessionId ?? null,
+      },
+    ]),
   };
 }
 
@@ -56,6 +52,8 @@ describe('FinalizePaymentService cash session link', () => {
     const tx = buildTx({ sessionId: 'cs1' });
 
     await service.execute(tx as never, input);
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
 
     expect(tx.payment.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -95,7 +93,7 @@ describe('FinalizePaymentService cash session link', () => {
 
     const web = buildTx({ require: true });
     await service.execute(web as never, { ...input, staffUserId: undefined });
-    expect(web.bill.findUnique).not.toHaveBeenCalled();
+    expect(web.$queryRaw).not.toHaveBeenCalled();
   });
 });
 

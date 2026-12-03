@@ -152,6 +152,8 @@ La carta (`GET /menus/:id`, `GET /qr/tables/:qr/menu`) hace entre 8 y 12 consult
 
 El cliente generado hoy **no expone** `relationLoadStrategy` (no está activado el *preview feature*), por eso ningún `include` del repositorio lo usa. Cambiarlo implica editar `prisma/schema.prisma` (solo el bloque `generator`, no es una migración), regenerar el cliente y agregar la opción por consulta en los servicios (o centralizarla). No se hizo en este estudio porque la mayoría de los `include` pesados viven en `menus`, `kitchen`, `orders` y `floor`, y por regenerar el cliente de `node_modules` mientras otros agentes trabajaban. Es la mejora de código de mayor retorno restante (listas por módulo en la sección 7).
 
+**Estado (2026-12-01):** `previewFeatures = ["relationJoins"]` ya está activo en el generador de `prisma/schema.prisma` (`postinstall` regenera el cliente). Con el preview activo la estrategia por defecto es `join`: se midió con una consulta de solo lectura que un `include` de carta con estación y grupos pasa de 8 consultas (`relationLoadStrategy: 'query'`) a 1 sin pasar ninguna opción, por lo que no hace falta repetir `relationLoadStrategy` en cada servicio. Efecto lateral a vigilar: con `join` los hijos que empatan en el `orderBy` ya no salen en el orden físico de inserción. Por eso los `include` ordenados cuyos hijos pueden empatar (`options` de grupos de modificadores, `stationTicketItems`, `participants` de un split) terminan con `{ id: 'asc' }` y las inserciones en lote (`order_items`, `station_tickets`, `station_ticket_items`, participantes) fijan `createdAt` creciente por fila. Todo `orderBy` anidado nuevo debe terminar en una columna única.
+
 ### 4.4 Conexiones: pool, arranque en frío y pooler
 
 - `PrismaService` creaba `PrismaPg({ connectionString })` sin opciones: `max` 10, `idleTimeoutMillis` 10 s (default de `pg-pool`), sin *keep-alive* TCP, y con `PRISMA_CONNECT_ON_STARTUP=false` el primer request del proceso pagaba la conexión (1,1 s local). Ver sección 5 para el ajuste.
@@ -166,7 +168,7 @@ El cliente generado hoy **no expone** `relationLoadStrategy` (no está activado 
 
 ### 4.6 Payload, compresión y keep-alive
 
-- Compresión: el backend no comprime (no hay middleware `compression`), pero **no hace falta**: Render pasa por Cloudflare, que entrega `br`. Lo que sí pesa es el tamaño bruto en CPU de serialización y memoria: `kitchen/station-tickets` 28,8 KB, `reports/.../sales-by-order` 30,8 KB, `reports/.../payments` 27,4 KB, `floor/counter-sessions` 15,1 KB, `billing/.../open-bills` 13,7 KB, carta 11,9 KB.
+- Compresión: Render pasa por Cloudflare, que entrega `br`, pero el backend comprime por sí mismo para no depender del borde (hosting sin borde, salto proxy de la UI al backend): `src/common/http/response-headers.middleware.ts` aplica gzip a las respuestas `application/json` de 1 KB o más cuando el cliente envía `Accept-Encoding: gzip` (medido en local: `sales-by-order` de 200 filas 141,8 KB a 10,8 KB, `payments` 115,6 KB a 16,9 KB, `sales-by-time` diario 48,2 KB a 1,9 KB). Las descargas CSV son streams y no se comprimen. Todas las rutas `/reports` responden `Cache-Control: private, no-store` (datos financieros). Lo que sí pesa es el tamaño bruto en CPU de serialización y memoria: `kitchen/station-tickets` 28,8 KB, `reports/.../sales-by-order` 30,8 KB, `reports/.../payments` 27,4 KB, `floor/counter-sessions` 15,1 KB, `billing/.../open-bills` 13,7 KB, carta 11,9 KB.
 - Keep-alive: Node cierra conexiones inactivas a los 5 s por defecto, menos que el tiempo de inactividad habitual de los proxies (Render y Cloudflare), lo que puede generar reconexiones y 502 esporádicos. Se fija `keepAliveTimeout` en 65 s y `headersTimeout` en 66 s (ver sección 5).
 - `ValidationPipe` con `transform` y `enableImplicitConversion`: costo de microsegundos por request, sin impacto medible. Sin interceptores globales. El logger (`pino-http`) está en nivel `info` en desarrollo y `LOG_LEVEL` configurable; no se midió impacto.
 - ETag débil de Express activo (`etag: W/"..."`): permite respuestas 304 si el cliente reenvía `If-None-Match`, pero no ahorra consultas.
@@ -194,6 +196,43 @@ CREATE INDEX CONCURRENTLY payment_attempts_bill_created_idx
 ```
 
 Justificación: `orders (branch_id, created_at, status)` sirve a `groupOrdersByStatusInRange` de analytics (el índice actual `(branch_id, status)` no cubre el rango por fecha); `station_ticket_items (order_item_id)` cubre la relación inversa (el único índice único es `(station_ticket_id, order_item_id)`) y hoy tiene 91 `seq_scan` contra 9 `idx_scan`; `payments (bill_id, status, paid_at)` sirve a las subconsultas correlacionadas `MAX(paid_at)` por cuenta de los reportes `sales-by-order`/`payments`; el índice parcial de `station_tickets` sirve a la lista de cocina (`ORDER BY sent_at, created_at` con filtro de estado). El último es opcional: aplicarlo solo si se consulta por ese patrón. Ya existen y están bien: `bills (branch_id, closed_at)`, `table_sessions (branch_id, status)` y los parciales de mostrador, `staff_users (auth_user_id, restaurant_id)` único, `restaurants.slug` único, `tables.qr_token` único, `translations (entity_type, entity_id, locale, field_name)`.
+
+**Estado (2026-12-03):** el advisor de rendimiento de Supabase reporta 28 claves foráneas sin índice que las cubra (las tablas más grandes tienen unas 500 filas). Los índices de arriba (salvo el parcial de `station_tickets`, opcional) más un índice por cada clave foránea sin cobertura quedan **pendientes de aprobación del dueño**: no se aplicó ninguna migración. Se usan los nombres por defecto de Prisma (`<tabla>_<columnas>_idx`) y solo índices que Prisma sabe expresar, para poder reflejarlos con `@@index` en `schema.prisma` en el mismo cambio y no generar deriva. Con tablas tan chicas un `CREATE INDEX` normal dentro de la migración es suficiente; con tablas grandes conviene `CREATE INDEX CONCURRENTLY` fuera de la transacción. El índice único de `participant_token` es el mismo de la sección de splits (un solo token por participante, hoy 36 filas con 36 tokens distintos) y acelera `GET /qr/split-participants/:token`.
+
+```sql
+CREATE INDEX IF NOT EXISTS orders_branch_id_created_at_status_idx ON orders (branch_id, created_at, status);
+CREATE INDEX IF NOT EXISTS payments_bill_id_status_paid_at_idx ON payments (bill_id, status, paid_at);
+CREATE INDEX IF NOT EXISTS payment_attempts_bill_id_created_at_idx ON payment_attempts (bill_id, created_at);
+CREATE INDEX IF NOT EXISTS tax_documents_branch_id_created_at_idx ON tax_documents (branch_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS station_ticket_items_order_item_id_idx ON station_ticket_items (order_item_id);
+CREATE INDEX IF NOT EXISTS station_tickets_preparation_station_id_idx ON station_tickets (preparation_station_id);
+CREATE INDEX IF NOT EXISTS table_sessions_assigned_staff_user_id_idx ON table_sessions (assigned_staff_user_id);
+CREATE INDEX IF NOT EXISTS table_sessions_opened_by_staff_user_id_idx ON table_sessions (opened_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS table_sessions_closed_by_staff_user_id_idx ON table_sessions (closed_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS tables_zone_id_idx ON tables (zone_id);
+CREATE INDEX IF NOT EXISTS staff_user_zones_zone_id_idx ON staff_user_zones (zone_id);
+CREATE INDEX IF NOT EXISTS order_items_menu_item_id_idx ON order_items (menu_item_id);
+CREATE INDEX IF NOT EXISTS orders_created_by_staff_user_id_idx ON orders (created_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS tax_documents_reference_document_id_idx ON tax_documents (reference_document_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_applied_by_staff_user_id_idx ON bill_discounts (applied_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_approved_by_staff_user_id_idx ON bill_discounts (approved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_voided_by_staff_user_id_idx ON bill_discounts (voided_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS bill_discounts_restaurant_id_idx ON bill_discounts (restaurant_id);
+CREATE INDEX IF NOT EXISTS bills_resolved_by_staff_user_id_idx ON bills (resolved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_movements_staff_user_id_idx ON cash_movements (staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_sessions_closed_by_staff_user_id_idx ON cash_sessions (closed_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS cash_sessions_restaurant_id_idx ON cash_sessions (restaurant_id);
+CREATE INDEX IF NOT EXISTS menu_categories_parent_id_idx ON menu_categories (parent_id);
+CREATE INDEX IF NOT EXISTS order_item_modifiers_modifier_option_id_idx ON order_item_modifiers (modifier_option_id);
+CREATE INDEX IF NOT EXISTS payment_attempts_restaurant_payment_account_id_idx ON payment_attempts (restaurant_payment_account_id);
+CREATE INDEX IF NOT EXISTS payment_oauth_states_created_by_staff_user_id_idx ON payment_oauth_states (created_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS payment_oauth_states_restaurant_id_idx ON payment_oauth_states (restaurant_id);
+CREATE INDEX IF NOT EXISTS print_jobs_reprint_of_id_idx ON print_jobs (reprint_of_id);
+CREATE INDEX IF NOT EXISTS refunds_approved_by_staff_user_id_idx ON refunds (approved_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS refunds_requested_by_staff_user_id_idx ON refunds (requested_by_staff_user_id);
+CREATE INDEX IF NOT EXISTS refunds_restaurant_id_idx ON refunds (restaurant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS bill_split_participants_participant_token_key ON bill_split_participants (participant_token);
+```
 
 ### 4.8 Riesgo: rate limit compartido (no es velocidad, pero se manifiesta como lentitud y errores 429)
 
@@ -239,7 +278,7 @@ Reglas respetadas: sin comentarios en el código nuevo, sin tocar `menus`, `repo
 
 ### 5.4 Keep-alive HTTP (`src/main.ts`)
 
-`keepAliveTimeout = 65000` y `headersTimeout = 66000` en el servidor HTTP, por encima del tiempo de inactividad de los proxies. No se agregó compresión (ya la hace el borde de Render).
+`keepAliveTimeout = 65000` y `headersTimeout = 66000` en el servidor HTTP, por encima del tiempo de inactividad de los proxies. La compresión gzip de JSON se agregó después como middleware propio (sección 4.6).
 
 ### 5.5 Gancho de invalidación en dos servicios fuera de `src/common`
 
@@ -286,7 +325,7 @@ Orden sugerido: 6.1 completo, luego A cuando haya presupuesto, sin pasar por B.
 1. No añadir Redis "para ir más rápido": con la base a 2 a 5 ms no baja nada y agrega un servicio y fallos nuevos.
 2. No comprar réplicas de lectura ni subir el cómputo de la base: las tablas tienen ~60 filas.
 3. No mover solo el backend a otra región sin mover la base (cada consulta pasaría a costar el RTT entre regiones).
-4. No agregar el middleware `compression`: Cloudflare ya entrega `br`.
+4. No instalar el paquete `compression`: el gzip de JSON ya vive en `response-headers.middleware.ts` (sección 4.6) y Cloudflare entrega `br` por delante.
 5. No subir `max` del pool ni tocar el modo del pooler: no reducen el RTT y la base permite solo 60 conexiones.
 6. No cachear datos mutables sin invalidación explícita; no cachear respuestas autenticadas en el borde.
 7. No optimizar SQL ni crear índices para la latencia actual (el cómputo en la base es despreciable); los índices de 4.7 son para cuando crezca el volumen.
@@ -314,6 +353,8 @@ Todo lo siguiente quedó **sin tocar** porque otros agentes trabajan en `menus`,
 | `application/report-scope.service.ts` (`resolve` y `resolveAccess`, líneas ~76 y ~118) y `infrastructure/reports.prisma.repository.ts` `findBranchTimezone` (~243) | Antes de la consulta del reporte hay 4 viajes en serie: `ensureAccess` (2, ahora 0 con caché), `branch.findUnique` y luego `restaurant` para la zona horaria. Ese es el 80 % del tiempo de `sales-by-hierarchy` (5 consultas, solo 1 es el reporte) | Una sola consulta `branch.findUnique({ select: { restaurantId, restaurant: { select: { timezone } } } })` (join) o `$queryRaw`; ahorra 1 viaje y deja el costo del reporte en 1 a 2 viajes |
 | `reports.prisma.repository.ts` `$queryRaw` de `sales-by-order` (~260 y ~305) | `COUNT(*) FROM (SELECT ... CROSS JOIN LATERAL (SELECT MAX(lp.paid_at) FROM payments lp ...))`: subconsultas correlacionadas por cuenta; hoy instantáneas (62 cuentas) pero escalan con el número de cuentas | Índice `payments (bill_id, status, paid_at)` (sección 4.7) y, si se vuelve lento, materializar `closed_at` efectivo en `bills` |
 | Páginas de 27 a 31 KB (`sales-by-order`, `payments`) | Respuesta JSON grande por defecto | Límite por defecto más bajo (`limit`) y, para cierres, preferir `format=csv` en streaming (ya existe) |
+
+**Estado (2026-12-03):** la zona horaria de la sucursal ya sale de una sola consulta (join de `branches` con `restaurants`, gracias a `relationJoins`) y además se guarda 5 minutos en la caché (`BranchTimezoneService`, clave `branch-timezone:<branchId>`); `UpdateRestaurantService` la invalida al cambiar `timezone`. Medido en QA: `sales-by-method` pasó de 2 consultas y 460 ms a 1 consulta y 290 ms; `summary-kpis` de 453 ms a 249 ms.
 
 ### 7.3 `src/modules/kitchen`
 

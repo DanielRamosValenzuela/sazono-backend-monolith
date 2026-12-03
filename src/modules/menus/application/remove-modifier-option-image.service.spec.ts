@@ -68,6 +68,11 @@ describe('RemoveModifierOptionImageService', () => {
   });
 
   it('nulls the column and removes the stored object', async () => {
+    findUniqueMock.mockResolvedValue({
+      ...optionRow,
+      imageUrl:
+        'https://cdn/storage/v1/object/public/menu-media/modifier-options/option-1/primary?v=1',
+    });
     updateMock.mockResolvedValue(updatedRow(null));
 
     const result = await service.execute(authUser, 'option-1');

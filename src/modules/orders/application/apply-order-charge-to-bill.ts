@@ -5,7 +5,7 @@ import {
   Prisma,
   TableSessionStatus,
 } from '@prisma/client';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
 import { refreshBillDiscounts } from '../../billing/application/refresh-bill-discounts';
 import { computeDiscounts } from '../../billing/domain/discount-policy';
 import { computeBillTotals } from '../../billing/domain/tax-policy';
@@ -17,24 +17,12 @@ export type OrderChargeItem = {
   quantity: number;
 };
 
-type BillSnapshot = {
-  id: string;
-  tableSessionId: string;
-  subtotalAmount: Prisma.Decimal;
-  tipAmount: Prisma.Decimal;
-  totalAmount: Prisma.Decimal;
-  remainingAmount: Prisma.Decimal;
-};
 export async function applyOrderChargeToBill(
   tx: Prisma.TransactionClient,
-  billSnapshot: BillSnapshot,
+  billId: string,
   orderItems: OrderChargeItem[],
 ): Promise<void> {
-  await lockBill(tx, billSnapshot.id);
-
-  const bill = await tx.bill.findUniqueOrThrow({
-    where: { id: billSnapshot.id },
-  });
+  const bill = await lockAndReadBill(tx, billId);
 
   await tx.billItem.createMany({
     data: orderItems.map((item) => ({
@@ -54,7 +42,9 @@ export async function applyOrderChargeToBill(
 
   const paidAmount = bill.totalAmount.sub(bill.remainingAmount);
   const subtotalAmount = bill.subtotalAmount.add(chargeAmount);
-  const discountAmount = await refreshBillDiscounts(tx, bill.id);
+  const discountAmount = bill.hasActiveDiscounts
+    ? await refreshBillDiscounts(tx, bill.id)
+    : new Prisma.Decimal(0);
   const { taxAmount, totalAmount } = computeBillTotals(
     subtotalAmount,
     bill.tipAmount,

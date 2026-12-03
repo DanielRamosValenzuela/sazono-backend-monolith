@@ -19,6 +19,7 @@ export type PrintWorkerRunResult = {
 
 const SERVER_CLAIMER = 'server';
 const MAX_CONCURRENT_PRINTERS = 4;
+const SERVER_PRINTERS_CACHE_MS = 15_000;
 
 type ClaimedItem = Awaited<ReturnType<PrintQueueService['claim']>>[number];
 
@@ -26,6 +27,7 @@ type ClaimedItem = Awaited<ReturnType<PrintQueueService['claim']>>[number];
 export class PrintWorkerService {
   private readonly logger = new Logger(PrintWorkerService.name);
   private readonly transports: Map<PrinterTransport, PrintTransport>;
+  private serverPrinters: { checkedAt: number; present: boolean } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,6 +46,25 @@ export class PrintWorkerService {
     return this.config.tcpEnabled
       ? [PrinterTransport.SIMULATED, PrinterTransport.TCP]
       : [PrinterTransport.SIMULATED];
+  }
+
+  async hasServerPrinters(): Promise<boolean> {
+    const now = Date.now();
+
+    if (
+      this.serverPrinters &&
+      now - this.serverPrinters.checkedAt < SERVER_PRINTERS_CACHE_MS
+    ) {
+      return this.serverPrinters.present;
+    }
+
+    const count = await this.prisma.printer.count({
+      where: { active: true, transport: { in: this.serverTransports() } },
+    });
+
+    this.serverPrinters = { checkedAt: now, present: count > 0 };
+
+    return this.serverPrinters.present;
   }
 
   async runOnce(): Promise<PrintWorkerRunResult> {

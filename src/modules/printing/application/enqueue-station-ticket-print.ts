@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Prisma, Printer, PrismaClient } from '@prisma/client';
 import { PrintJobKind } from '@prisma/client';
 import {
@@ -11,7 +12,8 @@ import {
   type StationTicketSnapshot,
 } from '../domain/receipt-builder';
 import { formatModifierLines } from '../../orders/domain/modifier-lines';
-import { runIsolated } from './isolated';
+
+const logger = new Logger('PrintingHooks');
 
 const TICKET_INCLUDE = {
   preparationStation: true,
@@ -28,7 +30,7 @@ const TICKET_INCLUDE = {
     },
   },
   stationTicketItems: {
-    orderBy: [{ createdAt: 'asc' as const }],
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
     include: {
       orderItem: {
         include: {
@@ -202,35 +204,45 @@ export async function enqueueStationTicketPrintsUnsafe(
     );
   }
 
-  const numbers = await Promise.all(
-    tickets.map(async (ticket) => {
-      const printCode = codes.get(ticket.preparationStationId);
+  const numbers: {
+    ticket: LoadedStationTicket;
+    displayNumber: string | null;
+    dateKey: string | null;
+  }[] = [];
 
-      if (ticket.displayNumber || !printCode) {
-        return { ticket, displayNumber: ticket.displayNumber, dateKey: null };
-      }
+  for (const ticket of tickets) {
+    const printCode = codes.get(ticket.preparationStationId);
 
-      const startHour =
-        ticket.branch.settings?.businessDayStartHour ??
-        DEFAULT_BUSINESS_DAY_START_HOUR;
-      const dateKey = businessDateKey(
-        ticket.sentAt ?? ticket.createdAt,
-        ticketTimezone(ticket),
-        startHour,
-      );
-      const seq = await allocateTicketSeq(
-        tx,
-        ticket.preparationStationId,
-        dateKey,
-      );
-
-      return {
+    if (ticket.displayNumber || !printCode) {
+      numbers.push({
         ticket,
-        displayNumber: formatDisplayNumber(printCode, seq),
-        dateKey,
-      };
-    }),
-  );
+        displayNumber: ticket.displayNumber,
+        dateKey: null,
+      });
+      continue;
+    }
+
+    const startHour =
+      ticket.branch.settings?.businessDayStartHour ??
+      DEFAULT_BUSINESS_DAY_START_HOUR;
+    const dateKey = businessDateKey(
+      ticket.sentAt ?? ticket.createdAt,
+      ticketTimezone(ticket),
+      startHour,
+    );
+    const seq = await allocateTicketSeq(
+      tx,
+      ticket.preparationStationId,
+      dateKey,
+    );
+
+    numbers.push({
+      ticket,
+      displayNumber: formatDisplayNumber(printCode, seq),
+      dateKey,
+    });
+  }
+
   const jobs: Prisma.PrintJobCreateManyInput[] = [];
 
   for (const { ticket, displayNumber, dateKey } of numbers) {
@@ -278,17 +290,23 @@ export function enqueueStationTicketPrintUnsafe(
   return enqueueStationTicketPrintsUnsafe(tx, [stationTicketId]);
 }
 
-export async function enqueueStationTicketPrints(
-  tx: Prisma.TransactionClient,
-  stationTicketIds: Array<string | null | undefined>,
+export async function enqueueStationTicketPrintsAfterCommit(
+  client: Pick<PrismaClient, '$transaction'>,
+  stationTicketIds: string[],
 ): Promise<void> {
-  const ids = stationTicketIds.filter((id): id is string => Boolean(id));
-
-  if (ids.length === 0) {
+  if (stationTicketIds.length === 0) {
     return;
   }
 
-  await runIsolated(tx, 'Encolar comanda', () =>
-    enqueueStationTicketPrintsUnsafe(tx, ids),
-  );
+  try {
+    await client.$transaction((tx) =>
+      enqueueStationTicketPrintsUnsafe(tx, stationTicketIds),
+    );
+  } catch (error) {
+    logger.warn(
+      `Encolar comanda falló y se omitió sin afectar el pedido: ${
+        error instanceof Error ? error.message : 'error desconocido'
+      }`,
+    );
+  }
 }
