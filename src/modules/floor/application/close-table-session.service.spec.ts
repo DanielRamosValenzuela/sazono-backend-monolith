@@ -98,6 +98,9 @@ describe('CloseTableSessionService', () => {
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
     orderItem: { updateMany: jest.fn() },
+    $queryRaw: jest.fn((query: { values: unknown[] }) =>
+      Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
+    ),
   };
 
   let service: CloseTableSessionService;
@@ -423,5 +426,18 @@ describe('CloseTableSessionService', () => {
     expect(tx.order.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: OrderStatus.CANCELLED } }),
     );
+  });
+
+  it('answers 409 BILL_BUSY instead of waiting when an unpaid QR order is being paid right now', async () => {
+    tx.order.findMany.mockResolvedValue([
+      liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+    ]);
+    tx.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(closeAs(Role.WAITER)).rejects.toMatchObject({
+      response: { code: 'BILL_BUSY' },
+    });
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+    expect(tx.tableSession.update).not.toHaveBeenCalled();
   });
 });

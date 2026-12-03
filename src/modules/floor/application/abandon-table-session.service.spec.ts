@@ -66,6 +66,9 @@ describe('AbandonTableSessionService', () => {
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
     orderItem: { updateMany: jest.fn() },
+    $queryRaw: jest.fn((query: { values: unknown[] }) =>
+      Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
+    ),
     stationTicket: { updateMany: jest.fn() },
     stationTicketItem: { updateMany: jest.fn() },
   };

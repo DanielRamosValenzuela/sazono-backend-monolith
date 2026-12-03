@@ -1,9 +1,11 @@
+import { ConflictException } from '@nestjs/common';
 import {
   OrderItemStatus,
   OrderStatus,
   type PaymentPolicy,
-  type Prisma,
+  Prisma,
 } from '@prisma/client';
+import { BILL_BUSY_CODE } from '../../billing/application/map-bill-lock-conflict';
 import { cancelOrderInTx } from '../../orders/application/cancel-order-in-tx';
 import {
   PRE_PRODUCTION_ORDER_STATUSES,
@@ -76,6 +78,18 @@ export async function settleLiveSessionOrders(
     .map((order) => order.id);
 
   if (unpaidIds.length > 0) {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`SELECT id FROM orders WHERE id = ANY(${unpaidIds}::uuid[]) FOR UPDATE SKIP LOCKED`,
+    );
+
+    if (locked.length < unpaidIds.length) {
+      throw new ConflictException({
+        message:
+          'Hay un pago en curso sobre esta mesa. Espera unos segundos e intenta de nuevo.',
+        code: BILL_BUSY_CODE,
+      });
+    }
+
     await tx.order.updateMany({
       where: {
         id: { in: unpaidIds },
