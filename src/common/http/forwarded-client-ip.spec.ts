@@ -1,4 +1,6 @@
+import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import request from 'supertest';
 import {
   forwardedClientIpMiddleware,
   resolveForwardedClientIp,
@@ -24,6 +26,15 @@ describe('resolveForwardedClientIp', () => {
     expect(
       resolveForwardedClientIp(headers(' 203.0.113.7 ', secret), secret),
     ).toBe('203.0.113.7');
+  });
+
+  it('accepts loopback and ipv4-mapped notations', () => {
+    expect(resolveForwardedClientIp(headers('::1', secret), secret)).toBe(
+      '::1',
+    );
+    expect(
+      resolveForwardedClientIp(headers('::ffff:203.0.113.7', secret), secret),
+    ).toBe('::ffff:203.0.113.7');
   });
 
   it('reads the first value of array headers', () => {
@@ -115,5 +126,35 @@ describe('forwardedClientIpMiddleware', () => {
     const { req } = run(undefined, undefined);
 
     expect(req.ip).toBe('10.0.0.1');
+  });
+});
+
+describe('forwardedClientIpMiddleware on a real express app', () => {
+  const app = express();
+
+  app.use(forwardedClientIpMiddleware(secret));
+  app.get('/ip', (req, res) => {
+    res.json({
+      ip: req.ip,
+      leakedSecret: req.headers['x-sazono-proxy-secret'],
+    });
+  });
+
+  it('exposes the verified client ip through req.ip', async () => {
+    const response = await request(app)
+      .get('/ip')
+      .set('X-Sazono-Client-Ip', '203.0.113.7')
+      .set('X-Sazono-Proxy-Secret', secret);
+
+    expect(response.body).toEqual({ ip: '203.0.113.7' });
+  });
+
+  it('keeps the socket address when the secret is wrong', async () => {
+    const response = await request(app)
+      .get('/ip')
+      .set('X-Sazono-Client-Ip', '203.0.113.7')
+      .set('X-Sazono-Proxy-Secret', 'wrong');
+
+    expect((response.body as { ip: string }).ip).not.toBe('203.0.113.7');
   });
 });
