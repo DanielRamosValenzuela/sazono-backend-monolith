@@ -20,7 +20,7 @@ describe('ListAuditLogsService', () => {
   const branchId = 'branch-1';
 
   const row = (index: number, actorStaffUserId: string | null = 'staff-1') => ({
-    id: `log-${index}`,
+    id: `00000000-0000-4000-8000-00000000000${index}`,
     restaurantId: 'restaurant-1',
     branchId,
     actorStaffUserId,
@@ -99,7 +99,7 @@ describe('ListAuditLogsService', () => {
     expect(result.nextCursor).toBeNull();
     expect(result.items).toHaveLength(2);
     expect(result.items[0]).toEqual({
-      auditLogId: 'log-1',
+      auditLogId: '00000000-0000-4000-8000-000000000001',
       createdAt: '2026-11-30T12:00:59.000Z',
       action: 'ORDER_CANCELLED',
       entityType: 'Order',
@@ -122,8 +122,8 @@ describe('ListAuditLogsService', () => {
     const first = await service.execute(authUser, branchId, { limit: 2 });
 
     expect(first.items.map((item) => item.auditLogId)).toEqual([
-      'log-1',
-      'log-2',
+      '00000000-0000-4000-8000-000000000001',
+      '00000000-0000-4000-8000-000000000002',
     ]);
     expect(first.nextCursor).toEqual(expect.any(String));
 
@@ -141,7 +141,10 @@ describe('ListAuditLogsService', () => {
             {
               OR: [
                 { createdAt: { lt: row(2).createdAt } },
-                { createdAt: row(2).createdAt, id: { lt: 'log-2' } },
+                {
+                  createdAt: row(2).createdAt,
+                  id: { lt: '00000000-0000-4000-8000-000000000002' },
+                },
               ],
             },
           ],
@@ -154,5 +157,13 @@ describe('ListAuditLogsService', () => {
     await expect(
       service.execute(authUser, branchId, { cursor: 'not-a-cursor' }),
     ).rejects.toBeInstanceOf(BadRequestException);
+
+    const forged = Buffer.from('2026-12-01T00:00:00.000Z|abc').toString(
+      'base64url',
+    );
+    await expect(
+      service.execute(authUser, branchId, { cursor: forged }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(auditLogFindManyMock).not.toHaveBeenCalled();
   });
 });

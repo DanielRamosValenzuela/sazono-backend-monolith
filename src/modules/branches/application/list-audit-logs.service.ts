@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -24,7 +25,7 @@ function decodeCursor(cursor: string): CursorPosition {
     .split('|');
   const createdAt = new Date(createdAtRaw ?? '');
 
-  if (Number.isNaN(createdAt.getTime()) || !id) {
+  if (Number.isNaN(createdAt.getTime()) || !id || !isUUID(id)) {
     throw new BadRequestException('El cursor indicado no es válido.');
   }
 
