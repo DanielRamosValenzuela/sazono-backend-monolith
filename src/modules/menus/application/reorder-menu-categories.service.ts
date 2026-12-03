@@ -3,7 +3,7 @@
   ConflictException,
   Injectable,
 } from '@nestjs/common';
-import { Role, MenuStatus } from '@prisma/client';
+import { MenuStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -22,6 +22,7 @@ export class ReorderMenuCategoriesService {
     dto: ReorderMenuCategoriesDto,
   ): Promise<{ reorderedCount: number }> {
     const menu = await this.prisma.menu.findUnique({
+      relationLoadStrategy: 'join',
       where: {
         id: menuId,
       },
@@ -60,18 +61,13 @@ export class ReorderMenuCategoriesService {
       );
     }
 
-    await this.prisma.$transaction(
-      dto.orderedCategoryIds.map((categoryId, index) =>
-        this.prisma.menuCategory.update({
-          where: {
-            id: categoryId,
-          },
-          data: {
-            sortOrder: index,
-          },
-        }),
-      ),
-    );
+    await this.prisma.$executeRaw(Prisma.sql`
+      UPDATE menu_categories AS category
+      SET sort_order = (ordered.position - 1)::int, updated_at = now()
+      FROM unnest(${dto.orderedCategoryIds}::uuid[]) WITH ORDINALITY AS ordered(id, position)
+      WHERE category.id = ordered.id
+        AND category.menu_id = ${menuId}::uuid
+    `);
 
     return { reorderedCount: dto.orderedCategoryIds.length };
   }
