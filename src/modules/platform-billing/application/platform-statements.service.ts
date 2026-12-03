@@ -379,13 +379,13 @@ export class PlatformStatementsService {
 
     if (!stored) {
       throw new NotFoundException(
-        'No existe un estado de cuenta emitido para ese periodo.',
+        'No existe un estado de cuenta emitido para ese período.',
       );
     }
 
     if (!ALLOWED_TRANSITIONS[stored.status].includes(status)) {
       throw new BadRequestException(
-        `Transicion no permitida: ${stored.status} -> ${status}.`,
+        `Transición no permitida: ${stored.status} -> ${status}.`,
       );
     }
 
@@ -465,7 +465,7 @@ export class PlatformStatementsService {
 
     if (!stored) {
       throw new NotFoundException(
-        'No existe un estado de cuenta emitido para ese periodo.',
+        'No existe un estado de cuenta emitido para ese período.',
       );
     }
 
@@ -569,7 +569,7 @@ export class PlatformStatementsService {
 
   private assertPeriod(period: string): void {
     if (!isPeriod(period)) {
-      throw new BadRequestException('El periodo debe tener formato YYYY-MM.');
+      throw new BadRequestException('El período debe tener formato YYYY-MM.');
     }
 
     if (period > this.currentPeriod()) {
@@ -580,7 +580,7 @@ export class PlatformStatementsService {
   private assertClosed(period: string): void {
     if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
       throw new BadRequestException(
-        'El mes aun no termina; solo se pueden finalizar meses cerrados.',
+        'El mes aún no termina; solo se pueden finalizar meses cerrados.',
       );
     }
   }
