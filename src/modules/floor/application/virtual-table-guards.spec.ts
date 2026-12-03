@@ -84,11 +84,9 @@ describe('virtual (counter) table guards', () => {
       branchId: 'branch-1',
     });
     await expect(
-      new AssignTableSessionService(
-        prisma,
-        access,
-        { record: jest.fn() } as unknown as AuditService,
-      ).execute(authUser, 's1', {}),
+      new AssignTableSessionService(prisma, access, {
+        record: jest.fn(),
+      } as unknown as AuditService).execute(authUser, 's1', {}),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
