@@ -203,28 +203,22 @@ Terminado y verificado en esta fase:
   conciliacion.
 - El lado frontend de prepago de pedido QR y pago de cuenta abierta
   (selector de pasarela, form-POST, pagina de retorno) — ver doc frontend
-  19. **El de split bill queda afuera, ver el gap siguiente.**
+  19. El de split bill se resolvio despues (2026-10-06), ver abajo.
 
 Lo que queda para una fase siguiente (fuera del alcance de esta):
 
 - Reembolsos/anulaciones sobre pagos Transbank ya aprobados.
 - `application_fee`/comision de plataforma sobre cobros Transbank (mismo gap
   que Mercado Pago, ver doc 21).
-- **Split bill no soporta Transbank de punta a punta.** El endpoint de cobro
-  (`POST split-participants/:token/pay/redirect`) existe y funciona igual
-  que los otros dos, pero `GET /qr/split-participants/:token`
-  (`GetBillSplitParticipantService`) hardcodea `provider: MERCADO_PAGO` al
-  resolver la pasarela del participante (usa
-  `RestaurantPaymentAccountRepository.findByRestaurant()`, que filtra
-  siempre por Mercado Pago, en vez de `findConnectedByRestaurant()` +
-  `PaymentGatewayRegistry` como hace `GetQrPaymentConfigService` para los
-  otros dos flujos) — un restaurante solo-Transbank ve
-  `gatewayConnected: false` en ese endpoint aunque el cobro si funcionaria.
-  Y el frontend (`split-payment.tsx`) no tiene ningun camino de codigo hacia
-  ese endpoint de cobro, a diferencia de `payment-sheet.tsx`/
-  `bill-pay-sheet.tsx`. Detalle completo en
-  `src/modules/payments/README.md` (seccion "Transbank Webpay Plus Mall") y
-  en `docs/24-pagos-vision-general.md` (matriz de capacidad).
+- ~~Split bill no soporta Transbank de punta a punta~~: resuelto el
+  2026-10-06. `GET /qr/split-participants/:token`
+  (`GetBillSplitParticipantService`) ya no resuelve un solo proveedor: arma
+  `options[]` con todas las cuentas `CONNECTED` del restaurante
+  (`buildPaymentOptions` + `PaymentGatewayRegistry`, igual que
+  `GetQrPaymentConfigService`) y el cobro con redireccion es
+  `POST split-participants/:token/pay/redirect`. Ver
+  `docs/13-payments-split-and-resolution.md` y la matriz de capacidad de
+  `docs/24-pagos-vision-general.md`.
 
 ## Como probar en vivo (ambiente de integracion real)
 

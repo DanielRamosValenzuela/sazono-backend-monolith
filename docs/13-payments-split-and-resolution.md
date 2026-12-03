@@ -18,8 +18,9 @@ Este slice cierra los flujos operativos finales del MVP backend:
 
 ### QR publico
 
-- `GET /api/v1/qr/split-participants/:participantToken`
-- `POST /api/v1/qr/split-participants/:participantToken/pay`
+- `GET /api/v1/qr/split-participants/:participantToken`: detalle y contexto de la parte (ver "Detalle del participante")
+- `POST /api/v1/qr/split-participants/:participantToken/pay`: cobro con pasarela embebida (Mercado Pago)
+- `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: cobro con pasarela de redireccion (Transbank)
 
 ## Endpoints orders (staff)
 
@@ -41,6 +42,28 @@ Este slice cierra los flujos operativos finales del MVP backend:
 - cada participante recibe un `participantToken` para pagar su parte desde QR
 - el pago del participante liquida su parte asignada restante mas propina opcional
 - el split y sus participantes avanzan a `PARTIALLY_PAID` o `PAID` segun corresponda
+
+### Detalle del participante (`GET /api/v1/qr/split-participants/:participantToken`)
+
+Endpoint publico, sin JWT: el `participantToken` que entrega el personal en el enlace `/split/<token>` identifica la parte. Un token inexistente responde 404 (`El participante del split indicado no existe.`). La respuesta (`BillSplitParticipantDetailResponseDto`) trae todo lo que necesita la pagina publica de pago, sin otra llamada:
+
+| Campo | Descripcion |
+| --- | --- |
+| `participantId`, `displayName` | Id del participante y su nombre (`string \| null`) |
+| `allocatedAmount`, `paidAmount`, `status` | Su parte, lo que ya pago (strings) y su estado (`PENDING`, `PARTIALLY_PAID`, `PAID`, `FAILED`, `CANCELLED`) |
+| `currency` | Moneda del restaurante (por ejemplo `CLP`) |
+| `restaurantName`, `branchName` | Nombre del restaurante y de la sucursal |
+| `tableLabel` | Codigo de la mesa (por ejemplo `M01`); `null` cuando la cuenta es de una mesa virtual de mostrador |
+| `billStatus` | Estado de la cuenta (`BillStatus`) |
+| `billTotal` | Total de la cuenta que se esta dividiendo |
+| `groupPaidAmount` | Lo ya pagado de la cuenta completa: `billTotal` menos el saldo, nunca menor que 0 |
+| `payableAmount` | Lo que puede pagar ahora (ver abajo) |
+| `outOfSync` | `true` si la cuenta cambio despues de dividirla (ver abajo) |
+| `options[]` | Pasarelas disponibles para pagar (ver abajo) |
+
+- `payableAmount` es `min(parte pendiente, saldo de la cuenta)`. La parte pendiente es `allocatedAmount - paidAmount` (nunca menor que 0) solo si el participante esta en `PENDING`, `PARTIALLY_PAID` o `FAILED`; en `PAID` o `CANCELLED` es 0.
+- `outOfSync` es `true` cuando la parte pendiente supera el saldo real de la cuenta (la cuenta cambio despues de dividirla). El pago se rechaza con 409 `SPLIT_OUT_OF_SYNC` (trae `remainingAmount`) y hay que pedir un enlace nuevo al personal.
+- `options[]` son las cuentas de pasarela `CONNECTED` del restaurante, ordenadas por `displayPriority` descendente, luego `connectedAt` y `id`. Cada opcion trae `provider`, `checkoutMode` (`embedded` o `redirect`), `publicKey` (solo en las embebidas), `environment` e `isPreferred` (la primera de la lista). Una pasarela embebida sin llave publica se omite. Si no queda ninguna, el arreglo va vacio y solo se puede pagar con el personal. Tiene la misma forma que `GET /qr/tables/:qrToken/payment-config` (se arma con `buildPaymentOptions`): una opcion `embedded` se cobra con `POST .../pay` y una `redirect`, con `POST .../pay/redirect`.
 
 ### Entrega
 
@@ -71,13 +94,12 @@ agregado para esto). Abandono tiene su propio dialog con motivo obligatorio
 (`widgets/floor-console/ui/abandon-session-dialog.tsx`). Ver doc frontend 07
 para el detalle.
 
-**Gap conocido: el pago de participante solo ofrece Mercado Pago, nunca
-Transbank**, aunque el endpoint de cobro con redireccion
-(`POST split-participants/:token/pay/redirect`) ya existe y funciona igual
-que en los otros dos flujos de pago QR. El detalle completo (causa exacta en
-el backend, estado del frontend, y por que no es solo un problema de docs)
-esta en `src/modules/payments/README.md` (seccion "Transbank Webpay Plus
-Mall") y en `docs/24-pagos-vision-general.md` (matriz de capacidad).
+Pasarelas en el pago del participante: el detalle del participante lista en
+`options[]` todas las pasarelas conectadas (Mercado Pago embebido y
+Transbank por redireccion) y el cobro con redireccion es
+`POST split-participants/:token/pay/redirect`. El gap que describia este
+parrafo (el detalle resolvia solo Mercado Pago) esta resuelto en el backend;
+la matriz de capacidad esta en `docs/24-pagos-vision-general.md`.
 
 ## Definition of Done alcanzada
 
