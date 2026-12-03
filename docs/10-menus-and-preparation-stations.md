@@ -22,7 +22,7 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `PATCH /api/v1/menus/categories/:menuCategoryId` — edita `name`, `sortOrder` o `status` (`ACTIVE`/`HIDDEN`/`ARCHIVED`)
 - `PATCH /api/v1/menus/:menuId/categories/reorder` — reordena todas las categorias de la carta en una transaccion (body `{ orderedCategoryIds: [] }`, arreglo completo)
 - `POST /api/v1/menus/categories/:menuCategoryId/items`
-- `PATCH /api/v1/menus/items/:menuItemId` — edita cualquier campo editable de `CreateMenuItemDto` (nombre, descripcion, precio, sku, tipo, estacion, disponibilidad, `sortOrder`)
+- `PATCH /api/v1/menus/items/:menuItemId` — edita cualquier campo editable de `CreateMenuItemDto` (nombre, descripcion, precio, sku, tipo, estacion, disponibilidad, `dietaryTags`, `sortOrder`); acepta además `menuCategoryId` para mover el item a otra categoria de la misma carta DRAFT (sin `sortOrder` queda al final)
 - `PATCH /api/v1/menus/categories/:menuCategoryId/items/reorder` — reordena todos los items de la categoria en una transaccion (body `{ orderedItemIds: [] }`, arreglo completo)
 - `POST /api/v1/menus/items/:menuItemId/media` — multipart (`file`), sube/reemplaza la imagen principal del item en el bucket publico `menu-media` de Supabase Storage
 - `DELETE /api/v1/menus/items/:menuItemId/media` — quita la imagen principal
@@ -35,6 +35,13 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `POST /api/v1/menus/modifier-groups/:modifierGroupId/options`
 - `PATCH /api/v1/menus/modifier-options/:modifierOptionId`
 - `PUT /api/v1/menus/items/:menuItemId/modifier-groups` — reemplaza de una vez el conjunto completo de grupos de modificadores asignados a un item (delete+recreate en transaccion)
+- `DELETE /api/v1/menus/:menuId` — elimina una carta DRAFT (204, doc 29)
+- `DELETE /api/v1/menus/categories/:menuCategoryId?cascade=true|false` — elimina una categoria de una carta DRAFT (204)
+- `DELETE /api/v1/menus/items/:menuItemId` — elimina un item de una carta DRAFT (204)
+- `DELETE /api/v1/menus/modifier-groups/:modifierGroupId?detach=true|false` — elimina un grupo de modificadores con sus opciones (204)
+- `DELETE /api/v1/menus/modifier-options/:modifierOptionId` — elimina una opcion de modificador con sus sub-grupos (204)
+
+Los cinco `DELETE` y el detalle de sus conflictos estan en "Eliminacion de cartas, categorias, items, grupos y opciones".
 
 ## Modificadores de producto
 
@@ -52,6 +59,30 @@ Todos los servicios de escritura (`create-modifier-group`, `update-modifier-grou
 `menu-mapper.ts` expone `mapModifierGroup`, `mapModifierOption` y `mapMenuItemModifierGroups`. `MenuItemResponseDto` y `MenuItemSummaryResponseDto` ahora incluyen `modifierGroups: ModifierGroupResponseDto[]` — todo query que devuelve detalle de item (`get-menu-detail`, `get-published-menu-by-qr`, `publish-menu`, `update-menu-item`, subir/quitar imagen) incluye la relacion correspondiente.
 
 El consumo en el flujo de ordenes (calculo de precio, validacion de min/max/required, snapshot en `OrderItemModifier`) esta documentado en doc 11.
+
+## Etiquetas dietarias (`dietaryTags`)
+
+Cada item lleva una lista de etiquetas dietarias en `menu_items.dietary_tags` (`text[]`, por defecto `{}`; columna creada por la migracion del doc 56).
+
+- **Valores permitidos** (`DIETARY_TAGS`, `src/modules/menus/domain/dietary-tags.ts`): `GLUTEN`, `LACTOSE`, `NUTS`, `EGG`, `SEAFOOD`, `VEGETARIAN`, `VEGAN`, `SPICY`.
+- **Entrada**: `dietaryTags?: DietaryTag[]` en `CreateMenuItemDto` (`POST /menus/categories/:menuCategoryId/items`) y en `UpdateMenuItemDto` (`PATCH /menus/items/:menuItemId`). Debe ser un arreglo sin repetidos, de como maximo 8 valores, todos del conjunto de arriba; un valor desconocido, un repetido o mas de 8 responden 400 `VALIDATION_FAILED`. Al crear, sin el campo queda `[]`. Al editar, sin el campo no cambia y `[]` borra las etiquetas. Rigen las reglas de siempre de la edicion de items: rol `ADMIN` y carta en `DRAFT` (409 si no).
+- **Salida**: `dietaryTags: string[]` (siempre presente, `[]` si no hay) en la respuesta de crear y editar un item y de subir o quitar su imagen (`MenuItemResponseDto`), en los items del detalle de carta (`GET /menus/:menuId`, `GET /menus/published?branchId=` para staff y la respuesta de publicar) y en los items de la carta publica por QR (`GET /qr/tables/:qrToken/menu`, doc 11). `GET /menus` (la lista) solo trae conteos y no incluye items. Son codigos fijos: no se traducen con `?locale=` y la UI les pone la etiqueta.
+- **Duplicar una carta** (`POST /menus/:menuId/duplicate`, doc 29) copia las `dietaryTags` de cada item.
+- Los tickets de cocina y los items de las ordenes no las exponen.
+
+## Eliminacion de cartas, categorias, items, grupos y opciones
+
+Todas exigen rol `ADMIN` en la sucursal y responden 204 sin cuerpo. Un id inexistente responde 404 con el codigo `MENU_NOT_FOUND`, `MENU_CATEGORY_NOT_FOUND`, `MENU_ITEM_NOT_FOUND`, `MODIFIER_GROUP_NOT_FOUND` o `MODIFIER_OPTION_NOT_FOUND`. Las imagenes que quedan sin ninguna fila que las use se quitan del bucket `menu-media` (un fallo del storage no revierte el borrado).
+
+| Ruta | Regla |
+| --- | --- |
+| `DELETE /menus/:menuId` | Solo cartas `DRAFT` (409 en otro estado). Borra categorias, items, imagenes y traducciones en una transaccion y audita `MENU_DELETED`. Detalle en doc 29 |
+| `DELETE /menus/categories/:menuCategoryId` | Solo en una carta `DRAFT` (409). Con subcategorias responde 409 `CATEGORY_HAS_CHILDREN` (`childCount`): hay que eliminarlas o moverlas antes. Con items responde 409 `CATEGORY_HAS_ITEMS` (`itemCount`) salvo `?cascade=true`, que elimina la categoria junto con sus items y las traducciones de ambos |
+| `DELETE /menus/items/:menuItemId` | Solo en una carta `DRAFT` (409). Borra el item con su imagen, traducciones y vinculos a grupos de modificadores. Las ordenes ya hechas conservan su snapshot (`order_items.menu_item_id` queda en `NULL`) |
+| `DELETE /menus/modifier-groups/:modifierGroupId` | Borra el grupo con sus opciones y sub-grupos. Si esta asociado a items responde 409 `MODIFIER_GROUP_IN_USE` con `count`, `items` (hasta 5 nombres) e `inPublishedMenu`. Con `?detach=true` lo quita de los items de las cartas no publicadas y lo elimina; si algun item de la carta `PUBLISHED` lo usa, siempre responde 409 aunque venga `detach` (hay que quitarlo en una carta nueva y publicarla) |
+| `DELETE /menus/modifier-options/:modifierOptionId` | Borra la opcion con sus sub-grupos. Responde 409 `MODIFIER_OPTION_REQUIRED` si el grupo quedaria con menos opciones que su minimo (un grupo obligatorio exige al menos una) y el grupo raiz esta en la carta publicada: agrega otra opcion o marcala como agotada con `PATCH .../availability`. `order_item_modifiers.modifier_option_id` pasa a `NULL` en las ordenes ya hechas |
+
+Los parametros `cascade` y `detach` aceptan `true` o `false` (`DeleteMenuCategoryQueryDto`, `DeleteModifierGroupQueryDto`); cualquier otro valor responde 400. Los grupos anidados del doc 41 usan las mismas rutas: al eliminar una opcion se eliminan en cascada los sub-grupos que cuelgan de ella.
 
 ## Reglas activas
 
