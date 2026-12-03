@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -28,7 +32,10 @@ export class SetTableZoneService {
     });
 
     if (!table) {
-      throw new BadRequestException('La mesa indicada no existe.');
+      throw new NotFoundException({
+        message: 'La mesa indicada no existe.',
+        code: 'TABLE_NOT_FOUND',
+      });
     }
 
     if (table.isVirtual) {

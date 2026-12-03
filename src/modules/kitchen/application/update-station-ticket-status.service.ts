@@ -1,8 +1,8 @@
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
@@ -71,7 +71,10 @@ export class UpdateStationTicketStatusService {
     });
 
     if (!ticket) {
-      throw new BadRequestException('El ticket indicado no existe.');
+      throw new NotFoundException({
+        message: 'El ticket indicado no existe.',
+        code: 'STATION_TICKET_NOT_FOUND',
+      });
     }
 
     const context = await this.branchAccessService.ensureAccess(

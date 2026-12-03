@@ -1,7 +1,7 @@
 ﻿import {
-  BadRequestException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { PaymentMethod, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -46,7 +46,10 @@ export class PayBillService {
     });
 
     if (!bill) {
-      throw new BadRequestException('La cuenta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La cuenta indicada no existe.',
+        code: 'BILL_NOT_FOUND',
+      });
     }
 
     const context = await this.branchAccessService.ensureAccess(

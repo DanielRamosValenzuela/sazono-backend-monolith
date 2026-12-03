@@ -2,6 +2,7 @@
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   BillSplitMode,
@@ -72,7 +73,10 @@ export class CreateBillSplitService {
     });
 
     if (!bill) {
-      throw new BadRequestException('La cuenta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La cuenta indicada no existe.',
+        code: 'BILL_NOT_FOUND',
+      });
     }
 
     return bill;

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import {
   MenuCategoryStatus,
   MenuStatus,
@@ -301,7 +301,7 @@ describe('DuplicateMenuService', () => {
     findUniqueMock.mockResolvedValue(null);
 
     await expect(service.execute(authUser, 'nope', {})).rejects.toThrow(
-      BadRequestException,
+      NotFoundException,
     );
     expect(transactionMock).not.toHaveBeenCalled();
   });

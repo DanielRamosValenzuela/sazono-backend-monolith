@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -43,7 +43,10 @@ export class DuplicateMenuService {
     });
 
     if (!source) {
-      throw new BadRequestException('La carta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La carta indicada no existe.',
+        code: 'MENU_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, source.branchId, [

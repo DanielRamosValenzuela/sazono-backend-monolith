@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Injectable } from '@nestjs/common';
+﻿import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -23,7 +23,10 @@ export class ListBillPaymentsService {
     });
 
     if (!bill) {
-      throw new BadRequestException('La cuenta indicada no existe.');
+      throw new NotFoundException({
+        message: 'La cuenta indicada no existe.',
+        code: 'BILL_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, bill.branchId, [

@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -28,7 +32,10 @@ export class SetZoneStaffService {
     });
 
     if (!zone) {
-      throw new BadRequestException('La zona indicada no existe.');
+      throw new NotFoundException({
+        message: 'La zona indicada no existe.',
+        code: 'ZONE_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, zone.branchId, [

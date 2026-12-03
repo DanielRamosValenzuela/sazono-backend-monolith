@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Role, TableSessionStatus } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
@@ -267,7 +271,7 @@ describe('RenameCounterSessionService', () => {
     findUnique.mockResolvedValue({ id: 's1', isCounter: false });
     await expect(
       service.execute(authUser, 's1', { customerLabel: 'x' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rejects closed sessions', async () => {

@@ -1,7 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -32,7 +32,10 @@ export class UpdatePreparationStationService {
     });
 
     if (!station) {
-      throw new BadRequestException('La estacion indicada no existe.');
+      throw new NotFoundException({
+        message: 'La estación indicada no existe.',
+        code: 'PREPARATION_STATION_NOT_FOUND',
+      });
     }
 
     await this.branchAccessService.ensureAccess(authUser, station.branchId, [

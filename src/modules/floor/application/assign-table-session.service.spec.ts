@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   BranchRoleStatus,
   Role,
@@ -189,7 +193,7 @@ describe('AssignTableSessionService', () => {
 
     await expect(
       service.execute(authUser, 'session-1', {}),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rejects assignment on a session that is no longer active', async () => {
