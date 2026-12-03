@@ -1,6 +1,11 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import { isDraftRunDue } from '../infrastructure/platform-statements.scheduler';
 import { PlatformStatementsService } from './platform-statements.service';
 
@@ -15,6 +20,7 @@ const RESTAURANT = {
   createdAt: new Date('2019-01-01T00:00:00.000Z'),
   feeStatements: [],
 };
+const ADMIN_ID = '99999999-9999-4999-8999-999999999999';
 const BRANCH = { id: 'branch-1', name: 'Centro', restaurantId: RESTAURANT.id };
 
 function build(options: {
@@ -40,15 +46,25 @@ function build(options: {
         .mockResolvedValueOnce(options.stored ?? [])
         .mockResolvedValue(options.previous ?? []),
       findUnique: jest.fn(),
-      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: jest.fn(),
     },
     $queryRaw: queryRaw,
     $executeRaw: jest.fn().mockResolvedValue(1),
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
+    work(prisma),
+  );
+  const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
   return {
     prisma,
-    service: new PlatformStatementsService(prisma as unknown as PrismaService),
+    audit,
+    service: new PlatformStatementsService(
+      prisma as unknown as PrismaService,
+      audit as unknown as AuditService,
+    ),
   };
 }
 
@@ -203,7 +219,7 @@ describe('PlatformStatementsService', () => {
       })),
     );
 
-    const result = await service.finalize('2020-01');
+    const result = await service.finalize('2020-01', ADMIN_ID);
 
     expect(result).toEqual({
       period: '2020-01',
@@ -227,7 +243,7 @@ describe('PlatformStatementsService', () => {
       },
     ]);
 
-    const result = await service.finalize('2020-01');
+    const result = await service.finalize('2020-01', ADMIN_ID);
 
     expect(result).toEqual({
       period: '2020-01',
@@ -289,7 +305,7 @@ describe('PlatformStatementsService', () => {
     const next = new Date();
     const period = service.currentPeriod(next);
 
-    await expect(service.finalize(period)).rejects.toBeInstanceOf(
+    await expect(service.finalize(period, ADMIN_ID)).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
@@ -298,7 +314,7 @@ describe('PlatformStatementsService', () => {
     const { service, prisma } = build({});
     prisma.$executeRaw.mockResolvedValueOnce(0);
 
-    const result = await service.finalize('2020-01');
+    const result = await service.finalize('2020-01', ADMIN_ID);
 
     expect(result).toEqual({
       period: '2020-01',
@@ -377,7 +393,7 @@ describe('PlatformStatementsService', () => {
         .mockResolvedValueOnce([{ id: OTHER.id }]);
 
       const listed = await service.list('2020-01');
-      const finalized = await service.finalize('2020-01');
+      const finalized = await service.finalize('2020-01', ADMIN_ID);
 
       expect(listed.rows).toHaveLength(2);
       expect(finalized.finalized + finalized.alreadyFrozen).toBe(2);
@@ -392,7 +408,7 @@ describe('PlatformStatementsService', () => {
         ])
         .mockResolvedValueOnce([]);
 
-      const result = await service.finalize('2026-01');
+      const result = await service.finalize('2026-01', ADMIN_ID);
 
       expect(result).toEqual({
         period: '2026-01',
@@ -411,7 +427,7 @@ describe('PlatformStatementsService', () => {
         },
       ]);
 
-      const result = await service.finalize('2026-01');
+      const result = await service.finalize('2026-01', ADMIN_ID);
 
       expect(result.finalized).toBe(1);
     });
@@ -445,11 +461,12 @@ describe('PlatformStatementsService', () => {
   });
 
   describe('updateStatus', () => {
-    it('marks ISSUED as PAID', async () => {
-      const { service, prisma } = build({});
+    it('marks ISSUED as PAID with a status predicate and one audit row', async () => {
+      const { service, prisma, audit } = build({});
+      const paidAt = new Date('2026-12-02T10:00:00.000Z');
       prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
-      prisma.platformFeeStatement.update.mockResolvedValue(
-        stored({ status: 'PAID', paidAt: new Date() }),
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({ status: 'PAID', paidAt }),
       );
 
       const row = await service.updateStatus(
@@ -457,30 +474,103 @@ describe('PlatformStatementsService', () => {
         '2026-10',
         'PAID',
         undefined,
+        ADMIN_ID,
       );
 
       expect(row.status).toBe('PAID');
-      expect(prisma.platformFeeStatement.update).toHaveBeenCalled();
+      expect(prisma.platformFeeStatement.updateMany).toHaveBeenCalledWith({
+        where: { id: 'st-1', status: 'ISSUED' },
+        data: expect.objectContaining({ status: 'PAID' }),
+      });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({
+          restaurantId: RESTAURANT.id,
+          actorPlatformAdminId: ADMIN_ID,
+          actorStaffUserId: null,
+          action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+          entityType: 'PlatformFeeStatement',
+          entityId: 'st-1',
+          before: expect.objectContaining({ status: 'ISSUED', paidAt: null }),
+          after: expect.objectContaining({
+            status: 'PAID',
+            paidAt: paidAt.toISOString(),
+          }),
+        }),
+      );
     });
 
-    it('rejects invalid transitions', async () => {
-      const { service, prisma } = build({});
+    it('keeps the waive note in the audit before of a later void', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(
+        stored({ status: 'WAIVED', notes: 'Cortesía de lanzamiento' }),
+      );
+      prisma.platformFeeStatement.findUniqueOrThrow.mockResolvedValue(
+        stored({ status: 'VOID', notes: 'Emitido por error' }),
+      );
+
+      await service.updateStatus(
+        RESTAURANT.id,
+        '2026-10',
+        'VOID',
+        ' Emitido por error ',
+        ADMIN_ID,
+      );
+
+      expect(audit.record.mock.calls[0][1]).toMatchObject({
+        before: { status: 'WAIVED', notes: 'Cortesía de lanzamiento' },
+        after: { status: 'VOID', notes: 'Emitido por error' },
+        reason: 'Emitido por error',
+      });
+    });
+
+    it('answers 409 and records nothing when the statement changed meanwhile', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
+      prisma.platformFeeStatement.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'WAIVED',
+          'Cortesía',
+          ADMIN_ID,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(audit.record).not.toHaveBeenCalled();
+      expect(
+        prisma.platformFeeStatement.findUniqueOrThrow,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid transitions without auditing', async () => {
+      const { service, prisma, audit } = build({});
       prisma.platformFeeStatement.findUnique.mockResolvedValue(
         stored({ status: 'VOID' }),
       );
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'PAID', undefined),
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'PAID',
+          undefined,
+          ADMIN_ID,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
 
     it('requires notes to waive', async () => {
-      const { service, prisma } = build({});
+      const { service, prisma, audit } = build({});
       prisma.platformFeeStatement.findUnique.mockResolvedValue(stored({}));
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'WAIVED', ' '),
+        service.updateStatus(RESTAURANT.id, '2026-10', 'WAIVED', ' ', ADMIN_ID),
       ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
 
     it('404s when nothing was issued', async () => {
@@ -488,8 +578,58 @@ describe('PlatformStatementsService', () => {
       prisma.platformFeeStatement.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateStatus(RESTAURANT.id, '2026-10', 'PAID', undefined),
+        service.updateStatus(
+          RESTAURANT.id,
+          '2026-10',
+          'PAID',
+          undefined,
+          ADMIN_ID,
+        ),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('finalize audit', () => {
+    it('records one audit row with actor and counts when rows were issued', async () => {
+      const { service, audit } = build({});
+
+      await service.finalize('2020-01', ADMIN_ID);
+
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({
+          restaurantId: null,
+          actorPlatformAdminId: ADMIN_ID,
+          action: 'PLATFORM_STATEMENTS_FINALIZED',
+          entityType: 'PlatformFeeStatementPeriod',
+          entityId: '2020-01',
+          after: {
+            period: '2020-01',
+            finalized: 1,
+            alreadyFrozen: 0,
+            restaurantIds: [RESTAURANT.id],
+          },
+        }),
+      );
+    });
+
+    it('records nothing on an idempotent re-run', async () => {
+      const { service, prisma, audit } = build({});
+      prisma.$executeRaw.mockResolvedValueOnce(0);
+
+      await service.finalize('2020-01', ADMIN_ID);
+
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('records nothing when finalize is refused', async () => {
+      const { service, audit } = build({});
+
+      await expect(
+        service.finalize(service.currentPeriod(), ADMIN_ID),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(audit.record).not.toHaveBeenCalled();
     });
   });
 

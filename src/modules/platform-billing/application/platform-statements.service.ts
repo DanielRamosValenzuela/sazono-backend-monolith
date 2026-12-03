@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import {
   RestaurantStatus,
 } from '@prisma/client';
 import { Readable } from 'node:stream';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   DEFAULT_RESTAURANT_TIMEZONE,
@@ -224,7 +226,10 @@ function sumDecimals(values: Prisma.Decimal[]): Prisma.Decimal {
 
 @Injectable()
 export class PlatformStatementsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   currentPeriod(now = new Date()): string {
     return zonedDateKey(now, DEFAULT_RESTAURANT_TIMEZONE).slice(0, 7);
@@ -276,7 +281,10 @@ export class PlatformStatementsService {
     return { statement: live.row, ...breakdown };
   }
 
-  async finalize(period: string): Promise<FinalizeResponse> {
+  async finalize(
+    period: string,
+    actorPlatformAdminId: string,
+  ): Promise<FinalizeResponse> {
     this.assertPeriod(period);
 
     if (periodBounds(period, DEFAULT_RESTAURANT_TIMEZONE).end > new Date()) {
@@ -291,7 +299,7 @@ export class PlatformStatementsService {
       (restaurant) => !this.isFrozen(stored.get(restaurant.id)),
     );
     const live = await this.computeLive(pending, period);
-    let finalized = 0;
+    const issuedIds: string[] = [];
 
     for (const restaurant of pending) {
       const statement = live.get(restaurant.id) as LiveStatement;
@@ -300,16 +308,37 @@ export class PlatformStatementsService {
         period,
         statement,
       );
-      finalized += await this.upsertStatement(
+      const written = await this.upsertStatement(
         restaurant,
         period,
         statement,
         'ISSUED',
         breakdown,
       );
+
+      if (written > 0) {
+        issuedIds.push(restaurant.id);
+      }
     }
 
-    return { period, finalized, alreadyFrozen: restaurants.length - finalized };
+    const finalized = issuedIds.length;
+    const alreadyFrozen = restaurants.length - finalized;
+
+    if (finalized > 0) {
+      await this.audit.record(null, {
+        restaurantId: null,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENTS_FINALIZED',
+        entityType: 'PlatformFeeStatementPeriod',
+        entityId: period,
+        after: { period, finalized, alreadyFrozen, restaurantIds: issuedIds },
+      });
+    }
+
+    return { period, finalized, alreadyFrozen };
   }
 
   async createDrafts(period: string): Promise<number> {
@@ -336,6 +365,7 @@ export class PlatformStatementsService {
     period: string,
     status: PlatformFeeStatementStatus,
     notes: string | undefined,
+    actorPlatformAdminId: string,
   ): Promise<StatementRow> {
     this.assertPeriod(period);
     const restaurant = await this.requireRestaurant(restaurantId);
@@ -368,13 +398,50 @@ export class PlatformStatementsService {
       );
     }
 
-    const updated = await this.prisma.platformFeeStatement.update({
-      where: { id: stored.id },
-      data: {
-        status,
-        notes: trimmed || stored.notes,
-        paidAt: status === 'PAID' ? new Date() : stored.paidAt,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.platformFeeStatement.updateMany({
+        where: { id: stored.id, status: stored.status },
+        data: {
+          status,
+          notes: trimmed || stored.notes,
+          paidAt: status === 'PAID' ? new Date() : stored.paidAt,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException(
+          'El estado de cuenta cambió mientras lo editabas. Recarga e inténtalo de nuevo.',
+        );
+      }
+
+      const row = await tx.platformFeeStatement.findUniqueOrThrow({
+        where: { id: stored.id },
+      });
+      await this.audit.record(tx, {
+        restaurantId,
+        branchId: null,
+        actorStaffUserId: null,
+        actorPlatformAdminId,
+        actorRole: null,
+        action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+        entityType: 'PlatformFeeStatement',
+        entityId: stored.id,
+        before: {
+          period,
+          status: stored.status,
+          notes: stored.notes,
+          paidAt: stored.paidAt?.toISOString() ?? null,
+        },
+        after: {
+          period,
+          status: row.status,
+          notes: row.notes,
+          paidAt: row.paidAt?.toISOString() ?? null,
+        },
+        reason: trimmed ?? null,
+      });
+
+      return row;
     });
 
     return this.rowFromStored(restaurant, period, updated);
