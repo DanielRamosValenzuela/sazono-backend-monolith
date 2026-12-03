@@ -2,14 +2,20 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   BranchRoleStatus,
   Prisma,
+  RestaurantStatus,
   Role,
   StaffUserStatus,
 } from '@prisma/client';
-import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  BranchAccessService,
+  RESTAURANT_INACTIVE_CODE,
+  RESTAURANT_INACTIVE_MESSAGE,
+} from '../../../common/branch-access/branch-access.service';
 import {
   isOwnerOfAllBranches,
   RESTAURANT_OWNER_REQUIRED_CODE,
@@ -84,12 +90,21 @@ export class CreateBranchService {
     ).size;
 
     const branch = await this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<{ branch_quota: number }[]>(
-        Prisma.sql`SELECT branch_quota FROM restaurants WHERE id = ${staffUser.restaurantId}::uuid FOR NO KEY UPDATE`,
+      const locked = await tx.$queryRaw<
+        { branch_quota: number; status: RestaurantStatus }[]
+      >(
+        Prisma.sql`SELECT branch_quota, status FROM restaurants WHERE id = ${staffUser.restaurantId}::uuid FOR NO KEY UPDATE`,
       );
 
       if (locked.length === 0) {
         throw new NotFoundException('El restaurante no existe.');
+      }
+
+      if (locked[0].status !== RestaurantStatus.ACTIVE) {
+        throw new UnauthorizedException({
+          message: RESTAURANT_INACTIVE_MESSAGE,
+          code: RESTAURANT_INACTIVE_CODE,
+        });
       }
 
       const branchCount = await tx.branch.count({

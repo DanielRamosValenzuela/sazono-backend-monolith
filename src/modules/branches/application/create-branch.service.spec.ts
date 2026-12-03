@@ -26,7 +26,10 @@ type BranchCreationResult = {
 };
 
 type TransactionClient = {
-  $queryRaw: jest.Mock<Promise<Array<{ branch_quota: number }>>, [unknown]>;
+  $queryRaw: jest.Mock<
+    Promise<Array<{ branch_quota: number; status: string }>>,
+    [unknown]
+  >;
   branch: {
     count: jest.Mock<Promise<number>, [unknown]>;
     create: jest.Mock<Promise<BranchCreationResult>, [unknown]>;
@@ -60,13 +63,15 @@ describe('CreateBranchService', () => {
   function mockTransaction(options: {
     quota?: number;
     branchCount?: number;
-    lockRows?: Array<{ branch_quota: number }>;
+    lockRows?: Array<{ branch_quota: number; status: string }>;
     createdBranch?: BranchCreationResult;
   }) {
     const queryRawMock = jest
-      .fn<Promise<Array<{ branch_quota: number }>>, [unknown]>()
+      .fn<Promise<Array<{ branch_quota: number; status: string }>>, [unknown]>()
       .mockResolvedValue(
-        options.lockRows ?? [{ branch_quota: options.quota ?? 5 }],
+        options.lockRows ?? [
+          { branch_quota: options.quota ?? 5, status: 'ACTIVE' },
+        ],
       );
     const countMock = jest
       .fn<Promise<number>, [unknown]>()
@@ -315,6 +320,27 @@ describe('CreateBranchService', () => {
     expect(createBranchMock).not.toHaveBeenCalled();
   });
 
+  it('rejects creating a branch while the restaurant is INACTIVE', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-8',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+    });
+    const { countMock, createBranchMock } = mockTransaction({
+      lockRows: [{ branch_quota: 5, status: 'INACTIVE' }],
+    });
+
+    await expect(
+      service.execute(authUser('staff-8'), { name: 'Vitacura' }),
+    ).rejects.toMatchObject({
+      status: 401,
+      response: { code: 'RESTAURANT_INACTIVE' },
+    });
+    expect(countMock).not.toHaveBeenCalled();
+    expect(createBranchMock).not.toHaveBeenCalled();
+  });
+
   it('lets only one of two concurrent creates through when a single slot is left', async () => {
     staffUserFindFirstMock.mockResolvedValue({
       id: 'staff-9',
@@ -327,7 +353,9 @@ describe('CreateBranchService', () => {
     transactionMock.mockImplementation((callback) => {
       const run = gate.then(() =>
         callback({
-          $queryRaw: jest.fn().mockResolvedValue([{ branch_quota: 2 }]),
+          $queryRaw: jest
+            .fn()
+            .mockResolvedValue([{ branch_quota: 2, status: 'ACTIVE' }]),
           branch: {
             count: jest
               .fn()
