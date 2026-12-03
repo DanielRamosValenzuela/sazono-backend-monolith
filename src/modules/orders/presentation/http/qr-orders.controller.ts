@@ -3,7 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CreateQrOrderService } from '../../application/create-qr-order.service';
 import { ListQrSessionOrdersService } from '../../application/list-qr-session-orders.service';
-import { CreateQrOrderDto, OrderResponseDto } from './dto/orders.dto';
+import { CreateQrOrderDto, QrOrderResponseDto } from './dto/orders.dto';
 
 @ApiTags('qr')
 @Controller(buildVersionedControllerPath('qr'))
@@ -21,7 +21,7 @@ export class QrOrdersController {
   createQrOrder(
     @Param('qrToken') qrToken: string,
     @Body() dto: CreateQrOrderDto,
-  ): Promise<OrderResponseDto> {
+  ): Promise<QrOrderResponseDto> {
     return this.createQrOrderService.execute(qrToken, dto);
   }
 
@@ -32,7 +32,7 @@ export class QrOrdersController {
   })
   listQrSessionOrders(
     @Param('qrToken') qrToken: string,
-  ): Promise<OrderResponseDto[]> {
+  ): Promise<QrOrderResponseDto[]> {
     return this.listQrSessionOrdersService.execute(qrToken);
   }
 }

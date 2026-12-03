@@ -9,13 +9,13 @@ import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { GetQrOrderPaymentStatusService } from './get-qr-order-payment-status.service';
 
 describe('GetQrOrderPaymentStatusService', () => {
-  const tableFindUniqueMock = jest.fn();
-  const orderFindUniqueMock = jest.fn();
+  const orderFindFirstMock = jest.fn();
+  const tableFindFirstMock = jest.fn();
   const paymentAttemptFindFirstMock = jest.fn();
 
   const prisma = {
-    table: { findUnique: tableFindUniqueMock },
-    order: { findUnique: orderFindUniqueMock },
+    table: { findFirst: tableFindFirstMock },
+    order: { findFirst: orderFindFirstMock },
     paymentAttempt: { findFirst: paymentAttemptFindFirstMock },
   } as unknown as PrismaService;
 
@@ -24,40 +24,59 @@ describe('GetQrOrderPaymentStatusService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     service = new GetQrOrderPaymentStatusService(prisma);
+    paymentAttemptFindFirstMock.mockResolvedValue(null);
   });
 
-  const table = { id: 'table-1', status: TableStatus.AVAILABLE };
   const order = {
     id: 'order-1',
     status: OrderStatus.ROUTED,
     updatedAt: new Date('2026-07-27T12:00:00.000Z'),
-    tableSession: { tableId: 'table-1' },
   };
 
-  it('throws when the QR token does not resolve to a table', async () => {
-    tableFindUniqueMock.mockResolvedValue(null);
+  it('throws the QR error when the token does not resolve to an available table', async () => {
+    orderFindFirstMock.mockResolvedValue(null);
+    tableFindFirstMock.mockResolvedValue(null);
 
-    await expect(
-      service.execute('missing-token', 'order-1'),
-    ).rejects.toBeInstanceOf(NotFoundException);
-  });
-
-  it('throws when the order does not belong to the table of the QR token', async () => {
-    tableFindUniqueMock.mockResolvedValue(table);
-    orderFindUniqueMock.mockResolvedValue({
-      ...order,
-      tableSession: { tableId: 'other-table' },
-    });
-
-    await expect(service.execute('token-1', 'order-1')).rejects.toBeInstanceOf(
-      NotFoundException,
+    await expect(service.execute('missing-token', 'order-1')).rejects.toThrow(
+      'El QR indicado no esta disponible.',
     );
   });
 
+  it('throws when the order does not belong to the table of the QR token', async () => {
+    orderFindFirstMock.mockResolvedValue(null);
+    tableFindFirstMock.mockResolvedValue({ id: 'table-1' });
+
+    const failure = service.execute('token-1', 'order-1');
+
+    await expect(failure).rejects.toBeInstanceOf(NotFoundException);
+    await expect(failure).rejects.toThrow(
+      'La orden indicada no pertenece a la mesa del QR.',
+    );
+  });
+
+  it('scopes the order lookup to the non virtual, enabled table of the token in one query', async () => {
+    orderFindFirstMock.mockResolvedValue(order);
+
+    await service.execute('token-1', 'order-1');
+
+    expect(orderFindFirstMock).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        tableSession: {
+          table: {
+            qrToken: 'token-1',
+            isVirtual: false,
+            status: { not: TableStatus.DISABLED },
+          },
+        },
+      },
+      select: { id: true, status: true, updatedAt: true },
+    });
+    expect(tableFindFirstMock).not.toHaveBeenCalled();
+  });
+
   it('returns a null payment status when the order has no payment attempts yet', async () => {
-    tableFindUniqueMock.mockResolvedValue(table);
-    orderFindUniqueMock.mockResolvedValue(order);
-    paymentAttemptFindFirstMock.mockResolvedValue(null);
+    orderFindFirstMock.mockResolvedValue(order);
 
     const result = await service.execute('token-1', 'order-1');
 
@@ -73,8 +92,7 @@ describe('GetQrOrderPaymentStatusService', () => {
   });
 
   it('reports the latest attempt and its linked payment status', async () => {
-    tableFindUniqueMock.mockResolvedValue(table);
-    orderFindUniqueMock.mockResolvedValue(order);
+    orderFindFirstMock.mockResolvedValue(order);
     paymentAttemptFindFirstMock.mockResolvedValue({
       id: 'attempt-1',
       status: PaymentAttemptStatus.SUCCEEDED,

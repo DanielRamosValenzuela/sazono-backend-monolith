@@ -1,45 +1,37 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { TableStatus } from '@prisma/client';
+import { Injectable } from '@nestjs/common';
+import { OrderStatus, TableSessionStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
-import { ORDER_INCLUDE, mapOrder } from './order-mapper';
-import type { OrderResponseDto } from '../presentation/http/dto/orders.dto';
+import { findActiveQrSession } from '../../floor/application/find-active-qr-session';
+import { QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
+import type { QrOrderResponseDto } from '../presentation/http/dto/orders.dto';
+
+const FINISHED_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.DELIVERED,
+  OrderStatus.CANCELLED,
+];
 
 @Injectable()
 export class ListQrSessionOrdersService {
   constructor(private readonly prisma: PrismaService) {}
-  async execute(qrToken: string): Promise<OrderResponseDto[]> {
-    const table = await this.prisma.table.findUnique({
-      where: {
-        qrToken,
+  async execute(qrToken: string): Promise<QrOrderResponseDto[]> {
+    const session = await findActiveQrSession(this.prisma, qrToken, {
+      status: true,
+      orders: {
+        orderBy: [{ createdAt: 'asc' }],
+        select: QR_ORDER_SELECT,
       },
     });
 
-    if (!table || table.isVirtual || table.status === TableStatus.DISABLED) {
-      throw new NotFoundException('El QR indicado no esta disponible.');
-    }
-
-    const activeSession = await this.prisma.tableSession.findFirst({
-      where: {
-        tableId: table.id,
-        status: {
-          in: ACTIVE_TABLE_SESSION_STATUSES,
-        },
-      },
-    });
-
-    if (!activeSession) {
+    if (!session) {
       return [];
     }
 
-    const orders = await this.prisma.order.findMany({
-      where: {
-        tableSessionId: activeSession.id,
-      },
-      orderBy: [{ createdAt: 'asc' }],
-      include: ORDER_INCLUDE,
-    });
+    const isFinishedParty =
+      session.status === TableSessionStatus.PAYMENT_COMPLETED &&
+      session.orders.every((order) =>
+        FINISHED_ORDER_STATUSES.includes(order.status),
+      );
 
-    return orders.map(mapOrder);
+    return isFinishedParty ? [] : session.orders.map(mapQrOrder);
   }
 }

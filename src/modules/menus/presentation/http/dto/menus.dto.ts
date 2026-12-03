@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   MenuCategoryStatus,
   MenuItemType,
@@ -518,7 +518,25 @@ export class PublishMenuResponseDto extends MenuDetailResponseDto {
   warnings!: MenuPublishWarningDto[];
 }
 
-export class QrMenuResponseDto extends MenuDetailResponseDto {
+class QrMenuItemResponseDto extends OmitType(MenuItemSummaryResponseDto, [
+  'sku',
+  'preparationStation',
+] as const) {}
+
+class QrMenuCategoryResponseDto extends OmitType(
+  MenuCategoryDetailResponseDto,
+  ['items'] as const,
+) {
+  @ApiProperty({ type: [QrMenuItemResponseDto] })
+  items!: QrMenuItemResponseDto[];
+}
+
+export class QrMenuResponseDto extends OmitType(MenuDetailResponseDto, [
+  'categories',
+] as const) {
+  @ApiProperty({ type: [QrMenuCategoryResponseDto] })
+  categories!: QrMenuCategoryResponseDto[];
+
   @ApiProperty()
   qrOrderingEnabled!: boolean;
 }

@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  OrderItemStatus,
   OrderStatus,
-  PaymentPolicy,
   Prisma,
   TableSessionOpenedBySource,
   TableStatus,
@@ -33,27 +33,55 @@ describe('CreateQrOrderService', () => {
     resolve: resolveMock,
   } as unknown as OrderableMenuItemResolverService;
 
+  const sessionFindFirstMock = jest.fn<Promise<unknown>, [unknown]>();
+  const sessionCountMock = jest.fn<Promise<unknown>, [unknown]>();
+  const sessionCreateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const billCreateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const tableUpdateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const orderCreateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const orderItemCreateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const queryRawMock = jest.fn<Promise<unknown>, [unknown]>();
+
+  const tx = {
+    tableSession: {
+      findFirst: sessionFindFirstMock,
+      count: sessionCountMock,
+      create: sessionCreateMock,
+    },
+    bill: { create: billCreateMock },
+    table: { update: tableUpdateMock },
+    order: { create: orderCreateMock },
+    orderItem: { create: orderItemCreateMock },
+    $queryRaw: queryRawMock,
+  };
+
+  const availableTable = (settings: unknown = { qrOrderingEnabled: true }) => ({
+    id: 'table-1',
+    branchId: 'branch-1',
+    status: TableStatus.AVAILABLE,
+    branch: { settings },
+  });
+
+  const uniqueViolation = () =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+
+  const placeOrder = (service: CreateQrOrderService) =>
+    service.execute('qr-token-1', {
+      items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+    });
+
   let service: CreateQrOrderService;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
     service = new CreateQrOrderService(
       prisma,
       orderableMenuItemResolverService,
     );
-  });
-
-  it('opens a session when the table has none and leaves the order awaiting payment', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      branchId: 'branch-1',
-      status: TableStatus.AVAILABLE,
-      branch: {
-        settings: {
-          qrOrderingEnabled: true,
-        },
-      },
-    });
+    tableFindUniqueMock.mockResolvedValue(availableTable());
     resolveMock.mockResolvedValue([
       {
         menuItemId: 'menu-item-1',
@@ -67,65 +95,38 @@ describe('CreateQrOrderService', () => {
         modifiers: [],
       },
     ]);
-
-    const sessionFindFirstMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue(null);
-    const sessionCreateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'session-1' });
-    const billCreateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'bill-1' });
-    const tableUpdateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({});
-    const orderCreateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'order-1' });
-    const orderItemCreateMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({ id: 'order-item-1' });
-    const billItemCreateManyMock = jest.fn<Promise<unknown>, [unknown]>();
-    const stationTicketCreateMock = jest.fn<Promise<unknown>, [unknown]>();
-
+    sessionFindFirstMock.mockResolvedValue(null);
+    sessionCreateMock.mockResolvedValue({ id: 'session-1' });
+    billCreateMock.mockResolvedValue({ id: 'bill-1' });
+    tableUpdateMock.mockResolvedValue({});
+    orderCreateMock.mockResolvedValue({ id: 'order-1' });
+    orderItemCreateMock.mockResolvedValue({ id: 'order-item-1' });
+    queryRawMock.mockResolvedValue([]);
     transactionMock.mockImplementation(
-      (callback: (tx: unknown) => Promise<unknown>) =>
-        callback({
-          tableSession: {
-            findFirst: sessionFindFirstMock,
-            create: sessionCreateMock,
-          },
-          bill: { create: billCreateMock },
-          table: { update: tableUpdateMock },
-          order: { create: orderCreateMock },
-          orderItem: { create: orderItemCreateMock },
-          billItem: { createMany: billItemCreateManyMock },
-          stationTicket: { create: stationTicketCreateMock },
-        }),
+      (callback: (client: unknown) => Promise<unknown>) => callback(tx),
     );
-
     orderFindUniqueOrThrowMock.mockResolvedValue({
       id: 'order-1',
-      tableSessionId: 'session-1',
-      billId: 'bill-1',
-      branchId: 'branch-1',
-      source: 'QR',
-      paymentPolicy: PaymentPolicy.PREPAID,
       status: OrderStatus.AWAITING_PAYMENT,
-      notes: null,
-      submittedAt: new Date('2026-07-07T12:00:00.000Z'),
       createdAt: new Date('2026-07-07T12:00:00.000Z'),
-      orderItems: [],
-      stationTickets: [],
+      orderItems: [
+        {
+          id: 'order-item-1',
+          nameSnapshot: 'Pisco Sour',
+          priceSnapshot: new Prisma.Decimal(5900),
+          quantity: 1,
+          status: OrderItemStatus.PENDING,
+          modifiers: [],
+        },
+      ],
     });
+  });
 
-    const result = await service.execute('qr-token-1', {
-      items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
-    });
+  it('opens a session when the table has none and leaves the order awaiting payment', async () => {
+    const result = await placeOrder(service);
 
     expect(result.status).toBe(OrderStatus.AWAITING_PAYMENT);
-    expect(result.paymentPolicy).toBe(PaymentPolicy.PREPAID);
+    expect(result.orderTotalAmount).toBe('5900');
 
     const sessionCreateArgs = sessionCreateMock.mock.calls[0][0] as {
       data: Record<string, unknown>;
@@ -142,36 +143,87 @@ describe('CreateQrOrderService', () => {
       categoryPathSnapshot: ['Bar', 'Cocteles'],
       nameSnapshot: 'Pisco Sour',
     });
-    expect(billItemCreateManyMock).not.toHaveBeenCalled();
-    expect(stationTicketCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('adds the order to the existing session after locking its bill', async () => {
+    sessionFindFirstMock.mockResolvedValue({
+      id: 'session-9',
+      bill: { id: 'bill-9' },
+    });
+    sessionCountMock.mockResolvedValue(1);
+
+    await placeOrder(service);
+
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
+    expect(sessionCreateMock).not.toHaveBeenCalled();
+    expect(billCreateMock).not.toHaveBeenCalled();
+    expect(orderCreateMock.mock.calls[0][0]).toMatchObject({
+      data: { tableSessionId: 'session-9', billId: 'bill-9' },
+    });
+  });
+
+  it('retries once when a concurrent first order won the unique session index', async () => {
+    transactionMock
+      .mockRejectedValueOnce(uniqueViolation())
+      .mockImplementation((callback: (client: unknown) => Promise<unknown>) =>
+        callback(tx),
+      );
+
+    const result = await placeOrder(service);
+
+    expect(result.orderId).toBe('order-1');
+    expect(transactionMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries when the session was closed between the lookup and the bill lock', async () => {
+    sessionFindFirstMock
+      .mockResolvedValueOnce({ id: 'session-9', bill: { id: 'bill-9' } })
+      .mockResolvedValueOnce(null);
+    sessionCountMock.mockResolvedValue(0);
+
+    await placeOrder(service);
+
+    expect(transactionMock).toHaveBeenCalledTimes(2);
+    expect(sessionCreateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry errors that are not unique violations', async () => {
+    const failure = new Error('boom');
+    transactionMock.mockRejectedValue(failure);
+
+    await expect(placeOrder(service)).rejects.toBe(failure);
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up after three consecutive unique violations', async () => {
+    const failure = uniqueViolation();
+    transactionMock.mockRejectedValue(failure);
+
+    await expect(placeOrder(service)).rejects.toBe(failure);
+    expect(transactionMock).toHaveBeenCalledTimes(3);
   });
 
   it('rejects QR orders when the branch disabled QR ordering', async () => {
-    tableFindUniqueMock.mockResolvedValue({
-      id: 'table-1',
-      branchId: 'branch-1',
-      status: TableStatus.AVAILABLE,
-      branch: {
-        settings: {
-          qrOrderingEnabled: false,
-        },
-      },
-    });
+    tableFindUniqueMock.mockResolvedValue(
+      availableTable({ qrOrderingEnabled: false }),
+    );
 
-    await expect(
-      service.execute('qr-token-1', {
-        items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(placeOrder(service)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('treats a branch without a settings row as QR ordering enabled, like the menu endpoint', async () => {
+    tableFindUniqueMock.mockResolvedValue(availableTable(null));
+
+    await expect(placeOrder(service)).resolves.toMatchObject({
+      orderId: 'order-1',
+    });
   });
 
   it('rejects QR orders for unknown or disabled tables', async () => {
     tableFindUniqueMock.mockResolvedValue(null);
 
-    await expect(
-      service.execute('qr-token-x', {
-        items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
-      }),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(placeOrder(service)).rejects.toBeInstanceOf(NotFoundException);
   });
 });
