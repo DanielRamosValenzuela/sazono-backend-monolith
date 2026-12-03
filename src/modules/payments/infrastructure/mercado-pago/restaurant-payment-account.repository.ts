@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
-import type { RestaurantPaymentAccount } from '@prisma/client';
+import type { Prisma, RestaurantPaymentAccount } from '@prisma/client';
 import { PrismaService } from '../../../../common/prisma/prisma.service';
 import { SecretCipherService } from '../../../../common/crypto/secret-cipher.service';
 import { MercadoPagoConfigService } from './mercado-pago-config.service';
@@ -8,6 +8,11 @@ import { MercadoPagoOAuthClient } from './mercado-pago-oauth.client';
 import type { MercadoPagoOAuthTokenResponse } from './mercado-pago-oauth.client';
 
 const ACCESS_TOKEN_REFRESH_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const CONNECTED_PAYMENT_ACCOUNTS = {
+  where: { status: PaymentAccountStatus.CONNECTED },
+  orderBy: [{ displayPriority: 'desc' }, { connectedAt: 'asc' }, { id: 'asc' }],
+} satisfies Prisma.Restaurant$paymentAccountsArgs;
 
 @Injectable()
 export class RestaurantPaymentAccountRepository {
@@ -60,11 +65,8 @@ export class RestaurantPaymentAccountRepository {
     restaurantId: string,
   ): Promise<RestaurantPaymentAccount[]> {
     return this.prisma.restaurantPaymentAccount.findMany({
-      where: {
-        restaurantId,
-        status: PaymentAccountStatus.CONNECTED,
-      },
-      orderBy: [{ displayPriority: 'desc' }, { connectedAt: 'asc' }],
+      where: { restaurantId, ...CONNECTED_PAYMENT_ACCOUNTS.where },
+      orderBy: CONNECTED_PAYMENT_ACCOUNTS.orderBy,
     });
   }
 
