@@ -1,9 +1,12 @@
 import { Prisma } from '@prisma/client';
 import {
   computeFee,
+  foldCarryOver,
   isPeriod,
   periodBounds,
   shiftPeriod,
+  type FrozenPeriodFigures,
+  type LivePeriodFigures,
 } from './fee-calculation';
 
 const D = (value: number | string): Prisma.Decimal => new Prisma.Decimal(value);
@@ -140,5 +143,158 @@ describe('periods', () => {
 
     expect(new Date('2026-09-01T03:59:59.999Z') < start).toBe(true);
     expect(new Date('2026-09-01T04:00:00.000Z') >= start).toBe(true);
+  });
+});
+
+describe('foldCarryOver', () => {
+  const PERIOD = '2026-10';
+  const periods = Array.from({ length: 12 }, (_, index) =>
+    shiftPeriod(PERIOD, index - 12),
+  );
+  const fold = (
+    frozen: Record<string, FrozenPeriodFigures> = {},
+    live: Record<string, LivePeriodFigures> = {},
+  ): string =>
+    foldCarryOver({
+      periods,
+      frozen: new Map(Object.entries(frozen)),
+      live: new Map(Object.entries(live)),
+      feeBps: 100,
+    }).toString();
+  const loss = (refunds: number): LivePeriodFigures => ({
+    gross: D(0),
+    refunds: D(refunds),
+  });
+
+  it('is zero without history', () => {
+    expect(fold()).toBe('0');
+  });
+
+  it('carries a negative previous month', () => {
+    expect(fold({}, { '2026-09': loss(30_000) })).toBe('-30000');
+  });
+
+  it('keeps the debt when a later month does not cover it', () => {
+    expect(
+      fold(
+        {},
+        {
+          '2026-08': loss(50_000),
+          '2026-09': { gross: D(10_000), refunds: D(0) },
+        },
+      ),
+    ).toBe('-40000');
+  });
+
+  it('clears the debt once a month covers it', () => {
+    expect(
+      fold(
+        {},
+        {
+          '2026-08': loss(50_000),
+          '2026-09': { gross: D(80_000), refunds: D(0) },
+        },
+      ),
+    ).toBe('0');
+  });
+
+  it('resets the chain to the netSales of a frozen negative statement', () => {
+    expect(
+      fold(
+        { '2026-08': { status: 'ISSUED', netSales: D(-7_000) } },
+        { '2026-07': loss(900_000) },
+      ),
+    ).toBe('-7000');
+  });
+
+  it('resets the chain to zero on a frozen VOID statement', () => {
+    expect(
+      fold(
+        { '2026-08': { status: 'VOID', netSales: D(-7_000) } },
+        { '2026-07': loss(900_000) },
+      ),
+    ).toBe('0');
+  });
+
+  it('computes a DRAFT stored row live instead of trusting it', () => {
+    expect(
+      fold(
+        { '2026-09': { status: 'DRAFT', netSales: D(-1) } },
+        { '2026-09': loss(20_000) },
+      ),
+    ).toBe('-20000');
+  });
+
+  it('ignores months older than the 12 month window', () => {
+    expect(fold({}, { '2025-09': loss(500_000) })).toBe('0');
+    expect(fold({}, { '2025-10': loss(500_000) })).toBe('-500000');
+  });
+
+  it('matches the previous recursive implementation on random histories', () => {
+    let seed = 20261203;
+    const random = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const statuses = ['ISSUED', 'PAID', 'WAIVED', 'VOID', 'DRAFT'] as const;
+    const recursive = (
+      period: string,
+      depth: number,
+      frozen: Map<string, FrozenPeriodFigures>,
+      live: Map<string, LivePeriodFigures>,
+    ): Prisma.Decimal => {
+      if (depth >= 12) {
+        return D(0);
+      }
+
+      const previous = shiftPeriod(period, -1);
+      const row = frozen.get(previous);
+
+      if (row && row.status !== 'DRAFT') {
+        return row.status !== 'VOID' && row.netSales.isNegative()
+          ? row.netSales
+          : D(0);
+      }
+
+      const figures = live.get(previous);
+
+      return computeFee({
+        gross: figures?.gross ?? D(0),
+        refunds: figures?.refunds ?? D(0),
+        discounts: D(0),
+        carryOverIn: recursive(previous, depth + 1, frozen, live),
+        feeBps: 100,
+      }).carryOverOut;
+    };
+
+    for (let run = 0; run < 400; run += 1) {
+      const frozen = new Map<string, FrozenPeriodFigures>();
+      const live = new Map<string, LivePeriodFigures>();
+
+      for (let back = 1; back <= 15; back += 1) {
+        const period = shiftPeriod(PERIOD, -back);
+
+        if (random() < 0.3) {
+          frozen.set(period, {
+            status: statuses[Math.floor(random() * statuses.length)],
+            netSales: D(Math.round((random() - 0.5) * 200_000)),
+          });
+        }
+
+        if (random() < 0.7) {
+          live.set(period, {
+            gross: D(Math.round(random() * 100_000)),
+            refunds: D(Math.round(random() * 150_000)),
+          });
+        }
+      }
+
+      expect(
+        foldCarryOver({ periods, frozen, live, feeBps: 100 }).toString(),
+      ).toBe(recursive(PERIOD, 0, frozen, live).toString());
+    }
   });
 });

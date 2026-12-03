@@ -137,8 +137,12 @@ describe('PlatformStatementsService', () => {
       .mockResolvedValueOnce([{ key: 'branch-1', gross: '100000', tips: '0' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', gross: '10000', tips: '0' }])
-      .mockResolvedValueOnce([{ key: 'branch-1', refunds: '30000' }])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', gross: '10000' },
+      ])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', refunds: '30000' },
+      ])
       .mockResolvedValue([]);
 
     const result = await service.list('2026-10');
@@ -155,17 +159,81 @@ describe('PlatformStatementsService', () => {
       .mockResolvedValueOnce([{ key: 'branch-1', gross: '100000', tips: '0' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', gross: '10000', tips: '0' }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'branch-1', refunds: '50000' }])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-09', gross: '10000' },
+      ])
+      .mockResolvedValueOnce([
+        { key: RESTAURANT.id, month: '2026-08', refunds: '50000' },
+      ])
       .mockResolvedValue([]);
 
     const result = await service.list('2026-10');
 
     expect(result.rows[0].carryOver).toBe('-40000.00');
     expect(result.rows[0].netSales).toBe('60000.00');
+  });
+
+  it('computes carry-over with a fixed number of queries and no recursion', async () => {
+    const { service, prisma } = build({});
+
+    await service.list('2026-10');
+
+    expect(prisma.$queryRaw.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(prisma.platformFeeStatement.findMany).toHaveBeenCalledTimes(2);
+    expect(
+      prisma.platformFeeStatement.findMany.mock.calls[1][0].where,
+    ).toMatchObject({
+      status: { not: 'DRAFT' },
+      periodMonth: {
+        gte: new Date('2025-10-01T00:00:00.000Z'),
+        lt: new Date('2026-10-01T00:00:00.000Z'),
+      },
+    });
+  });
+
+  it('finalizes every restaurant from one live computation', async () => {
+    const { service, prisma } = build({});
+    prisma.restaurant.findMany.mockResolvedValue(
+      [1, 2, 3].map((n) => ({
+        ...RESTAURANT,
+        id: `11111111-1111-4111-8111-11111111111${n}`,
+        name: `Bistro ${n}`,
+        status: 'ACTIVE',
+      })),
+    );
+
+    const result = await service.finalize('2020-01');
+
+    expect(result).toEqual({
+      period: '2020-01',
+      finalized: 3,
+      alreadyFrozen: 0,
+    });
+    expect(prisma.branch.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.platformFeeStatement.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not recompute restaurants that are already frozen when finalizing', async () => {
+    const { service, prisma } = build({ stored: [stored({})] });
+    prisma.restaurant.findMany.mockResolvedValue([
+      { ...RESTAURANT, status: 'ACTIVE' },
+      {
+        ...RESTAURANT,
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Cafe',
+        status: 'ACTIVE',
+      },
+    ]);
+
+    const result = await service.finalize('2020-01');
+
+    expect(result).toEqual({
+      period: '2020-01',
+      finalized: 1,
+      alreadyFrozen: 1,
+    });
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
   });
 
   it('includes inactive restaurants with sales when creating drafts', async () => {

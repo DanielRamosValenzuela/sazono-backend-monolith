@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type PlatformFeeStatementStatus } from '@prisma/client';
 import { zonedStartOfDay } from '../../../common/time/restaurant-time';
 
 const PERIOD_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -57,4 +57,47 @@ export function computeFee(input: FeeInput): FeeResult {
       .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP),
     carryOverOut: netSales.isNegative() ? netSales : new Prisma.Decimal(0),
   };
+}
+
+export type FrozenPeriodFigures = {
+  status: PlatformFeeStatementStatus;
+  netSales: Prisma.Decimal;
+};
+
+export type LivePeriodFigures = {
+  gross: Prisma.Decimal;
+  refunds: Prisma.Decimal;
+};
+
+export function foldCarryOver(input: {
+  periods: string[];
+  frozen: Map<string, FrozenPeriodFigures>;
+  live: Map<string, LivePeriodFigures>;
+  feeBps: number;
+}): Prisma.Decimal {
+  const zero = new Prisma.Decimal(0);
+  let carry = zero;
+
+  for (const period of input.periods) {
+    const frozen = input.frozen.get(period);
+
+    if (frozen && frozen.status !== 'DRAFT') {
+      carry =
+        frozen.status !== 'VOID' && frozen.netSales.isNegative()
+          ? frozen.netSales
+          : zero;
+      continue;
+    }
+
+    const figures = input.live.get(period);
+    carry = computeFee({
+      gross: figures?.gross ?? zero,
+      refunds: figures?.refunds ?? zero,
+      discounts: zero,
+      carryOverIn: carry,
+      feeBps: input.feeBps,
+    }).carryOverOut;
+  }
+
+  return carry;
 }
