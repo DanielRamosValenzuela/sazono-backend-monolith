@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { CardTerminalAdapter } from '@prisma/client';
 
 @Injectable()
 export class CardTerminalsConfigService {
@@ -22,6 +23,20 @@ export class CardTerminalsConfigService {
       (this.config.get<number>('CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS') ?? 120) *
       1000
     );
+  }
+
+  get allowSimulated(): boolean {
+    return this.config.get<boolean>('CARD_TERMINALS_ALLOW_SIMULATED') ?? true;
+  }
+
+  assertAdapterAllowed(adapter: CardTerminalAdapter): void {
+    if (adapter === CardTerminalAdapter.SIMULATED && !this.allowSimulated) {
+      throw new BadRequestException({
+        message:
+          'Los terminales simulados no están permitidos en este entorno.',
+        code: 'SIMULATED_TERMINALS_DISABLED',
+      });
+    }
   }
 
   get unsentGraceMs(): number {

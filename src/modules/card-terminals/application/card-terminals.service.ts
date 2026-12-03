@@ -14,6 +14,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { CardTerminalsConfigService } from './card-terminals-config.service';
 import type {
   CreateCardTerminalDto,
   UpdateCardTerminalDto,
@@ -87,6 +88,7 @@ export class CardTerminalsService {
     private readonly prisma: PrismaService,
     private readonly branchAccess: BranchAccessService,
     private readonly audit: AuditService,
+    private readonly terminalsConfig: CardTerminalsConfigService,
   ) {}
 
   async list(
@@ -118,6 +120,8 @@ export class CardTerminalsService {
       TERMINAL_ADMIN_ROLES,
     );
     const name = dto.name.trim();
+
+    this.terminalsConfig.assertAdapterAllowed(dto.adapter);
 
     if (
       dto.adapter === CardTerminalAdapter.MERCADO_PAGO_POINT &&
@@ -175,7 +179,11 @@ export class CardTerminalsService {
       branchId,
       TERMINAL_ADMIN_ROLES,
     );
-    await this.load(branchId, terminalId);
+    const existing = await this.load(branchId, terminalId);
+
+    if (dto.active === true) {
+      this.terminalsConfig.assertAdapterAllowed(existing.adapter);
+    }
 
     if (dto.active === false) {
       await this.assertNoActiveCharge(terminalId);

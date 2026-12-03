@@ -116,3 +116,28 @@ describe('validateEnvironment proxy shared secret', () => {
     ).toThrow();
   });
 });
+
+describe('validateEnvironment simulated card terminals', () => {
+  it('is allowed outside production and forbidden in production by default', () => {
+    expect(validateEnvironment({}).CARD_TERMINALS_ALLOW_SIMULATED).toBe(true);
+    expect(
+      validateEnvironment({ NODE_ENV: 'test' }).CARD_TERMINALS_ALLOW_SIMULATED,
+    ).toBe(true);
+    expect(
+      validateEnvironment(validProduction).CARD_TERMINALS_ALLOW_SIMULATED,
+    ).toBe(false);
+  });
+
+  it('honours an explicit value in every environment', () => {
+    expect(
+      validateEnvironment({
+        ...validProduction,
+        CARD_TERMINALS_ALLOW_SIMULATED: 'true',
+      }).CARD_TERMINALS_ALLOW_SIMULATED,
+    ).toBe(true);
+    expect(
+      validateEnvironment({ CARD_TERMINALS_ALLOW_SIMULATED: 'false' })
+        .CARD_TERMINALS_ALLOW_SIMULATED,
+    ).toBe(false);
+  });
+});

@@ -371,6 +371,12 @@ class EnvironmentVariables {
   @IsString()
   MERCADOPAGO_POINT_TEST_ACCESS_TOKEN?: string;
 
+  @Transform(({ value, obj }) =>
+    toBoolean(value, (obj as { NODE_ENV?: unknown }).NODE_ENV !== 'production'),
+  )
+  @IsBoolean()
+  CARD_TERMINALS_ALLOW_SIMULATED = true;
+
   @Transform(({ value }) => toNumber(value, 4000))
   @IsInt()
   @Min(1000)
@@ -596,8 +602,13 @@ export function validateEnvironment(config: Record<string, unknown>) {
     enableImplicitConversion: false,
   });
 
-  if (config.SWAGGER_ENABLED === undefined || config.SWAGGER_ENABLED === '') {
-    validatedConfig.SWAGGER_ENABLED = validatedConfig.NODE_ENV !== 'production';
+  for (const variableName of [
+    'SWAGGER_ENABLED',
+    'CARD_TERMINALS_ALLOW_SIMULATED',
+  ] as const) {
+    if (config[variableName] === undefined || config[variableName] === '') {
+      validatedConfig[variableName] = validatedConfig.NODE_ENV !== 'production';
+    }
   }
 
   const errors = validateSync(validatedConfig, {
