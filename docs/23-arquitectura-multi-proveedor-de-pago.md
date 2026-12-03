@@ -321,7 +321,8 @@ generalizado. Ninguno de estos pasos toca `ChargePaymentService`,
 
 - `docs/24-pagos-vision-general.md` -- mapa de flujos de dinero, por que
   existen dos pasarelas, que esta activo por configuracion y la matriz de
-  capacidad flujo x proveedor (incluye el gap de split bill + Transbank)
+  capacidad flujo x proveedor (el gap de split bill + Transbank quedó resuelto el
+  2026-10-06, ver ese doc y el doc 13)
 - `src/modules/payments/README.md` -- detalle linea a linea de endpoints y
   del modulo
 - `docs/21-mercado-pago-integracion.md` -- especifico de Mercado Pago
