@@ -68,7 +68,10 @@ export class PrintingScheduler implements OnModuleInit, OnModuleDestroy {
     this.workerRunning = true;
 
     try {
-      await this.worker.runOnce();
+      if (await this.worker.hasServerPrinters()) {
+        await this.worker.runOnce();
+      }
+
       await this.wake.scan();
     } catch (error) {
       this.logger.error(

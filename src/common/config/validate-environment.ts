@@ -432,6 +432,12 @@ class EnvironmentVariables {
   @Max(55)
   PRINTING_LONGPOLL_MAX_SECONDS = 25;
 
+  @Transform(({ value }) => toNumber(value, 10000))
+  @IsInt()
+  @Min(500)
+  @Max(60000)
+  PRINTING_DEVICE_POLL_FALLBACK_MS = 10000;
+
   @Transform(({ value }) => toBoolean(value, true))
   @IsBoolean()
   PRINTING_WAKE_PUSH_ENABLED = true;

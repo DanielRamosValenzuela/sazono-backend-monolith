@@ -83,6 +83,10 @@ export class PrintingConfigService {
     return this.config.get<number>('PRINTING_LONGPOLL_MAX_SECONDS') ?? 25;
   }
 
+  get devicePollFallbackMs(): number {
+    return this.config.get<number>('PRINTING_DEVICE_POLL_FALLBACK_MS') ?? 10000;
+  }
+
   get wakePushEnabled(): boolean {
     return this.config.get<boolean>('PRINTING_WAKE_PUSH_ENABLED') ?? true;
   }
