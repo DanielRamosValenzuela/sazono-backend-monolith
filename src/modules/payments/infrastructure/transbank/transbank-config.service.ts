@@ -56,6 +56,13 @@ export class TransbankConfigService {
     );
   }
 
+  get reconciliationEnabled(): boolean {
+    return (
+      this.configService.get<boolean>('TRANSBANK_RECONCILIATION_ENABLED') ??
+      true
+    );
+  }
+
   get reconciliationIntervalMs(): number {
     return (
       this.configService.get<number>('TRANSBANK_RECONCILIATION_INTERVAL_MS') ??

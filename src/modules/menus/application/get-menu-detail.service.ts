@@ -1,4 +1,4 @@
-﻿import { BadRequestException, Injectable } from '@nestjs/common';
+﻿import { Injectable, NotFoundException } from '@nestjs/common';
 import { Role, TranslationEntityType } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -47,7 +47,7 @@ export class GetMenuDetailService {
     });
 
     if (!menu) {
-      throw new BadRequestException('La carta indicada no existe.');
+      throw new NotFoundException('La carta indicada no existe.');
     }
 
     const branchSettings = await this.prisma.branchSettings.findUniqueOrThrow({

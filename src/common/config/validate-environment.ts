@@ -62,7 +62,9 @@ class EnvironmentVariables {
   @IsString()
   API_PREFIX = 'api';
 
-  @Transform(({ value }) => toBoolean(value, true))
+  @Transform(({ value, obj }) =>
+    toBoolean(value, (obj as { NODE_ENV?: unknown }).NODE_ENV !== 'production'),
+  )
   @IsBoolean()
   SWAGGER_ENABLED = true;
 
@@ -83,6 +85,11 @@ class EnvironmentVariables {
   @Min(0)
   @Max(10)
   TRUST_PROXY_HOPS = 0;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(32)
+  PROXY_SHARED_SECRET?: string;
 
   @Transform(({ value }) => toNumber(value, 60))
   @IsInt()
@@ -228,6 +235,10 @@ class EnvironmentVariables {
   @IsBoolean()
   PLATFORM_FEE_SCHEDULER_ENABLED = true;
 
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  COUNTER_SESSIONS_SWEEP_ENABLED = true;
+
   @IsIn(['payments', 'orders'])
   MERCADOPAGO_API_MODE: 'payments' | 'orders' = 'payments';
 
@@ -235,6 +246,10 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   MERCADOPAGO_TIMEOUT_MS = 15000;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  MERCADOPAGO_RECONCILIATION_ENABLED = true;
 
   @Transform(({ value }) => toNumber(value, 5 * 60 * 1000))
   @IsInt()
@@ -270,6 +285,10 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   TRANSBANK_TIMEOUT_MS = 15000;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  TRANSBANK_RECONCILIATION_ENABLED = true;
 
   @Transform(({ value }) => toNumber(value, 5 * 60 * 1000))
   @IsInt()
@@ -363,6 +382,12 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   MERCADOPAGO_POINT_TEST_ACCESS_TOKEN?: string;
+
+  @Transform(({ value, obj }) =>
+    toBoolean(value, (obj as { NODE_ENV?: unknown }).NODE_ENV !== 'production'),
+  )
+  @IsBoolean()
+  CARD_TERMINALS_ALLOW_SIMULATED = true;
 
   @Transform(({ value }) => toNumber(value, 4000))
   @IsInt()
@@ -531,10 +556,72 @@ function validatePairingSecret(validatedConfig: EnvironmentVariables): void {
   }
 }
 
+const MIN_JWT_SECRET_LENGTH = 32;
+const PLACEHOLDER_SECRET_PREFIX = 'change-me';
+
+function validateProductionSafety(validatedConfig: EnvironmentVariables): void {
+  if (validatedConfig.NODE_ENV !== 'production') {
+    return;
+  }
+
+  const problems: string[] = [];
+
+  for (const variableName of [
+    'JWT_ACCESS_TOKEN_SECRET',
+    'JWT_REFRESH_TOKEN_SECRET',
+  ] as const) {
+    const secret = validatedConfig[variableName];
+
+    if (
+      secret.length < MIN_JWT_SECRET_LENGTH ||
+      secret.toLowerCase().startsWith(PLACEHOLDER_SECRET_PREFIX)
+    ) {
+      problems.push(
+        `${variableName} debe tener al menos ${MIN_JWT_SECRET_LENGTH} caracteres y no puede ser el valor por defecto`,
+      );
+    }
+  }
+
+  if (
+    validatedConfig.JWT_ACCESS_TOKEN_SECRET ===
+    validatedConfig.JWT_REFRESH_TOKEN_SECRET
+  ) {
+    problems.push(
+      'JWT_ACCESS_TOKEN_SECRET y JWT_REFRESH_TOKEN_SECRET deben ser distintos',
+    );
+  }
+
+  for (const variableName of [
+    'SUPABASE_URL',
+    'SUPABASE_ANON_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'DATABASE_URL',
+  ] as const) {
+    if (!validatedConfig[variableName]?.trim()) {
+      problems.push(`${variableName} es obligatoria`);
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Configuración insegura para producción: ${problems.join('; ')}.`,
+    );
+  }
+}
+
 export function validateEnvironment(config: Record<string, unknown>) {
   const validatedConfig = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: false,
   });
+
+  for (const variableName of [
+    'SWAGGER_ENABLED',
+    'CARD_TERMINALS_ALLOW_SIMULATED',
+  ] as const) {
+    if (config[variableName] === undefined || config[variableName] === '') {
+      validatedConfig[variableName] = validatedConfig.NODE_ENV !== 'production';
+    }
+  }
 
   const errors = validateSync(validatedConfig, {
     skipMissingProperties: false,
@@ -547,6 +634,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
   validateMercadoPagoCrossFields(validatedConfig);
   validateTransbankCrossFields(validatedConfig);
   validatePairingSecret(validatedConfig);
+  validateProductionSafety(validatedConfig);
 
   return validatedConfig;
 }

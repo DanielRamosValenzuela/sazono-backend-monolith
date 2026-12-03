@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { BillStatus, Role, TableSessionStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -27,7 +31,7 @@ export class GetCurrentBillService {
     });
 
     if (!tableSession) {
-      throw new BadRequestException('La sesion indicada no existe.');
+      throw new NotFoundException('La sesion indicada no existe.');
     }
 
     await this.branchAccessService.ensureAccess(

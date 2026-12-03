@@ -498,7 +498,11 @@ export class RefundGatewayService {
 
     if (!expired) {
       await this.prisma.refund.updateMany({
-        where: { id: refund.id, status: { in: OPEN_STATUSES } },
+        where: {
+          id: refund.id,
+          status: { in: OPEN_STATUSES },
+          updatedAt: refund.updatedAt,
+        },
         data: { providerRaw },
       });
 
@@ -507,7 +511,11 @@ export class RefundGatewayService {
 
     await this.prisma.$transaction(async (tx) => {
       const result = await tx.refund.updateMany({
-        where: { id: refund.id, status: RefundStatus.PENDING },
+        where: {
+          id: refund.id,
+          status: RefundStatus.PENDING,
+          updatedAt: refund.updatedAt,
+        },
         data: {
           status: RefundStatus.REQUIRES_MANUAL_REVIEW,
           failureReason: REVIEW_REASON,

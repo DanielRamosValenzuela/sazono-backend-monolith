@@ -133,6 +133,8 @@ export class TerminalChargesService {
       throw new ConflictException('El terminal indicado esta desactivado.');
     }
 
+    this.config.assertAdapterAllowed(terminal.adapter);
+
     const port = this.registry.get(terminal.adapter);
     let created: { id: string };
 

@@ -120,6 +120,7 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
+    "coverageProvider": "v8",
     "testEnvironment": "node",
     "roots": [
       "<rootDir>",

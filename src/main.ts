@@ -8,6 +8,8 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { forwardedClientIpMiddleware } from './common/http/forwarded-client-ip';
+import { securityHeaders } from './common/http/security-headers';
 import { startTelemetry } from './common/observability/tracing';
 
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -26,28 +28,44 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT') ?? 3000;
   const apiPrefix = configService.get<string>('API_PREFIX') ?? 'api';
-  const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED') ?? true;
+  const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED') ?? false;
+  const isProduction = configService.get<string>('NODE_ENV') === 'production';
   const trustProxyHops = configService.get<number>('TRUST_PROXY_HOPS') ?? 0;
+  const proxySharedSecret = configService.get<string>('PROXY_SHARED_SECRET');
   const corsEnabled = configService.get<boolean>('CORS_ENABLED') ?? true;
   const corsOrigin = configService.get<string>('CORS_ORIGIN') ?? '*';
+
+  app.getHttpAdapter().getInstance().disable('x-powered-by');
+  app.use(securityHeaders);
 
   if (trustProxyHops > 0) {
     app.getHttpAdapter().getInstance().set('trust proxy', trustProxyHops);
   }
 
-  if (corsEnabled) {
-    const origin =
-      corsOrigin === '*'
-        ? true
-        : corsOrigin
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
+  if (proxySharedSecret) {
+    app.use(forwardedClientIpMiddleware(proxySharedSecret));
+    Logger.log('Forwarded client IP enabled', 'Bootstrap');
+  }
 
-    app.enableCors({
-      origin,
-      credentials: true,
-    });
+  if (corsEnabled) {
+    if (corsOrigin === '*') {
+      if (isProduction) {
+        Logger.warn(
+          'CORS_ORIGIN=* se ignora en produccion: define CORS_ORIGIN con los origenes permitidos o CORS_ENABLED=false.',
+          'Bootstrap',
+        );
+      }
+
+      app.enableCors({ origin: !isProduction, credentials: false });
+    } else {
+      app.enableCors({
+        origin: corsOrigin
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean),
+        credentials: true,
+      });
+    }
   }
 
   app.setGlobalPrefix(apiPrefix, {

@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { BillStatus, Prisma, Role, TableSessionStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -148,6 +148,23 @@ describe('GetCurrentBillService', () => {
     expect(createBillArgs.data.number).toBe(7);
     expect(createBillArgs.data.status).toBe(BillStatus.OPEN);
     expect(result.billId).toBe('bill-created');
+  });
+
+  it('answers 404 when the session does not exist', async () => {
+    findUniqueMock.mockResolvedValue(null);
+
+    await expect(
+      service.execute(
+        {
+          sub: 'auth-1',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-1',
+          restaurantId: 'restaurant-1',
+        },
+        'missing-session',
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(ensureAccessMock).not.toHaveBeenCalled();
   });
 
   it('rejects a closed session without an operational bill', async () => {

@@ -1,3 +1,4 @@
+import type { ConfigService } from '@nestjs/config';
 import type { SchedulerRegistry } from '@nestjs/schedule';
 import type { AbandonStaleCounterSessionsService } from '../application/abandon-stale-counter-sessions.service';
 import { COUNTER_STALE_SWEEP_INTERVAL_MS } from '../domain/counter-table';
@@ -8,13 +9,19 @@ describe('AbandonStaleCounterSessionsScheduler', () => {
   const deleteIntervalMock = jest.fn();
   const doesExistMock = jest.fn();
   const executeMock = jest.fn();
+  const getConfigMock = jest.fn();
+  const registry = {
+    addInterval: addIntervalMock,
+    deleteInterval: deleteIntervalMock,
+    doesExist: doesExistMock,
+  } as unknown as SchedulerRegistry;
+  const sweepService = {
+    execute: executeMock,
+  } as unknown as AbandonStaleCounterSessionsService;
   const scheduler = new AbandonStaleCounterSessionsScheduler(
-    {
-      addInterval: addIntervalMock,
-      deleteInterval: deleteIntervalMock,
-      doesExist: doesExistMock,
-    } as unknown as SchedulerRegistry,
-    { execute: executeMock } as unknown as AbandonStaleCounterSessionsService,
+    registry,
+    sweepService,
+    { get: getConfigMock } as unknown as ConfigService,
   );
 
   beforeEach(() => {
@@ -38,6 +45,14 @@ describe('AbandonStaleCounterSessionsScheduler', () => {
 
     expect(executeMock).toHaveBeenCalledTimes(2);
     clearInterval(addIntervalMock.mock.calls[0][1] as NodeJS.Timeout);
+  });
+
+  it('registers nothing when COUNTER_SESSIONS_SWEEP_ENABLED is false', () => {
+    getConfigMock.mockReturnValue(false);
+
+    scheduler.onModuleInit();
+
+    expect(addIntervalMock).not.toHaveBeenCalled();
   });
 
   it('removes the interval on destroy only when registered', () => {
