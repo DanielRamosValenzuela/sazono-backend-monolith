@@ -93,6 +93,7 @@ describe('counter session lifecycle', () => {
     tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.OPEN,
       bill: {
+        totalAmount: new Prisma.Decimal('5900'),
         remainingAmount: new Prisma.Decimal('0'),
         status: BillStatus.OPEN,
       },

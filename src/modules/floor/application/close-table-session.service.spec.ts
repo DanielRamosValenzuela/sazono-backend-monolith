@@ -48,6 +48,16 @@ const sessionRow = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const billRow = (
+  status: BillStatus,
+  totalAmount: string,
+  remainingAmount = '0',
+) => ({
+  status,
+  totalAmount: new Prisma.Decimal(totalAmount),
+  remainingAmount: new Prisma.Decimal(remainingAmount),
+});
+
 const liveOrder = (
   id: string,
   status: OrderStatus,
@@ -86,7 +96,7 @@ describe('CloseTableSessionService', () => {
     bill: { create: jest.fn(), update: jest.fn() },
     tableSession: { findUniqueOrThrow: jest.fn(), update: jest.fn() },
     table: { update: jest.fn() },
-    order: { findMany: jest.fn(), updateMany: jest.fn() },
+    order: { findMany: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
     orderItem: { updateMany: jest.fn() },
   };
 
@@ -112,7 +122,7 @@ describe('CloseTableSessionService', () => {
     findUniqueMock.mockResolvedValue(sessionRow());
     tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.OPEN,
-      bill: { remainingAmount: new Prisma.Decimal('0') },
+      bill: billRow(BillStatus.PAID, '5900'),
     });
     tx.tableSession.update.mockResolvedValue(
       sessionRow({
@@ -126,6 +136,7 @@ describe('CloseTableSessionService', () => {
     tx.table.update.mockResolvedValue({});
     tx.order.findMany.mockResolvedValue([]);
     tx.order.updateMany.mockResolvedValue({ count: 0 });
+    tx.order.count.mockResolvedValue(0);
     tx.orderItem.updateMany.mockResolvedValue({ count: 0 });
   });
 
@@ -174,10 +185,116 @@ describe('CloseTableSessionService', () => {
     );
   });
 
+  describe('final bill status', () => {
+    const closedBillData = () =>
+      (tx.bill.update.mock.calls[0] as [{ data: { status: BillStatus } }])[0]
+        .data;
+
+    it('keeps a settled bill PAID without counting orders', async () => {
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+      expect(tx.order.count).not.toHaveBeenCalled();
+    });
+
+    it('marks an untouched OPEN bill with total 0 and no orders as VOID', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+
+      await closeAs(Role.WAITER);
+
+      expect(tx.order.count).toHaveBeenCalledWith({
+        where: {
+          tableSessionId: 'session-1',
+          status: { not: OrderStatus.CANCELLED },
+        },
+      });
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.bill.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ resolvedByStaffUserId: 'staff-1' }),
+        }),
+      );
+    });
+
+    it('marks a bill whose orders were all cancelled as VOID on a counter session', async () => {
+      findUniqueMock.mockResolvedValue(sessionRow({ isCounter: true }));
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+
+      await closeAs(Role.CASHIER);
+
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.table.update).not.toHaveBeenCalled();
+    });
+
+    it('marks the bill created for a legacy session without orders as VOID', async () => {
+      findUniqueMock.mockResolvedValue(sessionRow({ bill: null }));
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+
+      await closeAs(Role.CASHIER);
+
+      expect(tx.bill.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'bill-created' },
+          data: expect.objectContaining({ status: BillStatus.VOID }),
+        }),
+      );
+    });
+
+    it('keeps PAID when a free item was ordered and not cancelled', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+      tx.order.count.mockResolvedValue(1);
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+    });
+
+    it('keeps PAID for a bill fully settled by a 100% discount', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.PAID, '0'),
+      });
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.PAID);
+      expect(tx.order.count).not.toHaveBeenCalled();
+    });
+
+    it('counts orders only after unpaid ones were cancelled by the close', async () => {
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: billRow(BillStatus.OPEN, '0'),
+      });
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('order-3', OrderStatus.AWAITING_PAYMENT, 'Papas fritas'),
+      ]);
+
+      await closeAs(Role.WAITER);
+
+      expect(closedBillData().status).toBe(BillStatus.VOID);
+      expect(tx.order.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.order.count.mock.invocationCallOrder[0],
+      );
+    });
+  });
+
   it('rejects closing a session with pending balance', async () => {
     tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.OPEN,
-      bill: { remainingAmount: new Prisma.Decimal('15000') },
+      bill: billRow(BillStatus.PARTIALLY_PAID, '20000', '15000'),
     });
 
     await expect(closeAs(Role.WAITER)).rejects.toBeInstanceOf(
@@ -195,7 +312,7 @@ describe('CloseTableSessionService', () => {
     );
     tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.OPEN,
-      bill: { remainingAmount: new Prisma.Decimal('5900') },
+      bill: billRow(BillStatus.OPEN, '5900', '5900'),
     });
 
     await expect(closeAs(Role.CASHIER)).rejects.toBeInstanceOf(
@@ -207,7 +324,7 @@ describe('CloseTableSessionService', () => {
   it('answers 409 when the session was closed while waiting for the bill lock', async () => {
     tx.tableSession.findUniqueOrThrow.mockResolvedValue({
       status: TableSessionStatus.CLOSED,
-      bill: { remainingAmount: new Prisma.Decimal('0') },
+      bill: billRow(BillStatus.PAID, '5900'),
     });
 
     const error = await closeAs(Role.CASHIER).catch(

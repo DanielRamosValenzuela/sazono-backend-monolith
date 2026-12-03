@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import {
   BillStatus,
+  OrderStatus,
+  type Prisma,
   Role,
   TableSessionStatus,
   TableStatus,
@@ -30,6 +32,22 @@ import {
 } from './settle-session-orders';
 
 const FORCE_CLOSE_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
+
+async function finalBillStatus(
+  tx: Prisma.TransactionClient,
+  tableSessionId: string,
+  bill: { status: BillStatus; totalAmount: Prisma.Decimal } | null,
+): Promise<BillStatus> {
+  if (bill?.status !== BillStatus.OPEN || !bill.totalAmount.isZero()) {
+    return BillStatus.PAID;
+  }
+
+  const keptOrders = await tx.order.count({
+    where: { tableSessionId, status: { not: OrderStatus.CANCELLED } },
+  });
+
+  return keptOrders === 0 ? BillStatus.VOID : BillStatus.PAID;
+}
 
 @Injectable()
 export class CloseTableSessionService {
@@ -98,7 +116,16 @@ export class CloseTableSessionService {
 
         const current = await tx.tableSession.findUniqueOrThrow({
           where: { id: existingSession.id },
-          select: { status: true, bill: { select: { remainingAmount: true } } },
+          select: {
+            status: true,
+            bill: {
+              select: {
+                status: true,
+                totalAmount: true,
+                remainingAmount: true,
+              },
+            },
+          },
         });
 
         if (!ACTIVE_TABLE_SESSION_STATUSES.includes(current.status)) {
@@ -162,7 +189,7 @@ export class CloseTableSessionService {
             id: billId,
           },
           data: {
-            status: BillStatus.PAID,
+            status: await finalBillStatus(tx, existingSession.id, current.bill),
             resolvedByStaffUserId: context.staffUserId,
             closeReason: normalizedCloseReason,
             closedAt,
