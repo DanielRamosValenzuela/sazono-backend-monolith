@@ -77,7 +77,7 @@ export class CreateTerminalChargeDto {
   tipAmount?: string;
 }
 
-const APPROVER_PIN_PATTERN = /^d{4,6}$/;
+const APPROVER_PIN_PATTERN = /^\d{4,6}$/;
 
 const isPresent = (value: unknown) => value !== undefined && value !== null;
 

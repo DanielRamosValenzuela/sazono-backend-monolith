@@ -46,6 +46,7 @@ describe('ConfirmRedirectPaymentService order created event', () => {
 
   const txOrderFindUnique = jest.fn();
   const txMock = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     order: {
       findUnique: txOrderFindUnique,
       update: jest
