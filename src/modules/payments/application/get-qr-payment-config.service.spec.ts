@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { PaymentGatewayProvider, TableStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { BranchTipConfigService } from '../../branches/application/branch-tip-config.service';
 import { GetQrPaymentConfigService } from './get-qr-payment-config.service';
 import type { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -31,20 +32,28 @@ describe('GetQrPaymentConfigService', () => {
     getPayment: jest.fn(),
   };
 
+  const tipReadOneMock = jest.fn();
+  const branchTipConfigService = {
+    readOne: tipReadOneMock,
+  } as unknown as BranchTipConfigService;
+
   let service: GetQrPaymentConfigService;
 
   beforeEach(() => {
     jest.clearAllMocks();
     registryGetMock.mockReturnValue(embeddedGateway);
+    tipReadOneMock.mockResolvedValue(null);
     service = new GetQrPaymentConfigService(
       prisma,
       restaurantPaymentAccountRepository,
       paymentGatewayRegistry,
+      branchTipConfigService,
     );
   });
 
   const table = {
     id: 'table-1',
+    branchId: 'branch-1',
     status: TableStatus.OCCUPIED,
     branch: { restaurantId: 'restaurant-1' },
   };
@@ -130,5 +139,21 @@ describe('GetQrPaymentConfigService', () => {
       ],
     });
     expect(findConnectedByRestaurantMock).toHaveBeenCalledWith('restaurant-1');
+  });
+
+  it('adds the branch tip suggestion when it is configured', async () => {
+    tableFindUniqueMock.mockResolvedValue(table);
+    findConnectedByRestaurantMock.mockResolvedValue([]);
+    tipReadOneMock.mockResolvedValue({
+      tipDefaultPercent: 10,
+      tipPresets: [0, 10, 15, 20],
+    });
+
+    await expect(service.execute('qr-token-1')).resolves.toEqual({
+      options: [],
+      tipDefaultPercent: 10,
+      tipPresets: [0, 10, 15, 20],
+    });
+    expect(tipReadOneMock).toHaveBeenCalledWith('branch-1');
   });
 });

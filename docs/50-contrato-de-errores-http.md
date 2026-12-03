@@ -25,6 +25,21 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 - `fields[].field` es la ruta de la propiedad (`lines.0.quantity`) y `fields[].constraints` los nombres de `class-validator` (`isEmail`, `minLength`, `isUuid`, `whitelistValidation`...), para que la UI muestre el error junto al campo.
 - Nunca se devuelve el valor recibido.
 
+## Códigos de dominio (sala, leads, caja, propina)
+
+| Código | Estado | Dónde | Campos extra |
+| --- | --- | --- | --- |
+| `TABLE_NOT_FOUND` | 404 | `PATCH`, `POST rotate-qr` y `DELETE /floor/tables/:tableId` | |
+| `TABLE_VIRTUAL` | 400 | las mismas rutas sobre la mesa virtual | |
+| `TABLE_CODE_TAKEN` | 409 | `PATCH /floor/tables/:tableId` con un código repetido en la sucursal (sin distinguir mayúsculas) | |
+| `TABLE_CODE_RESERVED` | 400 | código `MOSTRADOR` | |
+| `TABLE_HAS_ACTIVE_SESSION` | 409 | deshabilitar o cambiar el código con una cuenta abierta | |
+| `TABLE_HAS_HISTORY` | 409 | `DELETE` de una mesa que ya tuvo cuentas | |
+| `LEAD_NOT_FOUND` | 404 | `PATCH /leads/:leadId` | |
+| `CASH_OUT_EXCEEDS_DRAWER` | 409 | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado | `available` (pesos) |
+| `CASH_SESSION_ROLE_CANNOT_OPEN` | 409 | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja | |
+| `TIP_CONFIG_UNAVAILABLE` | 503 | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina | |
+
 ## Reglas para errores nuevos
 
 - Condiciones que la UI debe distinguir: `new XException({ code: 'MI_CODIGO', message: 'Texto en español con tildes.' })`.

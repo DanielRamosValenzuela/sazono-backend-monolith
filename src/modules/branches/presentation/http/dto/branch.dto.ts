@@ -2,6 +2,10 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BranchStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -128,6 +132,34 @@ class UpdateBranchSettingsDto {
   @Min(0)
   @Max(23)
   businessDayStartHour?: number;
+
+  @ApiPropertyOptional({
+    example: 10,
+    description:
+      'Propina sugerida (porcentaje 0 a 30) que sale preseleccionada al pagar por QR. 0 deja la propina en cero.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  tipDefaultPercent?: number;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [0, 5, 10, 15],
+    description:
+      'Botones de propina (porcentajes 0 a 30, entre 1 y 6 valores distintos) que ve el comensal al pagar por QR.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(30, { each: true })
+  tipPresets?: number[];
 }
 
 export class UpdateBranchDto {
@@ -197,6 +229,16 @@ class BranchSettingsResponseDto {
 
   @ApiProperty({ example: 4 })
   businessDayStartHour!: number;
+
+  @ApiPropertyOptional({
+    example: 0,
+    description:
+      'Propina sugerida preseleccionada en el pago QR. Se omite si el servidor aún no tiene la columna.',
+  })
+  tipDefaultPercent?: number;
+
+  @ApiPropertyOptional({ type: [Number], example: [0, 5, 10] })
+  tipPresets?: number[];
 }
 
 export class BranchResponseDto {

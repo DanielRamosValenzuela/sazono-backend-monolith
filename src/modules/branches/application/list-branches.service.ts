@@ -3,6 +3,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapBranchToResponse } from './branch-mapper';
+import { BranchTipConfigService } from './branch-tip-config.service';
 import type { BranchResponseDto } from '../presentation/http/dto/branch.dto';
 
 @Injectable()
@@ -10,6 +11,7 @@ export class ListBranchesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchTipConfigService: BranchTipConfigService,
   ) {}
 
   async execute(authUser: JwtPayload): Promise<BranchResponseDto[]> {
@@ -40,6 +42,12 @@ export class ListBranchesService {
       },
     });
 
-    return branches.map((branch) => mapBranchToResponse(branch));
+    const tipConfigs = await this.branchTipConfigService.readMany(
+      branches.map((branch) => branch.id),
+    );
+
+    return branches.map((branch) =>
+      mapBranchToResponse(branch, tipConfigs?.get(branch.id) ?? null),
+    );
   }
 }

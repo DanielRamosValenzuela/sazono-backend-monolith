@@ -479,6 +479,20 @@ export class QrPaymentConfigResponseDto {
       'Pasarelas conectadas y disponibles para pagar, ordenadas por prioridad. Vacio si el pago QR solo puede registrarse manualmente.',
   })
   options!: QrPaymentConfigOptionResponseDto[];
+
+  @ApiPropertyOptional({
+    example: 10,
+    description:
+      'Propina sugerida (porcentaje) que el pago QR deja preseleccionada. Se omite si el servidor aún no la tiene configurada.',
+  })
+  tipDefaultPercent?: number;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [0, 5, 10],
+    description: 'Botones de propina (porcentajes) que ve el comensal.',
+  })
+  tipPresets?: number[];
 }
 
 export class StartRedirectOrderPaymentDto {

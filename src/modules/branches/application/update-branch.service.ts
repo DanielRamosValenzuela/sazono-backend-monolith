@@ -10,6 +10,8 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { mapBranchToResponse } from './branch-mapper';
+import { BranchTipConfigService } from './branch-tip-config.service';
+import type { TipConfig } from './branch-tip-config.service';
 import type {
   BranchResponseDto,
   UpdateBranchDto,
@@ -21,6 +23,7 @@ export class UpdateBranchService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    private readonly branchTipConfigService: BranchTipConfigService,
   ) {}
 
   async execute(
@@ -62,6 +65,20 @@ export class UpdateBranchService {
       throw new ForbiddenException(
         'Debes tener rol ADMIN en la sucursal para actualizarla.',
       );
+    }
+
+    const tipPatch = {
+      tipDefaultPercent: dto.settings?.tipDefaultPercent,
+      tipPresets: dto.settings?.tipPresets,
+    };
+    const tipTouched =
+      tipPatch.tipDefaultPercent !== undefined ||
+      tipPatch.tipPresets !== undefined;
+    let tipBefore: TipConfig | null = null;
+
+    if (tipTouched) {
+      await this.branchTipConfigService.ensureWritable();
+      tipBefore = await this.branchTipConfigService.readOne(branchId);
     }
 
     const updatedBranch = await this.prisma.$transaction(async (tx) => {
@@ -212,6 +229,29 @@ export class UpdateBranchService {
           },
         });
 
+        if (tipTouched) {
+          await this.branchTipConfigService.write(tx, branchId, tipPatch);
+          await this.auditService.record(tx, {
+            restaurantId: context.restaurantId,
+            branchId,
+            actorStaffUserId: context.staffUserId,
+            actorRole: Role.ADMIN,
+            action: 'BRANCH_TIP_SETTINGS_CHANGED',
+            entityType: 'BranchSettings',
+            entityId: branchId,
+            before: tipBefore ?? undefined,
+            after: {
+              ...(tipBefore ?? {}),
+              ...(tipPatch.tipDefaultPercent !== undefined
+                ? { tipDefaultPercent: tipPatch.tipDefaultPercent }
+                : {}),
+              ...(tipPatch.tipPresets !== undefined
+                ? { tipPresets: tipPatch.tipPresets }
+                : {}),
+            },
+          });
+        }
+
         if (cashSettingsTouched) {
           const before = {
             requireOpenCashSession:
@@ -305,6 +345,9 @@ export class UpdateBranchService {
       });
     });
 
-    return mapBranchToResponse(updatedBranch);
+    return mapBranchToResponse(
+      updatedBranch,
+      await this.branchTipConfigService.readOne(branchId),
+    );
   }
 }

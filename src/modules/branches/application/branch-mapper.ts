@@ -1,5 +1,6 @@
 import type { Branch, BranchSettings } from '@prisma/client';
 import type { BranchResponseDto } from '../presentation/http/dto/branch.dto';
+import type { TipConfig } from './branch-tip-config.service';
 
 type BranchWithSettings = Branch & {
   settings: BranchSettings | null;
@@ -7,6 +8,7 @@ type BranchWithSettings = Branch & {
 
 export function mapBranchToResponse(
   branch: BranchWithSettings,
+  tipConfig: TipConfig | null = null,
 ): BranchResponseDto {
   return {
     branchId: branch.id,
@@ -31,6 +33,7 @@ export function mapBranchToResponse(
         branch.settings?.discountApprovalAmount?.toString() ?? null,
       requireOpenCashSession: branch.settings?.requireOpenCashSession ?? false,
       businessDayStartHour: branch.settings?.businessDayStartHour ?? 4,
+      ...(tipConfig ?? {}),
     },
   };
 }
