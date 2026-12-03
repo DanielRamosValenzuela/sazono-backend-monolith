@@ -275,6 +275,7 @@ export class UpdateStationTicketStatusService {
           : tableSession.table.code,
         isCounter: tableSession.isCounter,
         openedByStaffUserId: tableSession.openedByStaffUserId,
+        assignedStaffUserId: tableSession.assignedStaffUserId,
       };
 
       this.eventEmitter.emit(STATION_TICKET_READY_EVENT, event);

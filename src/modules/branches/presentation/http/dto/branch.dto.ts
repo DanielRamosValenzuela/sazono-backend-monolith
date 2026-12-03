@@ -4,6 +4,7 @@ import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -14,6 +15,9 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+export const QR_PAYMENT_MODES = ['prepaid_order'] as const;
+export const AUTO_DELIVER_MAX_MINUTES = 1440;
+
 class UpdateBranchSettingsDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -21,12 +25,13 @@ class UpdateBranchSettingsDto {
   qrOrderingEnabled?: boolean;
 
   @ApiPropertyOptional({
+    enum: QR_PAYMENT_MODES,
     example: 'prepaid_order',
-    description: 'Modo de pago QR de la sucursal.',
+    description:
+      'Modo de pago QR de la sucursal. Hoy solo existe prepaid_order: el comensal paga al pedir.',
   })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(QR_PAYMENT_MODES)
   qrPaymentMode?: string;
 
   @ApiPropertyOptional()
@@ -49,6 +54,7 @@ class UpdateBranchSettingsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(AUTO_DELIVER_MAX_MINUTES)
   autoDeliverAfterMinutes?: number | null;
 
   @ApiPropertyOptional({

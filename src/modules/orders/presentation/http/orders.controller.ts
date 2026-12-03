@@ -48,7 +48,7 @@ export class OrdersController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Crea una orden pospago de mesero, la carga a la cuenta y la enruta a las estaciones.',
+      'Crea una orden pospago de mesero, la carga a la cuenta y la enruta a las estaciones. Roles: admin, supervisor, mesero, cajero y cocina.',
   })
   createWaiterOrder(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -75,7 +75,7 @@ export class OrdersController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Resume por sesion de mesa cuantas ordenes de la sucursal estan listas y sin entregar. Aplica de paso la auto-entrega configurada por sucursal, salvo en sesiones de mesa virtual.',
+      'Resume por sesion de mesa cuantas ordenes de la sucursal estan listas y sin entregar. Solo lectura: la auto-entrega configurada por sucursal la aplica un proceso programado, salvo en sesiones de mesa virtual, y las ordenes que ya cumplieron el plazo no se cuentan.',
   })
   listBranchReadySummary(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -101,7 +101,8 @@ export class OrdersController {
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
-    summary: 'Marca como entregada una orden lista en todas sus estaciones.',
+    summary:
+      'Marca como entregada una orden lista en todas sus estaciones. Roles: admin, supervisor, cajero, mesero, cocina y barra. Si ya estaba entregada responde 200 sin cambios.',
   })
   deliverOrder(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -115,7 +116,7 @@ export class OrdersController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Cancela una orden: antes de produccion cualquier staff operativo; en produccion solo supervisor o admin con reverso de cargos.',
+      'Anula una orden. Roles: admin, supervisor y cajero (el mesero avisa a caja); una orden en produccion solo la anula un supervisor o admin con reverso de cargos; una orden prepagada exige reembolso antes (REFUND_REQUIRED).',
   })
   cancelOrder(
     @CurrentAuthUser() authUser: JwtPayload,

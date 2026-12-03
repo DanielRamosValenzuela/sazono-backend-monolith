@@ -49,3 +49,48 @@ describe.each([
     ).toBe('[]');
   });
 });
+
+describe.each([
+  ['UpdateBranchDto', UpdateBranchDto],
+  ['CreateBranchDto', CreateBranchDto],
+] as const)('%s qr payment mode and auto delivery', (_name, type) => {
+  const body = (settings: Record<string, unknown>) => ({
+    name: 'Sucursal',
+    settings,
+  });
+
+  it('only accepts prepaid_order as the qr payment mode', async () => {
+    expect(
+      await fieldsOf(
+        type as new () => object,
+        body({ qrPaymentMode: 'prepaid_order' }),
+      ),
+    ).toBe('[]');
+
+    for (const qrPaymentMode of ['postpaid_bill', 'garbage-mode', '']) {
+      expect(
+        await fieldsOf(type as new () => object, body({ qrPaymentMode })),
+      ).toContain('qrPaymentMode');
+    }
+  });
+
+  it('caps the auto delivery delay at one day', async () => {
+    for (const autoDeliverAfterMinutes of [1, 1440, null]) {
+      expect(
+        await fieldsOf(
+          type as new () => object,
+          body({ autoDeliverAfterMinutes }),
+        ),
+      ).toBe('[]');
+    }
+
+    for (const autoDeliverAfterMinutes of [0, 1441, 100000]) {
+      expect(
+        await fieldsOf(
+          type as new () => object,
+          body({ autoDeliverAfterMinutes }),
+        ),
+      ).toContain('autoDeliverAfterMinutes');
+    }
+  });
+});

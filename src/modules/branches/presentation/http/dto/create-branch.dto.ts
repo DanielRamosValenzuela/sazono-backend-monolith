@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -10,6 +11,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { AUTO_DELIVER_MAX_MINUTES, QR_PAYMENT_MODES } from './branch.dto';
 
 class CreateBranchSettingsDto {
   @ApiPropertyOptional({ default: true })
@@ -18,11 +20,13 @@ class CreateBranchSettingsDto {
   qrOrderingEnabled?: boolean;
 
   @ApiPropertyOptional({
+    enum: QR_PAYMENT_MODES,
     example: 'prepaid_order',
-    description: 'Modo inicial de pago QR para la sucursal.',
+    description:
+      'Modo inicial de pago QR para la sucursal. Hoy solo existe prepaid_order.',
   })
   @IsOptional()
-  @IsString()
+  @IsIn(QR_PAYMENT_MODES)
   qrPaymentMode?: string;
 
   @ApiPropertyOptional({ default: true })
@@ -40,6 +44,7 @@ class CreateBranchSettingsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(AUTO_DELIVER_MAX_MINUTES)
   autoDeliverAfterMinutes?: number | null;
 
   @ApiPropertyOptional({ default: false })

@@ -36,7 +36,17 @@ export class DeliverOrderService {
       Role.CASHIER,
       Role.WAITER,
       Role.KITCHEN,
+      Role.BAR,
     ]);
+
+    if (order.status === OrderStatus.DELIVERED) {
+      return mapOrder(
+        await this.prisma.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: ORDER_INCLUDE,
+        }),
+      );
+    }
 
     if (order.status !== OrderStatus.READY) {
       throw new ConflictException(

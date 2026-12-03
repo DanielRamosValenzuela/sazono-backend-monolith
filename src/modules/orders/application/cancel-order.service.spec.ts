@@ -85,7 +85,7 @@ describe('CancelOrderService', () => {
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       branchId: 'branch-1',
-      roles: ['WAITER'],
+      roles: ['CASHIER'],
     });
     transactionMock.mockResolvedValue([]);
     orderFindUniqueOrThrowMock.mockResolvedValue({
@@ -109,7 +109,7 @@ describe('CancelOrderService', () => {
     expect(transactionMock).toHaveBeenCalled();
   });
 
-  it('allows a WAITER to cancel a ROUTED order (queued, no ticket started yet)', async () => {
+  it('allows a CASHIER to cancel a ROUTED order (queued, no ticket started yet)', async () => {
     orderFindUniqueMock.mockResolvedValue({
       id: 'order-2',
       branchId: 'branch-1',
@@ -121,7 +121,7 @@ describe('CancelOrderService', () => {
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       branchId: 'branch-1',
-      roles: ['WAITER'],
+      roles: ['CASHIER'],
     });
 
     const billItemUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
@@ -208,7 +208,57 @@ describe('CancelOrderService', () => {
     });
   });
 
-  it('still blocks a WAITER from cancelling an order that is IN_PREPARATION', async () => {
+  it.each(['WAITER', 'KITCHEN', 'BAR'])(
+    'tells a %s who can cancel instead of the generic permission error',
+    async (role) => {
+      orderFindUniqueMock.mockResolvedValue({
+        id: 'order-4',
+        branchId: 'branch-1',
+        status: OrderStatus.ROUTED,
+        paymentPolicy: PaymentPolicy.POSTPAID,
+        billId: 'bill-1',
+        orderItems: [],
+      });
+      ensureAccessMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        branchId: 'branch-1',
+        roles: [role],
+      });
+
+      await expect(
+        service.execute(authUser, 'order-4', {}),
+      ).rejects.toMatchObject({
+        message:
+          'Solo caja, supervisor o admin puede anular una orden; avisa a caja.',
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('asks the access service about every operative role so the waiter reaches the specific message', async () => {
+    orderFindUniqueMock.mockResolvedValue({
+      id: 'order-5',
+      branchId: 'branch-1',
+      status: OrderStatus.ROUTED,
+      paymentPolicy: PaymentPolicy.POSTPAID,
+      billId: 'bill-1',
+      orderItems: [],
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      branchId: 'branch-1',
+      roles: ['WAITER'],
+    });
+
+    await expect(
+      service.execute(authUser, 'order-5', {}),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ensureAccessMock.mock.calls[0][2]).toEqual(
+      expect.arrayContaining(['ADMIN', 'SUPERVISOR', 'CASHIER', 'WAITER']),
+    );
+  });
+
+  it('still blocks a CASHIER from cancelling an order that is IN_PREPARATION', async () => {
     orderFindUniqueMock.mockResolvedValue({
       id: 'order-3',
       branchId: 'branch-1',
@@ -220,7 +270,7 @@ describe('CancelOrderService', () => {
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       branchId: 'branch-1',
-      roles: ['WAITER'],
+      roles: ['CASHIER'],
     });
 
     await expect(

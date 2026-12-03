@@ -1,9 +1,14 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { lockMenuItem } from './lock-menu-item';
 import { mapModifierGroup } from './menu-mapper';
 import type {
   ModifierGroupResponseDto,
@@ -67,18 +72,22 @@ export class SetMenuItemModifierGroupsService {
 
     const groupsById = new Map(groups.map((group) => [group.id, group]));
 
-    await this.prisma.$transaction([
-      this.prisma.menuItemModifierGroup.deleteMany({
+    await this.prisma.$transaction(async (tx) => {
+      if (!(await lockMenuItem(tx, menuItemId))) {
+        throw new NotFoundException('El item indicado no existe.');
+      }
+
+      await tx.menuItemModifierGroup.deleteMany({
         where: { menuItemId },
-      }),
-      this.prisma.menuItemModifierGroup.createMany({
+      });
+      await tx.menuItemModifierGroup.createMany({
         data: uniqueGroupIds.map((modifierGroupId, index) => ({
           menuItemId,
           modifierGroupId,
           sortOrder: index,
         })),
-      }),
-    ]);
+      });
+    });
 
     return uniqueGroupIds.map((modifierGroupId) =>
       mapModifierGroup(groupsById.get(modifierGroupId)!),

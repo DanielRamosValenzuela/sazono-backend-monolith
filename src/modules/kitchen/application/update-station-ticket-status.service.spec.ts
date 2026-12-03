@@ -80,6 +80,7 @@ describe('UpdateStationTicketStatusService', () => {
         ticketNumber: null,
         customerLabel: null,
         openedByStaffUserId: 'staff-opener-1',
+        assignedStaffUserId: 'staff-assigned-1',
         table: {
           code: 'M01',
         },
@@ -224,6 +225,7 @@ describe('UpdateStationTicketStatusService', () => {
       label: 'M01',
       isCounter: false,
       openedByStaffUserId: 'staff-opener-1',
+      assignedStaffUserId: 'staff-assigned-1',
     });
   });
 
@@ -257,6 +259,7 @@ describe('UpdateStationTicketStatusService', () => {
       label: '#12 Ana',
       isCounter: true,
       openedByStaffUserId: 'staff-opener-1',
+      assignedStaffUserId: 'staff-assigned-1',
     });
   });
 

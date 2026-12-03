@@ -45,6 +45,8 @@ const IN_PRODUCTION_STATUSES: OrderStatus[] = [
   OrderStatus.READY,
 ];
 
+const CANCEL_ORDER_ROLES: Role[] = [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER];
+
 export const REFUND_REQUIRED_CODE = 'REFUND_REQUIRED';
 
 export const refundRequiredBody = (billId: string) => ({
@@ -82,8 +84,14 @@ export class CancelOrderService {
     const context = await this.branchAccessService.ensureAccess(
       authUser,
       order.branchId,
-      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
+      [...CANCEL_ORDER_ROLES, Role.WAITER, Role.KITCHEN, Role.BAR],
     );
+
+    if (!context.roles.some((role) => CANCEL_ORDER_ROLES.includes(role))) {
+      throw new ForbiddenException(
+        'Solo caja, supervisor o admin puede anular una orden; avisa a caja.',
+      );
+    }
 
     const reason = dto.reason?.trim() || null;
 
