@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { LocalePipe } from '../../../../common/http/locale.pipe';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
@@ -259,7 +260,7 @@ export class MenusController {
   upsertMenuCategoryTranslation(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
-    @Param('locale') locale: string,
+    @Param('locale', LocalePipe) locale: string,
     @Body() dto: UpsertCategoryTranslationDto,
   ): Promise<{ locale: string; name: string; description: string | null }> {
     return this.upsertMenuCategoryTranslationService.execute(
@@ -449,7 +450,7 @@ export class MenusController {
   upsertMenuItemTranslation(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
-    @Param('locale') locale: string,
+    @Param('locale', LocalePipe) locale: string,
     @Body() dto: UpsertItemTranslationDto,
   ): Promise<{ locale: string; name: string; description: string | null }> {
     return this.upsertMenuItemTranslationService.execute(

@@ -6,6 +6,7 @@ import {
   Patch,
   Post,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -70,7 +71,7 @@ export class BranchesController {
   })
   update(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('branchId') branchId: string,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
     @Body() dto: UpdateBranchDto,
   ): Promise<BranchResponseDto> {
     return this.updateBranchService.execute(authUser, branchId, dto);

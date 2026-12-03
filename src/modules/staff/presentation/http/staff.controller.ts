@@ -6,6 +6,7 @@ import {
   Patch,
   Post,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -70,7 +71,7 @@ export class StaffController {
   })
   update(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('staffUserId') staffUserId: string,
+    @Param('staffUserId', ParseUUIDPipe) staffUserId: string,
     @Body() dto: UpdateStaffUserDto,
   ): Promise<StaffUserResponseDto> {
     return this.updateStaffUserService.execute(authUser, staffUserId, dto);

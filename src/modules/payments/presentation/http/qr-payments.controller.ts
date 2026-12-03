@@ -1,4 +1,11 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CreateBillSplitService } from '../../application/create-bill-split.service';
@@ -73,7 +80,7 @@ export class QrPaymentsController {
   })
   getQrOrderPaymentStatus(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
   ): Promise<QrOrderPaymentStatusResponseDto> {
     return this.getQrOrderPaymentStatusService.execute(qrToken, orderId);
   }
@@ -85,7 +92,7 @@ export class QrPaymentsController {
   })
   payQrOrder(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: PayQrOrderDto,
   ): Promise<PaymentResultResponseDto> {
     return this.payQrOrderService.execute(qrToken, orderId, dto);
@@ -98,7 +105,7 @@ export class QrPaymentsController {
   })
   startQrOrderRedirectPayment(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: StartRedirectOrderPaymentDto,
   ): Promise<RedirectPaymentResponseDto> {
     return this.startRedirectPaymentService.startForQrOrder(

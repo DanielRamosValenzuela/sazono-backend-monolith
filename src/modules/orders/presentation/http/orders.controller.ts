@@ -6,6 +6,7 @@ import {
   Post,
   Query,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -92,7 +93,7 @@ export class OrdersController {
   })
   getOrderDetail(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
   ): Promise<OrderResponseDto> {
     return this.getOrderDetailService.execute(authUser, orderId);
   }
@@ -105,7 +106,7 @@ export class OrdersController {
   })
   deliverOrder(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
   ): Promise<OrderResponseDto> {
     return this.deliverOrderService.execute(authUser, orderId);
   }
@@ -119,7 +120,7 @@ export class OrdersController {
   })
   cancelOrder(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: CancelOrderDto,
   ): Promise<OrderResponseDto> {
     return this.cancelOrderService.execute(authUser, orderId, dto);

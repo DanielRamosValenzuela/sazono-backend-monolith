@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
@@ -39,7 +47,7 @@ export class PaymentsController {
   })
   payBill(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
     @Body() dto: PayStaffBillDto,
   ): Promise<PaymentResultResponseDto> {
     return this.payBillService.execute(authUser, billId, dto);
@@ -53,7 +61,7 @@ export class PaymentsController {
   })
   listBillPayments(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
   ): Promise<PaymentSummaryResponseDto[]> {
     return this.listBillPaymentsService.execute(authUser, billId);
   }
@@ -67,7 +75,7 @@ export class PaymentsController {
   })
   createBillSplit(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
     @Body() dto: CreateBillSplitDto,
   ): Promise<BillSplitResponseDto> {
     return this.createBillSplitService.executeForStaff(authUser, billId, dto);
@@ -81,7 +89,7 @@ export class PaymentsController {
   })
   getCurrentBillSplit(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('billId') billId: string,
+    @Param('billId', ParseUUIDPipe) billId: string,
   ): Promise<BillSplitResponseDto | null> {
     return this.getCurrentBillSplitService.executeForStaff(authUser, billId);
   }

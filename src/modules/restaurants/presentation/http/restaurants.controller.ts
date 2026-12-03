@@ -7,6 +7,7 @@ import {
   Post,
   Query,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -101,7 +102,7 @@ export class RestaurantsController {
       'Retorna el detalle de un restaurante con sus sucursales y su staff.',
   })
   getRestaurantDetail(
-    @Param('restaurantId') restaurantId: string,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
   ): Promise<RestaurantDetailResponseDto> {
     return this.getRestaurantDetailService.execute(restaurantId);
   }
@@ -113,7 +114,7 @@ export class RestaurantsController {
     summary: 'Actualiza parcialmente los datos de un restaurante cliente.',
   })
   updateRestaurant(
-    @Param('restaurantId') restaurantId: string,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
     @Body() dto: UpdateRestaurantDto,
   ): Promise<RestaurantSummaryResponseDto> {
     return this.updateRestaurantService.execute(restaurantId, dto);

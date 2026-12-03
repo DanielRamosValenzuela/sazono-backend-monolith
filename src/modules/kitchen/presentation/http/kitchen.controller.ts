@@ -6,6 +6,7 @@ import {
   Post,
   Query,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -55,7 +56,7 @@ export class KitchenController {
   })
   updateStationTicketStatus(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('stationTicketId') stationTicketId: string,
+    @Param('stationTicketId', ParseUUIDPipe) stationTicketId: string,
     @Body() dto: UpdateStationTicketStatusDto,
   ): Promise<StationTicketResponseDto> {
     return this.updateStationTicketStatusService.execute(

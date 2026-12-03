@@ -9,6 +9,7 @@ import {
   Put,
   Query,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -130,7 +131,7 @@ export class FloorController {
   })
   getCurrentTableSession(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableId') tableId: string,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
   ): Promise<TableSessionResponseDto> {
     return this.getCurrentTableSessionService.execute(authUser, tableId);
   }
@@ -144,7 +145,7 @@ export class FloorController {
   })
   closeTableSession(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableSessionId') tableSessionId: string,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
     @Body() dto: CloseTableSessionDto,
   ): Promise<TableSessionResponseDto> {
     return this.closeTableSessionService.execute(authUser, tableSessionId, dto);
@@ -159,7 +160,7 @@ export class FloorController {
   })
   abandonTableSession(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableSessionId') tableSessionId: string,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
     @Body() dto: AbandonTableSessionDto,
   ): Promise<TableSessionResponseDto> {
     return this.abandonTableSessionService.execute(
@@ -178,7 +179,7 @@ export class FloorController {
   })
   assignTableSession(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableSessionId') tableSessionId: string,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
     @Body() dto: AssignTableSessionDto,
   ): Promise<TableSessionResponseDto> {
     return this.assignTableSessionService.execute(
@@ -222,7 +223,7 @@ export class FloorController {
   })
   renameTableZone(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('zoneId') zoneId: string,
+    @Param('zoneId', ParseUUIDPipe) zoneId: string,
     @Body() dto: RenameTableZoneDto,
   ): Promise<TableZoneResponseDto> {
     return this.renameTableZoneService.execute(authUser, zoneId, dto);
@@ -236,7 +237,7 @@ export class FloorController {
   })
   deleteTableZone(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('zoneId') zoneId: string,
+    @Param('zoneId', ParseUUIDPipe) zoneId: string,
   ): Promise<void> {
     return this.deleteTableZoneService.execute(authUser, zoneId);
   }
@@ -249,7 +250,7 @@ export class FloorController {
   })
   setTableZone(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableId') tableId: string,
+    @Param('tableId', ParseUUIDPipe) tableId: string,
     @Body() dto: SetTableZoneDto,
   ): Promise<TableResponseDto> {
     return this.setTableZoneService.execute(authUser, tableId, dto);
@@ -263,7 +264,7 @@ export class FloorController {
   })
   setZoneStaff(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('zoneId') zoneId: string,
+    @Param('zoneId', ParseUUIDPipe) zoneId: string,
     @Body() dto: SetZoneStaffDto,
   ): Promise<TableZoneResponseDto> {
     return this.setZoneStaffService.execute(authUser, zoneId, dto);
@@ -306,7 +307,7 @@ export class FloorController {
   })
   renameCounterSession(
     @CurrentAuthUser() authUser: JwtPayload,
-    @Param('tableSessionId') tableSessionId: string,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
     @Body() dto: RenameCounterSessionDto,
   ): Promise<CounterSessionResponseDto> {
     return this.renameCounterSessionService.execute(
