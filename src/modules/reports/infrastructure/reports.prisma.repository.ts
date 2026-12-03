@@ -93,6 +93,8 @@ export type RefundTotalRecord = {
   vat: Prisma.Decimal.Value;
 };
 
+export type DiscountOnlyTotal = { bills: number; amount: Prisma.Decimal };
+
 export type RefundsByMethodRecord = {
   method: string;
   refunds: number;
@@ -517,15 +519,20 @@ export class ReportsPrismaRepository {
     `);
   }
 
-  async findDiscountOnlyTotal(filter: BillFilter): Promise<Prisma.Decimal> {
+  async findDiscountOnlyTotal(filter: BillFilter): Promise<DiscountOnlyTotal> {
     const rows = await this.prisma.$queryRaw<
-      { amount: Prisma.Decimal.Value }[]
+      { bills: number; amount: Prisma.Decimal.Value }[]
     >(Prisma.sql`
-      SELECT COALESCE(SUM(discount_amount), 0) AS amount
+      SELECT
+        COUNT(*)::int AS bills,
+        COALESCE(SUM(discount_amount), 0) AS amount
       FROM (${discountOnlyBillsSql(filter)}) d
     `);
 
-    return new Prisma.Decimal(rows[0]?.amount ?? 0);
+    return {
+      bills: Number(rows[0]?.bills ?? 0),
+      amount: new Prisma.Decimal(rows[0]?.amount ?? 0),
+    };
   }
 
   findRefundsByMethod(

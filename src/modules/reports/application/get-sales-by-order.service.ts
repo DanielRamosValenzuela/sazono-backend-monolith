@@ -10,6 +10,7 @@ import {
   type BillPageRecord,
   type BillPaymentRecord,
   type BillRowRecord,
+  type DiscountOnlyTotal,
   type MethodTotalRecord,
   type RefundsByMethodRecord,
 } from '../infrastructure/reports.prisma.repository';
@@ -93,6 +94,7 @@ export type SalesByOrderRow = {
 export type SalesByOrderTotals = {
   bills: number;
   partialCollections: { bills: number; amount: string };
+  discountOnly: { bills: number; amount: string };
   paymentsCount: number;
   total: string;
   discounts: string;
@@ -297,7 +299,7 @@ export function buildSalesByOrderTotals(
   billCount: number,
   methodTotals: MethodTotalRecord[],
   allRefundsByMethod: RefundsByMethodRecord[] | null = null,
-  discountOnlyAmount: Prisma.Decimal = ZERO,
+  discountOnly: DiscountOnlyTotal = { bills: 0, amount: ZERO },
 ): SalesByOrderTotals {
   const sums = emptyMethodSums();
   const rowRefunds = emptyMethodSums();
@@ -308,7 +310,7 @@ export function buildSalesByOrderTotals(
   let rowsTipRefunded = ZERO;
   let paymentsCount = 0;
   const discounts = new Prisma.Decimal(methodTotals[0]?.discounts ?? 0).add(
-    discountOnlyAmount,
+    discountOnly.amount,
   );
 
   for (const record of methodTotals) {
@@ -359,6 +361,10 @@ export function buildSalesByOrderTotals(
     partialCollections: {
       bills: methodTotals[0]?.partial_bills ?? 0,
       amount: money(methodTotals[0]?.partial_amount ?? 0),
+    },
+    discountOnly: {
+      bills: discountOnly.bills,
+      amount: money(discountOnly.amount),
     },
     paymentsCount,
     total: money(total.add(discounts)),
@@ -436,6 +442,31 @@ function salesRowToCsv(row: SalesByOrderRow, timeZone: string): CsvCell[] {
 }
 
 const OTHER_PERIOD_LABEL = 'REEMBOLSOS DE OTROS PERIODOS';
+const DISCOUNT_ONLY_LABEL = 'CUENTAS CERRADAS 100% CON DESCUENTO SIN COBRO';
+
+function salesDiscountOnlyToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
+  const { discountOnly } = totals;
+
+  if (discountOnly.bills === 0 && Number(discountOnly.amount) === 0) {
+    return null;
+  }
+
+  return [
+    DISCOUNT_ONLY_LABEL,
+    discountOnly.bills,
+    '',
+    '',
+    '',
+    '',
+    '',
+    null,
+    '',
+    Number(discountOnly.amount),
+    Number(discountOnly.amount),
+    0,
+    ...Array<CsvCell>(SALES_BY_ORDER_CSV_HEADERS.length - 12).fill(''),
+  ];
+}
 
 function salesOtherPeriodToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   const other = totals.otherPeriod;
@@ -624,6 +655,12 @@ export class GetSalesByOrderService {
         CURSOR_KINDS[filter.orderBy],
       );
     } while (cursor !== null);
+
+    const discountOnlyRow = salesDiscountOnlyToCsv(totals);
+
+    if (discountOnlyRow) {
+      yield discountOnlyRow;
+    }
 
     const otherPeriodRow = salesOtherPeriodToCsv(totals);
 

@@ -162,6 +162,29 @@ describe('ReportsPrismaRepository hierarchy queries', () => {
     });
   });
 
+  describe('findDiscountOnlyTotal', () => {
+    it('counts and sums the fully discounted bills without payment', async () => {
+      queryRawMock.mockResolvedValue([{ bills: 2, amount: '9000' }]);
+
+      const total = await repository.findDiscountOnlyTotal(filter);
+      const query = queryRawMock.mock.calls[0][0] as Prisma.Sql;
+
+      expect(total.bills).toBe(2);
+      expect(total.amount.toString()).toBe('9000');
+      expect(query.sql).toContain('COUNT(*)::int AS bills');
+      expect(query.sql).toContain('NOT EXISTS (SELECT 1 FROM payments np');
+    });
+
+    it('returns zeros when nothing matches', async () => {
+      queryRawMock.mockResolvedValue([]);
+
+      const total = await repository.findDiscountOnlyTotal(filter);
+
+      expect(total.bills).toBe(0);
+      expect(total.amount.toString()).toBe('0');
+    });
+  });
+
   describe('findRefundItemLines', () => {
     it('adds refunded items as negative lines per product from succeeded refunds', async () => {
       const query = await lastQuery(() =>
