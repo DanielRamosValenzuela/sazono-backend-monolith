@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   BillStatus,
   Prisma,
+  TaxDocumentStatus,
   TaxDocumentType,
   type PaymentMethod,
 } from '@prisma/client';
@@ -38,6 +39,7 @@ type BoletaRow = {
   legalCity: string | null;
   economicActivityCode: number | null;
   items: {
+    id: string;
     description: string;
     quantity: number;
     unitPrice: string;
@@ -45,10 +47,27 @@ type BoletaRow = {
     discountAmount: string;
   }[];
   lastPayment: { id: string; method: PaymentMethod | null } | null;
+  boletas: {
+    status: string;
+    totalAmount: string;
+    tipAmount: string;
+    billItemIds: string[] | null;
+  }[];
 };
 
-export function boletaIdempotencyKey(billId: string): string {
-  return `boleta:${billId}`;
+const INVOICED_STATUSES: string[] = [
+  TaxDocumentStatus.PENDING,
+  TaxDocumentStatus.ISSUED,
+  TaxDocumentStatus.REJECTED,
+];
+
+export function boletaIdempotencyKey(
+  billId: string,
+  roundPaymentId?: string | null,
+): string {
+  return roundPaymentId
+    ? `boleta:${billId}:p:${roundPaymentId}`
+    : `boleta:${billId}`;
 }
 
 export async function enqueueBoletaForPaidBill(
@@ -85,6 +104,7 @@ export async function enqueueBoletaForPaidBill(
         SELECT COALESCE(
           json_agg(
             json_build_object(
+              'id', i.id,
               'description', i.description,
               'quantity', i.quantity,
               'unitPrice', i.unit_price::text,
@@ -103,7 +123,23 @@ export async function enqueueBoletaForPaidBill(
         WHERE p.bill_id = b.id AND p.status = 'PAID'
         ORDER BY p.paid_at DESC
         LIMIT 1
-      ) AS "lastPayment"
+      ) AS "lastPayment",
+      (
+        SELECT COALESCE(
+          json_agg(
+            json_build_object(
+              'status', t.status::text,
+              'totalAmount', t.total_amount::text,
+              'tipAmount', t.tip_amount::text,
+              'billItemIds', t.request_snapshot -> 'billItemIds'
+            ) ORDER BY t.created_at ASC
+          ),
+          '[]'::json
+        )
+        FROM tax_documents t
+        WHERE t.bill_id = b.id
+          AND t.type IN ('BOLETA_AFECTA', 'BOLETA_EXENTA')
+      ) AS boletas
     FROM bills b
     JOIN branches br ON br.id = b.branch_id
     JOIN restaurants r ON r.id = br.restaurant_id
@@ -123,26 +159,54 @@ export async function enqueueBoletaForPaidBill(
     tipAmount: new Prisma.Decimal(row.tipAmount),
   };
   const restaurantId = row.restaurantId;
-  const idempotencyKey = boletaIdempotencyKey(bill.id);
+  const lastPayment = row.lastPayment;
+  const invoiced = row.boletas.filter((boleta) =>
+    INVOICED_STATUSES.includes(boleta.status),
+  );
+  const invoicedAmount = invoiced.reduce(
+    (total, boleta) => total.add(boleta.totalAmount),
+    new Prisma.Decimal(0),
+  );
+  const invoicedTip = invoiced.reduce(
+    (total, boleta) => total.add(boleta.tipAmount),
+    new Prisma.Decimal(0),
+  );
+  const invoicedItemIds = new Set(
+    invoiced.flatMap((boleta) => boleta.billItemIds ?? []),
+  );
+  const idempotencyKey =
+    row.boletas.length === 0
+      ? boletaIdempotencyKey(bill.id)
+      : boletaIdempotencyKey(bill.id, lastPayment?.id);
 
-  const { consumptionAmount } = computeBillTotals(
+  const { consumptionAmount: billConsumption } = computeBillTotals(
     bill.subtotalAmount,
     bill.tipAmount,
     bill.discountAmount,
   );
+  const consumptionAmount = billConsumption.sub(invoicedAmount);
 
   if (consumptionAmount.lte(0)) {
+    if (invoicedAmount.gt(billConsumption)) {
+      logger.warn(
+        `La cuenta ${bill.id} tiene boletas por ${invoicedAmount.toString()} y un consumo de ${billConsumption.toString()}.`,
+      );
+    }
+
     return;
   }
 
-  const items = row.items.map((item) => ({
+  const tipAmount = Prisma.Decimal.max(bill.tipAmount.sub(invoicedTip), 0);
+  const pendingItems = row.items.filter(
+    (item) => !invoicedItemIds.has(item.id),
+  );
+  const items = pendingItems.map((item) => ({
     description: item.description,
     quantity: item.quantity,
     unitPrice: new Prisma.Decimal(item.unitPrice),
     totalPrice: new Prisma.Decimal(item.totalPrice),
     discountAmount: new Prisma.Decimal(item.discountAmount),
   }));
-  const lastPayment = row.lastPayment;
   const restaurant = {
     timezone: row.timezone,
     taxId: row.taxId,
@@ -177,7 +241,8 @@ export async function enqueueBoletaForPaidBill(
       consumption: consumptionAmount.toNumber(),
       net: netAmount.toNumber(),
       vat: vatAmount.toNumber(),
-      tip: bill.tipAmount.toNumber(),
+      tip: tipAmount.toNumber(),
+      billItemIds: pendingItems.map((item) => item.id),
     });
   } catch (error) {
     logger.error(
@@ -196,7 +261,7 @@ export async function enqueueBoletaForPaidBill(
     type: TaxDocumentType.BOLETA_AFECTA,
     netAmount,
     vatAmount,
-    tipAmount: bill.tipAmount,
+    tipAmount,
     totalAmount: consumptionAmount,
     snapshot,
     environment: account.environment,

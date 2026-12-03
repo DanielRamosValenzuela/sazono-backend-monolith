@@ -56,6 +56,7 @@ export type BoletaSnapshot = SnapshotBase & {
   paymentMethod: string | null;
   lines: SnapshotLine[];
   discountTotal: number;
+  billItemIds?: string[];
 };
 
 export type CreditNoteSnapshot = SnapshotBase & {
@@ -90,6 +91,7 @@ export type BoletaSnapshotInput = {
   net: number;
   vat: number;
   tip: number;
+  billItemIds?: string[];
 };
 
 export type CreditNoteSnapshotInput = {
@@ -238,6 +240,7 @@ export function buildBoletaSnapshot(
     discountTotal: lines.reduce((acc, line) => acc + line.discount, 0),
     totals: { gross, net: input.net, vat: input.vat, exempt: 0 },
     tip: roundClp(input.tip),
+    ...(input.billItemIds ? { billItemIds: input.billItemIds } : {}),
   };
 }
 

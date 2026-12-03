@@ -5,6 +5,7 @@ type Options = {
   bill?: Record<string, unknown> | null;
   account?: unknown;
   items?: Record<string, unknown>[];
+  boletas?: Record<string, unknown>[];
 };
 
 function build(options: Options = {}) {
@@ -30,8 +31,10 @@ function build(options: Options = {}) {
           legalCommune: 'Santiago',
           legalCity: 'Santiago',
           economicActivityCode: 561000,
+          boletas: options.boletas ?? [],
           items: options.items ?? [
             {
+              id: 'item-1',
               description: 'Plato',
               quantity: 2,
               unitPrice: '5500',
@@ -59,6 +62,38 @@ function build(options: Options = {}) {
     },
   };
 }
+
+const firstRoundBoleta = {
+  status: 'ISSUED',
+  totalAmount: '10000',
+  tipAmount: '1000',
+  billItemIds: ['item-1'],
+};
+
+const secondRoundItem = {
+  id: 'item-2',
+  description: 'Postre',
+  quantity: 1,
+  unitPrice: '4000',
+  totalPrice: '4000',
+  discountAmount: '0',
+};
+
+const firstRoundItem = {
+  id: 'item-1',
+  description: 'Plato',
+  quantity: 2,
+  unitPrice: '5500',
+  totalPrice: '11000',
+  discountAmount: '1000',
+};
+
+const secondRoundBill = {
+  subtotalAmount: '15000',
+  discountAmount: '1000',
+  tipAmount: '1000',
+  lastPayment: { id: 'pay-2', method: 'CARD' },
+};
 
 const run = (tx: ReturnType<typeof build>) =>
   enqueueBoletaForPaidBill(tx as unknown as Prisma.TransactionClient, 'bill-1');
@@ -186,6 +221,150 @@ describe('enqueueBoletaForPaidBill', () => {
 
     expect(createdData(tx).requestSnapshot).toMatchObject({
       lines: [{ name: 'Consumo restaurante', total: 10000 }],
+    });
+  });
+
+  describe('second payment round on the same bill', () => {
+    it('invoices only the consumption not covered by the first boleta', async () => {
+      const tx = build({
+        bill: secondRoundBill,
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [firstRoundBoleta],
+      });
+
+      await run(tx);
+
+      expect(tx.taxDocument.createMany).toHaveBeenCalledTimes(1);
+      const data = createdData(tx);
+      expect(data).toMatchObject({
+        paymentId: 'pay-2',
+        type: 'BOLETA_AFECTA',
+        idempotencyKey: 'boleta:bill-1:p:pay-2',
+      });
+      expect((data.totalAmount as Prisma.Decimal).toString()).toBe('4000');
+      expect((data.netAmount as Prisma.Decimal).toString()).toBe('3361');
+      expect((data.vatAmount as Prisma.Decimal).toString()).toBe('639');
+      expect((data.tipAmount as Prisma.Decimal).toString()).toBe('0');
+      expect(data.requestSnapshot).toMatchObject({
+        paymentMethod: 'CARD',
+        billItemIds: ['item-2'],
+        lines: [{ name: 'Postre', quantity: 1, unitPrice: 4000, total: 4000 }],
+        totals: { gross: 4000, net: 3361, vat: 639, exempt: 0 },
+      });
+    });
+
+    it('does not invoice again when the round already has its boleta', async () => {
+      const tx = build({
+        bill: secondRoundBill,
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [
+          firstRoundBoleta,
+          {
+            status: 'PENDING',
+            totalAmount: '4000',
+            tipAmount: '0',
+            billItemIds: ['item-2'],
+          },
+        ],
+      });
+
+      await run(tx);
+
+      expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+    });
+
+    it('counts a rejected boleta as invoiced so a reissue is not duplicated', async () => {
+      const tx = build({
+        bill: secondRoundBill,
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [{ ...firstRoundBoleta, status: 'REJECTED' }],
+      });
+
+      await run(tx);
+
+      const data = createdData(tx);
+      expect((data.totalAmount as Prisma.Decimal).toString()).toBe('4000');
+      expect(data.requestSnapshot).toMatchObject({ billItemIds: ['item-2'] });
+    });
+
+    it('does not count a voided boleta as invoiced', async () => {
+      const tx = build({
+        boletas: [{ ...firstRoundBoleta, status: 'VOIDED' }],
+      });
+
+      await run(tx);
+
+      const data = createdData(tx);
+      expect((data.totalAmount as Prisma.Decimal).toString()).toBe('10000');
+      expect(data.idempotencyKey).toBe('boleta:bill-1:p:pay-1');
+    });
+
+    it('counts the boleta that replaced a voided one once', async () => {
+      const tx = build({
+        boletas: [
+          { ...firstRoundBoleta, status: 'VOIDED' },
+          { ...firstRoundBoleta, status: 'PENDING' },
+        ],
+      });
+
+      await run(tx);
+
+      expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+    });
+
+    it('falls back to a single consumption line when a bill discount changed the earlier lines', async () => {
+      const tx = build({
+        bill: { ...secondRoundBill, discountAmount: '1500' },
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [firstRoundBoleta],
+      });
+
+      await run(tx);
+
+      const data = createdData(tx);
+      expect((data.totalAmount as Prisma.Decimal).toString()).toBe('3500');
+      expect(data.requestSnapshot).toMatchObject({
+        lines: [{ name: 'Consumo restaurante', total: 3500 }],
+        totals: { gross: 3500 },
+      });
+    });
+
+    it('treats a legacy boleta without item ids as covering only its amount', async () => {
+      const tx = build({
+        bill: secondRoundBill,
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [{ ...firstRoundBoleta, billItemIds: null }],
+      });
+
+      await run(tx);
+
+      const data = createdData(tx);
+      expect((data.totalAmount as Prisma.Decimal).toString()).toBe('4000');
+      expect(data.requestSnapshot).toMatchObject({
+        lines: [{ name: 'Consumo restaurante', total: 4000 }],
+      });
+    });
+
+    it('invoices nothing and warns when the boletas already exceed the consumption', async () => {
+      const tx = build({
+        bill: { ...secondRoundBill, discountAmount: '6000' },
+        items: [firstRoundItem, secondRoundItem],
+        boletas: [firstRoundBoleta],
+      });
+
+      await run(tx);
+
+      expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps the first boleta key and snapshot item ids for a bill without boletas', async () => {
+      const tx = build();
+
+      await run(tx);
+
+      const data = createdData(tx);
+      expect(data.idempotencyKey).toBe('boleta:bill-1');
+      expect(data.requestSnapshot).toMatchObject({ billItemIds: ['item-1'] });
     });
   });
 
