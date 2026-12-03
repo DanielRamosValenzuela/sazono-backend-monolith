@@ -302,8 +302,10 @@ model BranchSettings {
   refundTipDefault        Boolean  @default(false) @map("refund_tip_default")
   discountApprovalPercent Decimal? @default(10) @map("discount_approval_percent") @db.Decimal(5, 2)
   discountApprovalAmount  Decimal? @map("discount_approval_amount") @db.Decimal(12, 2)
-  requireOpenCashSession  Boolean  @default(false) @map("require_open_cash_session")
+  requireOpenCashSession  Boolean  @default(true) @map("require_open_cash_session")
   businessDayStartHour    Int      @default(4) @map("business_day_start_hour")
+  tipDefaultPercent       Int      @default(0) @map("tip_default_percent") @db.SmallInt
+  tipPresets              Int[]    @default([0, 5, 10]) @map("tip_presets") @db.SmallInt
   branch                  Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   defaultMenu             Menu?    @relation("BranchDefaultMenu", fields: [defaultMenuId], references: [id], onDelete: SetNull)
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -415,6 +417,7 @@ model Table {
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([branchId, code])
+  @@index([zoneId])
   @@map("tables")
 }
 
@@ -446,6 +449,9 @@ model TableSession {
 
   @@index([tableId])
   @@index([branchId, status])
+  @@index([assignedStaffUserId])
+  @@index([openedByStaffUserId])
+  @@index([closedByStaffUserId])
   @@map("table_sessions")
 }
 
@@ -472,6 +478,7 @@ model StaffUserZone {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([staffUserId, zoneId])
+  @@index([zoneId])
   @@map("staff_user_zones")
 }
 
@@ -510,6 +517,7 @@ model MenuCategory {
 
   @@index([menuId, sortOrder])
   @@index([menuId, parentId, sortOrder])
+  @@index([parentId])
   @@map("menu_categories")
 }
 
@@ -546,6 +554,7 @@ model MenuItem {
   preparationStationId String                  @map("preparation_station_id") @db.Uuid
   isAvailable          Boolean                 @default(true) @map("is_available")
   sortOrder            Int                     @default(0) @map("sort_order")
+  dietaryTags          String[]                @default([]) @map("dietary_tags")
   menuCategory         MenuCategory            @relation(fields: [menuCategoryId], references: [id], onDelete: Cascade)
   preparationStation   PreparationStation      @relation(fields: [preparationStationId], references: [id], onDelete: Restrict)
   media                MenuItemMedia[]
@@ -639,7 +648,7 @@ model Translation {
   createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@index([entityType, entityId, locale, fieldName])
+  @@unique([entityType, entityId, locale, fieldName])
   @@map("translations")
 }
 
@@ -678,6 +687,7 @@ model Bill {
   @@unique([branchId, number])
   @@index([branchId, status])
   @@index([branchId, closedAt])
+  @@index([resolvedByStaffUserId])
   @@map("bills")
 }
 
@@ -692,6 +702,7 @@ model Order {
   createdByStaffUserId String?          @map("created_by_staff_user_id") @db.Uuid
   submittedAt          DateTime?        @map("submitted_at") @db.Timestamptz(3)
   notes                String?
+  idempotencyKey       String?          @map("idempotency_key")
   tableSession         TableSession     @relation(fields: [tableSessionId], references: [id], onDelete: Cascade)
   bill                 Bill             @relation(fields: [billId], references: [id], onDelete: Cascade)
   branch               Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -702,9 +713,12 @@ model Order {
   createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@unique([branchId, idempotencyKey])
   @@index([tableSessionId])
   @@index([billId])
   @@index([branchId, status])
+  @@index([branchId, createdAt, status])
+  @@index([createdByStaffUserId])
   @@map("orders")
 }
 
@@ -731,6 +745,7 @@ model OrderItem {
 
   @@index([orderId])
   @@index([preparationStationId, status])
+  @@index([menuItemId])
   @@map("order_items")
 }
 
@@ -752,6 +767,7 @@ model OrderItemModifier {
 
   @@index([orderItemId])
   @@index([parentOrderItemModifierId])
+  @@index([modifierOptionId])
   @@map("order_item_modifiers")
 }
 
@@ -776,6 +792,7 @@ model StationTicket {
 
   @@index([orderId])
   @@index([branchId, preparationStationId, status])
+  @@index([preparationStationId])
   @@map("station_tickets")
 }
 
@@ -791,6 +808,7 @@ model StationTicketItem {
   updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([stationTicketId, orderItemId])
+  @@index([orderItemId])
   @@map("station_ticket_items")
 }
 
@@ -834,7 +852,7 @@ model BillSplit {
 model BillSplitParticipant {
   id               String                     @id @default(uuid()) @db.Uuid
   billSplitId      String                     @map("bill_split_id") @db.Uuid
-  participantToken String                     @map("participant_token")
+  participantToken String                     @unique @map("participant_token")
   displayName      String?                    @map("display_name")
   allocatedAmount  Decimal                    @default(0) @map("allocated_amount") @db.Decimal(12, 2)
   paidAmount       Decimal                    @default(0) @map("paid_amount") @db.Decimal(12, 2)
@@ -885,6 +903,7 @@ model Payment {
   @@index([paidAt, status])
   @@index([staffUserId, paidAt])
   @@index([cashSessionId])
+  @@index([billId, status, paidAt])
   @@map("payments")
 }
 
@@ -914,6 +933,9 @@ model PaymentAttempt {
   @@index([billId, status])
   @@index([billSplitParticipantId])
   @@index([provider, providerReference])
+  @@index([createdAt])
+  @@index([billId, createdAt])
+  @@index([restaurantPaymentAccountId])
   @@map("payment_attempts")
 }
 
@@ -987,6 +1009,8 @@ model PaymentOAuthState {
   createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([expiresAt])
+  @@index([createdByStaffUserId])
+  @@index([restaurantId])
   @@map("payment_oauth_states")
 }
 
@@ -1004,6 +1028,7 @@ model PaymentWebhookEvent {
 
   @@unique([provider, eventId])
   @@index([provider, resourceId])
+  @@index([createdAt])
   @@map("payment_webhook_events")
 }
 
@@ -1082,6 +1107,9 @@ model Refund {
   @@index([billId])
   @@index([paymentId, status])
   @@index([branchId, completedAt])
+  @@index([approvedByStaffUserId])
+  @@index([requestedByStaffUserId])
+  @@index([restaurantId])
   @@map("refunds")
 }
 
@@ -1107,6 +1135,7 @@ model CashMovement {
   @@index([branchId, createdAt])
   @@index([paymentId])
   @@index([cashSessionId])
+  @@index([staffUserId])
   @@map("cash_movements")
 }
 
@@ -1229,6 +1258,8 @@ model TaxDocument {
   @@index([status, nextAttemptAt])
   @@index([billId])
   @@index([restaurantId, issuedAt])
+  @@index([branchId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([referenceDocumentId])
   @@map("tax_documents")
 }
 
@@ -1316,6 +1347,10 @@ model BillDiscount {
   @@index([billId])
   @@index([billItemId])
   @@index([branchId, createdAt])
+  @@index([appliedByStaffUserId])
+  @@index([approvedByStaffUserId])
+  @@index([voidedByStaffUserId])
+  @@index([restaurantId])
   @@map("bill_discounts")
 }
 
@@ -1349,6 +1384,8 @@ model CashSession {
 
   @@index([branchId, openedAt])
   @@index([cashierStaffUserId, status])
+  @@index([closedByStaffUserId])
+  @@index([restaurantId])
   @@map("cash_sessions")
 }
 
@@ -1513,6 +1550,7 @@ model PrintJob {
   @@index([printerId, status, nextAttemptAt])
   @@index([branchId, createdAt])
   @@index([stationTicketId])
+  @@index([reprintOfId])
   @@map("print_jobs")
 }
 

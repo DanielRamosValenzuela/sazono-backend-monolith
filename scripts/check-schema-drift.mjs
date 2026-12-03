@@ -87,6 +87,41 @@ const RAW_SQL_INVARIANTS = [
     columns: '(terminal_id)',
     where: ["'pending'", "'sent'", "'unknown'"],
   },
+  {
+    name: 'bill_splits_one_active_per_bill_idx',
+    table: 'bill_splits',
+    unique: true,
+    columns: '(bill_id)',
+    where: ["'open'", "'partially_paid'"],
+  },
+  {
+    name: 'menus_one_published_per_branch',
+    table: 'menus',
+    unique: true,
+    columns: '(branch_id)',
+    where: ["'published'"],
+  },
+  {
+    name: 'orders_unpaid_qr_updated_at_idx',
+    table: 'orders',
+    unique: false,
+    columns: '(updated_at)',
+    where: ["'awaiting_payment'", "'payment_failed'"],
+  },
+  {
+    name: 'payments_unpaid_created_at_idx',
+    table: 'payments',
+    unique: false,
+    columns: '(created_at)',
+    where: ['paid_at is null'],
+  },
+  {
+    name: 'table_zones_branch_lower_name_key',
+    table: 'table_zones',
+    unique: true,
+    columns: '(branch_id, lower(btrim(name)))',
+    where: [],
+  },
 ];
 
 const IGNORED_TABLES = new Set(['_prisma_migrations']);
