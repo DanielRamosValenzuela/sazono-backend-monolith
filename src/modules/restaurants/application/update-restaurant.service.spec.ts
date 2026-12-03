@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { UpdateRestaurantService } from './update-restaurant.service';
 
@@ -17,9 +18,13 @@ describe('UpdateRestaurantService tax data', () => {
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     _count: { branches: 0, staffUsers: 0 },
   });
-  const service = new UpdateRestaurantService({
-    restaurant: { findUnique, update },
-  } as unknown as PrismaService);
+  const invalidateRestaurant = jest.fn().mockResolvedValue(undefined);
+  const service = new UpdateRestaurantService(
+    {
+      restaurant: { findUnique, update },
+    } as unknown as PrismaService,
+    { invalidateRestaurant } as unknown as BranchTimezoneService,
+  );
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -44,6 +49,16 @@ describe('UpdateRestaurantService tax data', () => {
       taxId: null,
       legalAddress: null,
     });
+  });
+
+  it('drops the cached branch time zones only when the time zone changes', async () => {
+    await service.execute('r1', { name: 'Nuevo' });
+
+    expect(invalidateRestaurant).not.toHaveBeenCalled();
+
+    await service.execute('r1', { timezone: 'America/Punta_Arenas' });
+
+    expect(invalidateRestaurant).toHaveBeenCalledWith('r1');
   });
 
   it('rejects an invalid RUT', async () => {

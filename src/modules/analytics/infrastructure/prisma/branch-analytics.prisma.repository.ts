@@ -5,6 +5,7 @@ import {
   TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
+import { BranchTimezoneService } from '../../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../../common/prisma/prisma.service';
 
 export type OrdersByStatusRecord = {
@@ -22,15 +23,13 @@ const TOP_ITEMS_LIMIT = 5;
 
 @Injectable()
 export class BranchAnalyticsPrismaRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly branchTimezone: BranchTimezoneService,
+  ) {}
 
-  async findBranchTimezone(branchId: string): Promise<string | null> {
-    const branch = await this.prisma.branch.findUnique({
-      where: { id: branchId },
-      select: { restaurant: { select: { timezone: true } } },
-    });
-
-    return branch?.restaurant.timezone ?? null;
+  findBranchTimezone(branchId: string): Promise<string | null> {
+    return this.branchTimezone.find(branchId);
   }
 
   countTables(branchId: string): Promise<number> {

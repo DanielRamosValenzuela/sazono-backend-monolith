@@ -1,13 +1,17 @@
 import type { Prisma } from '@prisma/client';
+import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { EMPTY_FILTERS } from '../application/report-types';
 import { ReportsPrismaRepository } from './reports.prisma.repository';
 
 describe('ReportsPrismaRepository.findHierarchyLines', () => {
   const queryRawMock = jest.fn();
-  const repository = new ReportsPrismaRepository({
-    $queryRaw: queryRawMock,
-  } as unknown as PrismaService);
+  const repository = new ReportsPrismaRepository(
+    {
+      $queryRaw: queryRawMock,
+    } as unknown as PrismaService,
+    {} as unknown as BranchTimezoneService,
+  );
   const start = new Date('2026-07-14T04:00:00.000Z');
   const end = new Date('2026-07-16T04:00:00.000Z');
 

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { normalizeRut } from '../../billing/domain/chilean-rut';
 import type { RestaurantSummaryResponseDto } from '../presentation/http/dto/list-restaurants.dto';
@@ -12,7 +13,10 @@ import type { UpdateRestaurantDto } from '../presentation/http/dto/update-restau
 
 @Injectable()
 export class UpdateRestaurantService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly branchTimezone: BranchTimezoneService,
+  ) {}
 
   async execute(
     restaurantId: string,
@@ -130,6 +134,10 @@ export class UpdateRestaurantService {
         );
       }
       throw error;
+    }
+
+    if (dto.timezone !== undefined) {
+      await this.branchTimezone.invalidateRestaurant(restaurantId);
     }
 
     return {
