@@ -1,5 +1,14 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  BranchRoleStatus,
+  Prisma,
+  Role,
+  StaffUserStatus,
+} from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import {
   isOwnerOfAllBranches,
@@ -68,50 +77,48 @@ export class CreateBranchService {
       );
     }
 
-    const restaurant = await this.prisma.restaurant.findUniqueOrThrow({
-      where: {
-        id: staffUser.restaurantId,
-      },
-      select: {
-        branchQuota: true,
-        _count: {
-          select: {
-            branches: true,
-          },
-        },
-      },
-    });
-
-    if (!hasAdminRole && restaurant._count.branches > 0) {
-      throw new ForbiddenException(
-        'Solo un admin de sucursal puede crear nuevas sucursales.',
-      );
-    }
-
     const adminBranchCount = new Set(
       staffUser.branchRoles
         .filter((branchRole) => branchRole.role === Role.ADMIN)
         .map((branchRole) => branchRole.branchId),
     ).size;
 
-    if (
-      hasAdminRole &&
-      !isOwnerOfAllBranches(adminBranchCount, restaurant._count.branches)
-    ) {
-      throw new ForbiddenException({
-        message:
-          'Solo un ADMIN de todas las sucursales del restaurante puede crear nuevas sucursales.',
-        code: RESTAURANT_OWNER_REQUIRED_CODE,
-      });
-    }
-
-    if (restaurant._count.branches >= restaurant.branchQuota) {
-      throw new ForbiddenException(
-        'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
-      );
-    }
-
     const branch = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ branch_quota: number }[]>(
+        Prisma.sql`SELECT branch_quota FROM restaurants WHERE id = ${staffUser.restaurantId}::uuid FOR NO KEY UPDATE`,
+      );
+
+      if (locked.length === 0) {
+        throw new NotFoundException('El restaurante no existe.');
+      }
+
+      const branchCount = await tx.branch.count({
+        where: { restaurantId: staffUser.restaurantId },
+      });
+
+      if (!hasAdminRole && branchCount > 0) {
+        throw new ForbiddenException(
+          'Solo un admin de sucursal puede crear nuevas sucursales.',
+        );
+      }
+
+      if (
+        hasAdminRole &&
+        !isOwnerOfAllBranches(adminBranchCount, branchCount)
+      ) {
+        throw new ForbiddenException({
+          message:
+            'Solo un ADMIN de todas las sucursales del restaurante puede crear nuevas sucursales.',
+          code: RESTAURANT_OWNER_REQUIRED_CODE,
+        });
+      }
+
+      if (branchCount >= locked[0].branch_quota) {
+        throw new ForbiddenException(
+          'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
+        );
+      }
+
       const createdBranch = await tx.branch.create({
         data: {
           restaurantId: staffUser.restaurantId,
