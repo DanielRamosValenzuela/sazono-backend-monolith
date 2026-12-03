@@ -13,7 +13,7 @@ Este slice deja la primera base real de carta digital para el MVP:
 ## Endpoints actuales
 
 - `POST /api/v1/menus/preparation-stations`
-- `GET /api/v1/menus/preparation-stations`
+- `GET /api/v1/menus/preparation-stations` — lectura para `ADMIN`, `SUPERVISOR`, `KITCHEN` y `BAR` (el tablero de cocina filtra por estacion); crear y editar siguen siendo solo `ADMIN`
 - `PATCH /api/v1/menus/preparation-stations/:preparationStationId` — edita `name`, `stationType` o `status` (`ACTIVE`/`INACTIVE`)
 - `POST /api/v1/menus`
 - `GET /api/v1/menus`

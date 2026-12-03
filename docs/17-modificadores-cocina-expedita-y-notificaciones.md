@@ -105,7 +105,7 @@ El push se dispara cuando la **orden** pasa a `READY`, con etiqueta (`#ticket cl
 
 El mismo `list-branch-ready-summary.service.ts` aplica la auto-entrega: si `autoDeliverAfterMinutes` esta configurado, cualquier orden en `READY` cuyo tiempo transcurrido desde que su ultimo `StationTicket` se completo supere ese umbral se transiciona a `DELIVERED` (orden + items no cancelados) en una transaccion, ANTES de devolver la respuesta.
 
-La auto-entrega es expiracion perezosa evaluada al leer el endpoint, no un cron job (`@nestjs/schedule` existe en el proyecto, pero solo lo usan schedulers como el de limpieza de mesa virtual, doc 26). Solo toca ordenes que siguen en `READY` y **nunca** sesiones de mesa virtual. Implica que una sucursal sin trafico en ese momento no dispara la auto-entrega hasta que alguien vuelva a pedir el resumen (aceptable para el caso de uso: el resumen se consulta constantemente desde las pantallas de mesero/cocina mientras hay actividad).
+Actualizacion 2026-12 (C188): la auto-entrega ya no es perezosa, la aplica un job programado cada 30 s y el endpoint es de solo lectura (ver doc 11). El texto siguiente describe el diseno original. La auto-entrega era expiracion perezosa evaluada al leer el endpoint, no un cron job (`@nestjs/schedule` existe en el proyecto, pero solo lo usan schedulers como el de limpieza de mesa virtual, doc 26). Solo toca ordenes que siguen en `READY` y **nunca** sesiones de mesa virtual. Implica que una sucursal sin trafico en ese momento no dispara la auto-entrega hasta que alguien vuelva a pedir el resumen (aceptable para el caso de uso: el resumen se consulta constantemente desde las pantallas de mesero/cocina mientras hay actividad).
 
 ## Backlog / pendiente
 

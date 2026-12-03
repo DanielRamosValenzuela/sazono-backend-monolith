@@ -39,4 +39,6 @@ El push sale del listener `OrderCreatedListener` ante el evento `order.created` 
 - Orden QR prepagada pagada con tarjeta embebida de Mercado Pago (`pay-qr-order.service.ts`): al aprobarse el pago.
 - Orden QR pagada por redireccion (`confirm-redirect-payment.service.ts`): retorno de Transbank, webhook de Mercado Pago (`applySnapshotOutcome`) y reconciliacion programada (Transbank y Mercado Pago).
 
+Contenido y destinatarios (auditoria 2026-12, C351): el listener lee la orden (mesa o mostrador, cantidad de items y estaciones de sus tickets) y envia "M03: 2 items para Cocina." solo a los roles que corresponden: estaciones `KITCHEN` avisan a `KITCHEN`, `BAR` a `BAR` y `DESSERT`/`COFFEE`/`OTHER` a ambos; si no puede leer la orden cae al aviso generico a ambos roles.
+
 Una vez-solo: la transaccion devuelve un marcador `routedOrder` solo cuando esa llamada roteo la orden. Los reintentos o la reconciliacion posterior ven la orden ya ruteada (guard `PAYABLE_ORDER_STATUSES`) y no emiten; tampoco se emite en pagos rechazados, en la rama de revision manual ("ya no admite ruteo automatico") ni si la transaccion falla. Un fallo del emisor o del listener se registra en el log y nunca afecta la confirmacion del pago.
