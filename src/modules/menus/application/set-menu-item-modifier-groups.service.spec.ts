@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -13,6 +13,10 @@ describe('SetMenuItemModifierGroupsService', () => {
   };
   const groupFindManyMock = jest.fn();
   const transactionMock = jest.fn();
+  const queryRawMock = jest.fn();
+  const deleteManyMock = jest.fn();
+  const createManyMock = jest.fn();
+  const callOrder: string[] = [];
   const prisma = {
     menuItem: {
       findUnique: jest.fn().mockResolvedValue({
@@ -20,7 +24,6 @@ describe('SetMenuItemModifierGroupsService', () => {
       }),
     },
     modifierGroup: { findMany: groupFindManyMock },
-    menuItemModifierGroup: { deleteMany: jest.fn(), createMany: jest.fn() },
     $transaction: transactionMock,
   } as unknown as PrismaService;
   const service = new SetMenuItemModifierGroupsService(prisma, {
@@ -40,7 +43,32 @@ describe('SetMenuItemModifierGroupsService', () => {
     options: [],
   });
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    callOrder.length = 0;
+    queryRawMock.mockImplementation(() => {
+      callOrder.push('lock');
+      return Promise.resolve([{ id: 'item-1' }]);
+    });
+    deleteManyMock.mockImplementation(() => {
+      callOrder.push('deleteMany');
+      return Promise.resolve({ count: 1 });
+    });
+    createManyMock.mockImplementation(() => {
+      callOrder.push('createMany');
+      return Promise.resolve({ count: 1 });
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          $queryRaw: queryRawMock,
+          menuItemModifierGroup: {
+            deleteMany: deleteManyMock,
+            createMany: createManyMock,
+          },
+        }),
+    );
+  });
 
   it('rejects child groups: they are attached from their parent option', async () => {
     groupFindManyMock.mockResolvedValue([record('child', 'option-1')]);
@@ -60,5 +88,38 @@ describe('SetMenuItemModifierGroupsService', () => {
 
     expect(result).toHaveLength(1);
     expect(transactionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the item before replacing the set and keeps the requested order', async () => {
+    groupFindManyMock.mockResolvedValue([
+      record('first', null),
+      record('second', null),
+    ]);
+
+    await service.execute(authUser, 'item-1', {
+      modifierGroupIds: ['second', 'first', 'second'],
+    });
+
+    expect(callOrder).toEqual(['lock', 'deleteMany', 'createMany']);
+    expect(deleteManyMock).toHaveBeenCalledWith({
+      where: { menuItemId: 'item-1' },
+    });
+    expect(createManyMock).toHaveBeenCalledWith({
+      data: [
+        { menuItemId: 'item-1', modifierGroupId: 'second', sortOrder: 0 },
+        { menuItemId: 'item-1', modifierGroupId: 'first', sortOrder: 1 },
+      ],
+    });
+  });
+
+  it('answers 404 without replacing anything when the item vanished before the lock', async () => {
+    groupFindManyMock.mockResolvedValue([record('root', null)]);
+    queryRawMock.mockResolvedValue([]);
+
+    await expect(
+      service.execute(authUser, 'item-1', { modifierGroupIds: ['root'] }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(createManyMock).not.toHaveBeenCalled();
   });
 });

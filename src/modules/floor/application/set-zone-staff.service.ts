@@ -1,8 +1,13 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { FLOOR_ASSIGN_ROLES } from '../domain/floor-assignment-roles';
+import { lockTableZone } from './lock-table-zone';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   SetZoneStaffDto,
@@ -66,19 +71,23 @@ export class SetZoneStaffService {
       }
     }
 
-    await this.prisma.$transaction([
-      this.prisma.staffUserZone.deleteMany({
+    await this.prisma.$transaction(async (tx) => {
+      if (!(await lockTableZone(tx, zoneId))) {
+        throw new NotFoundException('La zona indicada no existe.');
+      }
+
+      await tx.staffUserZone.deleteMany({
         where: {
           zoneId,
         },
-      }),
-      this.prisma.staffUserZone.createMany({
+      });
+      await tx.staffUserZone.createMany({
         data: uniqueStaffUserIds.map((staffUserId) => ({
           staffUserId,
           zoneId,
         })),
-      }),
-    ]);
+      });
+    });
 
     const updatedZone = await this.prisma.tableZone.findUnique({
       where: {
@@ -98,12 +107,16 @@ export class SetZoneStaffService {
       },
     });
 
+    if (!updatedZone) {
+      throw new NotFoundException('La zona indicada no existe.');
+    }
+
     return {
-      zoneId: updatedZone!.id,
-      branchId: updatedZone!.branchId,
-      name: updatedZone!.name,
-      tableIds: updatedZone!.tables.map((table) => table.id),
-      staffUserIds: updatedZone!.staffMembers.map(
+      zoneId: updatedZone.id,
+      branchId: updatedZone.branchId,
+      name: updatedZone.name,
+      tableIds: updatedZone.tables.map((table) => table.id),
+      staffUserIds: updatedZone.staffMembers.map(
         (member) => member.staffUserId,
       ),
     };
