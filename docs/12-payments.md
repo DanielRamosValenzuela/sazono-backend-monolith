@@ -105,10 +105,22 @@ otros tres invariantes, solo lectura:
   `{ checkedAt, windowDays, ok, findings[{ code, count, sampleIds[] }] }` solo
   del restaurante del token; `days` va de 1 a 366 y revisa las filas modificadas
   en esa ventana.
+  - Sin `days` revisa 30 días. Un `days` fuera de 1 a 366 responde 400. Exige un
+    rol `ADMIN` activo en al menos una sucursal (si no, 403 `Debes tener al menos un
+    rol ADMIN para ver la salud de los cobros.`), pero revisa todo el restaurante.
+  - `findings` trae siempre las cuatro verificaciones, en el orden de la tabla.
+    `count` es el total de filas que incumplen y `sampleIds` hasta 10 ids de
+    ejemplo (los más recientes primero) para buscarlos en la base. `ok` es `true`
+    cuando todos los `count` son 0.
+  - La ventana se mide sobre la última modificación de la cuenta, el pago o el
+    cobro de terminal, y sobre la fecha de creación del intento de pago.
 - `PaymentsMaintenanceScheduler` (cada 6 h, todos los restaurantes, ventana de 2
   dias) escribe un `error` con el marcador `payment_integrity_violation: <codigo>
   count=<n> sample=<ids>` por cada invariante violado; una alerta sobre ese texto
-  basta para enterarse.
+  basta para enterarse. En la misma pasada borra los eventos de webhook de pago
+  vencidos (procesados sin error con más de 90 días, o de cualquier estado con más
+  de 180). Queda apagado con `NODE_ENV=test` o `PAYMENTS_MAINTENANCE_ENABLED=false`
+  (doc 55).
 - Datos historicos conocidos en QA, anteriores a la ventana y por eso no
   alertan: las cuentas `3ba28db4-dbd1-483c-bc7c-7034279a0f65` y
   `69635056-7b78-4d4d-82f7-0678e9a80e12` (total 9000, pagos PAID por 13500, de
