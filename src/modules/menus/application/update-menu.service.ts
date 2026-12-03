@@ -38,7 +38,9 @@ export class UpdateMenuService {
       this.prisma.menu.update({
         where: { id: menuId },
         data: { name: dto.name.trim() },
-        include: { categories: { include: { items: true } } },
+        include: {
+          categories: { select: { _count: { select: { items: true } } } },
+        },
       }),
       this.prisma.branchSettings.findUnique({
         where: { branchId: menu.branchId },

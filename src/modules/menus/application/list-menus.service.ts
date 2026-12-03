@@ -32,15 +32,12 @@ export class ListMenusService {
         },
       }),
       this.prisma.menu.findMany({
+        relationLoadStrategy: 'join',
         where: {
           branchId: query.branchId,
         },
         include: {
-          categories: {
-            include: {
-              items: true,
-            },
-          },
+          categories: { select: { _count: { select: { items: true } } } },
         },
         orderBy: [{ version: 'desc' }],
       }),

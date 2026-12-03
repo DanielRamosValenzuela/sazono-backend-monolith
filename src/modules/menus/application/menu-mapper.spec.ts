@@ -2,8 +2,33 @@ import {
   collectModifierWarnings,
   groupTranslationsByEntity,
   mapMenuDetail,
+  mapMenuListItem,
   mapModifierGroup,
 } from './menu-mapper';
+
+describe('mapMenuListItem', () => {
+  it('counts categories and sums the per-category item counts', () => {
+    const result = mapMenuListItem(
+      {
+        id: 'menu-1',
+        branchId: 'branch-1',
+        name: 'Carta',
+        status: 'DRAFT',
+        version: 2,
+        publishedAt: null,
+        defaultLanguage: 'es',
+        categories: [
+          { _count: { items: 3 } },
+          { _count: { items: 0 } },
+          { _count: { items: 4 } },
+        ],
+      },
+      false,
+    );
+
+    expect(result).toMatchObject({ categoryCount: 3, itemCount: 7 });
+  });
+});
 
 describe('mapMenuDetail', () => {
   const baseMenu = {

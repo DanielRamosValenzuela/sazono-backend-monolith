@@ -43,11 +43,7 @@ export class CreateMenuService {
           version: (latestMenu?.version ?? 0) + 1,
         },
         include: {
-          categories: {
-            include: {
-              items: true,
-            },
-          },
+          categories: { select: { _count: { select: { items: true } } } },
         },
       });
     });

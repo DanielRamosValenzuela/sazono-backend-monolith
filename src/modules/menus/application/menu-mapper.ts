@@ -201,22 +201,7 @@ type MenuSummaryWithRelations = {
   version: number;
   publishedAt: Date | null;
   defaultLanguage: string;
-  categories: Array<{
-    id: string;
-    name: string;
-    sortOrder: number;
-    status: MenuCategoryStatus;
-    items: Array<{
-      id: string;
-      name: string;
-      description: string | null;
-      price: { toString(): string };
-      sku: string | null;
-      itemType: MenuItemType;
-      isAvailable: boolean;
-      sortOrder: number;
-    }>;
-  }>;
+  categories: Array<{ _count: { items: number } }>;
 };
 
 type MenuDetailWithRelations = {
@@ -289,7 +274,7 @@ export const mapMenuListItem = (
   isDefaultMenu,
   categoryCount: menu.categories.length,
   itemCount: menu.categories.reduce(
-    (total, category) => total + category.items.length,
+    (total, category) => total + category._count.items,
     0,
   ),
 });
