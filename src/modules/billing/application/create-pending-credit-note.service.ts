@@ -118,7 +118,18 @@ type BoletaReferenceRow = {
   totalAmount: string;
   requestSnapshot: unknown;
   timezone: string;
+  coversPayment: boolean;
 };
+
+async function markCreditNoteNotRequired(
+  tx: Prisma.TransactionClient,
+  refundId: string,
+): Promise<void> {
+  await tx.refund.updateMany({
+    where: { id: refundId, creditNoteStatus: 'PENDING' },
+    data: { creditNoteStatus: 'NOT_REQUIRED' },
+  });
+}
 
 export async function enqueueCreditNoteForRefund(
   tx: Prisma.TransactionClient,
@@ -156,26 +167,48 @@ export async function enqueueCreditNoteForRefund(
   const account = await findActiveTaxProviderAccount(tx, refund.restaurantId);
 
   if (!account) {
+    await markCreditNoteNotRequired(tx, refund.id);
+
     return;
   }
 
-  const [boleta] = await tx.$queryRaw<BoletaReferenceRow[]>`
+  const boletas = await tx.$queryRaw<BoletaReferenceRow[]>`
     SELECT
       t.id,
       t.total_amount::text AS "totalAmount",
       t.request_snapshot AS "requestSnapshot",
-      r.timezone
+      r.timezone,
+      COALESCE(lp.paid_at >= rp.paid_at, false) AS "coversPayment"
     FROM tax_documents t
     JOIN restaurants r ON r.id = t.restaurant_id
+    LEFT JOIN payments lp ON lp.id = t.payment_id
+    LEFT JOIN payments rp ON rp.id = ${refund.paymentId}::uuid
     WHERE t.bill_id = ${refund.billId}::uuid
       AND t.type = 'BOLETA_AFECTA'
       AND t.status IN ('PENDING', 'ISSUED')
-    ORDER BY t.created_at DESC
-    LIMIT 1
+    ORDER BY t.created_at ASC
   `;
+  const boleta = boletas.find((row) => row.coversPayment) ?? boletas.at(-1);
   const boletaSnapshot = boleta?.requestSnapshot;
 
   if (!boleta || !isTaxSnapshot(boletaSnapshot)) {
+    const rejected = await tx.taxDocument.findFirst({
+      where: {
+        billId: refund.billId,
+        type: TaxDocumentType.BOLETA_AFECTA,
+        status: TaxDocumentStatus.REJECTED,
+      },
+      select: { id: true },
+    });
+
+    if (rejected) {
+      logger.warn(
+        `El reembolso ${refund.id} quedo sin nota de credito porque la boleta ${rejected.id} esta rechazada.`,
+      );
+    } else {
+      await markCreditNoteNotRequired(tx, refund.id);
+    }
+
     return;
   }
 
