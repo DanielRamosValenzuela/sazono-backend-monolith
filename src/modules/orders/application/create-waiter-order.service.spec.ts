@@ -51,6 +51,7 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
 describe('CreateWaiterOrderService', () => {
   const tableSessionFindUniqueMock = jest.fn();
   const orderFindUniqueOrThrowMock = jest.fn();
+  const orderFindFirstMock = jest.fn();
   const transactionMock = jest.fn();
   const tableSessionFindUniqueOrThrowMock = jest.fn();
   const prisma = {
@@ -59,6 +60,7 @@ describe('CreateWaiterOrderService', () => {
     },
     order: {
       findUniqueOrThrow: orderFindUniqueOrThrowMock,
+      findFirst: orderFindFirstMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -632,6 +634,270 @@ describe('CreateWaiterOrderService', () => {
       expect(error).toBeInstanceOf(ConflictException);
       expect((error as ConflictException).getResponse()).toMatchObject({
         code: 'BILL_BUSY',
+      });
+    });
+  });
+
+  describe('Idempotency-Key', () => {
+    const KEY = 'order-key-12345';
+    const dto = {
+      tableSessionId: 'session-1',
+      notes: 'Ronda dos.',
+      items: [
+        {
+          menuItemId: 'menu-item-1',
+          quantity: 2,
+          modifierOptionIds: ['b', 'a'],
+        },
+        { menuItemId: 'menu-item-2', quantity: 1, notes: ' Sin cebolla. ' },
+      ],
+    };
+
+    const storedOrder = (overrides: Record<string, unknown> = {}) => ({
+      id: 'order-1',
+      tableSessionId: 'session-1',
+      billId: 'bill-1',
+      branchId: 'branch-1',
+      source: 'WAITER',
+      paymentPolicy: PaymentPolicy.POSTPAID,
+      status: OrderStatus.ROUTED,
+      notes: 'Ronda dos.',
+      submittedAt: new Date('2026-07-07T12:00:00.000Z'),
+      createdAt: new Date('2026-07-07T12:00:00.000Z'),
+      stationTickets: [],
+      orderItems: [
+        {
+          id: 'item-2',
+          menuItemId: 'menu-item-2',
+          quantity: 1,
+          notes: 'Sin cebolla.',
+          priceSnapshot: new Prisma.Decimal(11900),
+          nameSnapshot: 'Lomo saltado',
+          status: 'PENDING',
+          modifiers: [],
+          preparationStation: {
+            id: 'station-kitchen',
+            name: 'Cocina',
+            stationType: 'KITCHEN',
+            status: 'ACTIVE',
+          },
+        },
+        {
+          id: 'item-1',
+          menuItemId: 'menu-item-1',
+          quantity: 2,
+          notes: null,
+          priceSnapshot: new Prisma.Decimal(5900),
+          nameSnapshot: 'Pisco Sour',
+          status: 'PENDING',
+          modifiers: [
+            {
+              id: 'm-a',
+              modifierOptionId: 'a',
+              parentOrderItemModifierId: null,
+              nameSnapshot: 'A',
+              pathSnapshot: ['A'],
+              depth: 1,
+              priceDeltaSnapshot: new Prisma.Decimal(0),
+            },
+            {
+              id: 'm-b',
+              modifierOptionId: 'b',
+              parentOrderItemModifierId: null,
+              nameSnapshot: 'B',
+              pathSnapshot: ['B'],
+              depth: 1,
+              priceDeltaSnapshot: new Prisma.Decimal(0),
+            },
+          ],
+          preparationStation: {
+            id: 'station-bar',
+            name: 'Bar',
+            stationType: 'BAR',
+            status: 'ACTIVE',
+          },
+        },
+      ],
+      ...overrides,
+    });
+
+    const openSession = () =>
+      tableSessionFindUniqueMock.mockResolvedValue({
+        id: 'session-1',
+        branchId: 'branch-1',
+        status: TableSessionStatus.OPEN,
+        bill: { id: 'bill-1' },
+      });
+
+    beforeEach(() => {
+      openSession();
+      ensureAccessMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        roles: ['WAITER'],
+      });
+      orderFindFirstMock.mockResolvedValue(null);
+    });
+
+    it('does not look up orders without a key', async () => {
+      resolveMock.mockRejectedValue(new Error('stop before transaction'));
+
+      await expect(service.execute(authUser, dto)).rejects.toThrow(
+        'stop before transaction',
+      );
+
+      expect(orderFindFirstMock).not.toHaveBeenCalled();
+    });
+
+    it('returns the already created order for the same key and payload without a second transaction', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const result = await service.execute(authUser, dto, KEY);
+
+      expect(result.orderId).toBe('order-1');
+      expect(orderFindFirstMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tableSessionId: 'session-1', idempotencyKey: KEY },
+        }),
+      );
+      expect(ensureAccessMock).toHaveBeenCalledWith(
+        authUser,
+        'branch-1',
+        expect.anything(),
+      );
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(emitMock).not.toHaveBeenCalled();
+      expect(enqueueStationTicketPrintsAfterCommit).not.toHaveBeenCalled();
+    });
+
+    it('replays even when the table session is no longer active', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+      tableSessionFindUniqueMock.mockResolvedValue({
+        id: 'session-1',
+        branchId: 'branch-1',
+        status: TableSessionStatus.CLOSED,
+        bill: { id: 'bill-1', status: BillStatus.PAID },
+      });
+
+      await expect(service.execute(authUser, dto, KEY)).resolves.toMatchObject({
+        orderId: 'order-1',
+      });
+    });
+
+    it('answers 409 IDEMPOTENCY_KEY_REUSED when the same key carries another payload', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const error = await service
+        .execute(
+          authUser,
+          { ...dto, items: [{ menuItemId: 'menu-item-1', quantity: 3 }] },
+          KEY,
+        )
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('does not replay orders of a branch the caller cannot access', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+      ensureAccessMock.mockRejectedValue(new ForbiddenException());
+
+      await expect(service.execute(authUser, dto, KEY)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    describe('creating with a key', () => {
+      const keyCollision = () =>
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        });
+
+      beforeEach(() => {
+        resolveMock.mockResolvedValue([
+          {
+            menuItemId: 'menu-item-1',
+            name: 'Pisco Sour',
+            price: new Prisma.Decimal(5900),
+            menuCategoryId: 'category-bar',
+            categoryPath: ['Bar'],
+            preparationStationId: 'station-bar',
+            quantity: 2,
+            notes: null,
+            modifiers: [],
+          },
+        ]);
+      });
+
+      it('stores the key on the order', async () => {
+        const orderCreateMock = jest
+          .fn<Promise<unknown>, [unknown]>()
+          .mockRejectedValue(new Error('stop after order.create'));
+        transactionMock.mockImplementation(
+          (callback: (tx: unknown) => Promise<unknown>) =>
+            callback({
+              order: { create: orderCreateMock },
+              tableSession: {
+                findUniqueOrThrow: tableSessionFindUniqueOrThrowMock,
+              },
+            }),
+        );
+
+        await expect(service.execute(authUser, dto, KEY)).rejects.toThrow(
+          'stop after order.create',
+        );
+
+        expect(orderCreateMock.mock.calls[0][0]).toMatchObject({
+          data: { idempotencyKey: KEY },
+        });
+      });
+
+      it('returns the winner when two requests with the same key race', async () => {
+        transactionMock.mockRejectedValue(keyCollision());
+        orderFindFirstMock
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(storedOrder());
+
+        const result = await service.execute(authUser, dto, KEY);
+
+        expect(result.orderId).toBe('order-1');
+        expect(orderFindFirstMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            where: { branchId: 'branch-1', idempotencyKey: KEY },
+          }),
+        );
+        expect(emitMock).not.toHaveBeenCalled();
+        expect(enqueueStationTicketPrintsAfterCommit).not.toHaveBeenCalled();
+      });
+
+      it('answers 409 when the racing winner belongs to another session', async () => {
+        transactionMock.mockRejectedValue(keyCollision());
+        orderFindFirstMock
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(storedOrder({ tableSessionId: 'session-9' }));
+
+        const error = await service
+          .execute(authUser, dto, KEY)
+          .catch((caught: unknown) => caught);
+
+        expect((error as ConflictException).getResponse()).toMatchObject({
+          code: 'IDEMPOTENCY_KEY_REUSED',
+        });
+      });
+
+      it('rethrows a unique violation that is not an idempotency collision', async () => {
+        transactionMock.mockRejectedValue(keyCollision());
+
+        await expect(
+          service.execute(authUser, dto, KEY),
+        ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
       });
     });
   });

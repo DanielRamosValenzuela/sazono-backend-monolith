@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
@@ -10,6 +11,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CancelQrOrderService } from '../../application/cancel-qr-order.service';
 import { CreateQrOrderService } from '../../application/create-qr-order.service';
+import { parseOrderIdempotencyKey } from '../../application/order-idempotency';
 import { ListQrSessionOrdersService } from '../../application/list-qr-session-orders.service';
 import { CreateQrOrderDto, QrOrderResponseDto } from './dto/orders.dto';
 
@@ -25,13 +27,18 @@ export class QrOrdersController {
   @Post('tables/:qrToken/orders')
   @ApiOperation({
     summary:
-      'Crea una orden prepago desde el QR de la mesa. Queda en AWAITING_PAYMENT hasta aprobar el pago. Endpoint publico.',
+      'Crea una orden prepago desde el QR de la mesa. Queda en AWAITING_PAYMENT hasta aprobar el pago. El header Idempotency-Key es opcional: con la misma clave y el mismo pedido un reintento devuelve la orden ya creada; con la misma clave y otro pedido responde 409 IDEMPOTENCY_KEY_REUSED. Endpoint publico.',
   })
   createQrOrder(
     @Param('qrToken') qrToken: string,
     @Body() dto: CreateQrOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<QrOrderResponseDto> {
-    return this.createQrOrderService.execute(qrToken, dto);
+    return this.createQrOrderService.execute(
+      qrToken,
+      dto,
+      parseOrderIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Get('tables/:qrToken/orders')

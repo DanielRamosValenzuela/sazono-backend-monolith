@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   BranchStatus,
   OrderItemStatus,
@@ -19,6 +23,7 @@ jest.mock('../../billing/application/allocate-bill-number', () => ({
 describe('CreateQrOrderService', () => {
   const tableFindUniqueMock = jest.fn();
   const orderFindUniqueOrThrowMock = jest.fn();
+  const orderFindFirstMock = jest.fn();
   const transactionMock = jest.fn();
   const prisma = {
     table: {
@@ -26,6 +31,7 @@ describe('CreateQrOrderService', () => {
     },
     order: {
       findUniqueOrThrow: orderFindUniqueOrThrowMock,
+      findFirst: orderFindFirstMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -259,4 +265,178 @@ describe('CreateQrOrderService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     },
   );
+
+  describe('Idempotency-Key', () => {
+    const KEY = 'qr-order-key-1';
+    const requested = {
+      notes: 'Sin hielo.',
+      items: [
+        {
+          menuItemId: 'menu-item-1',
+          quantity: 2,
+          modifierOptionIds: ['b', 'a'],
+        },
+      ],
+    };
+
+    const storedOrder = (overrides: Record<string, unknown> = {}) => ({
+      id: 'order-1',
+      status: OrderStatus.AWAITING_PAYMENT,
+      createdAt: new Date('2026-07-07T12:00:00.000Z'),
+      notes: 'Sin hielo.',
+      tableSession: { tableId: 'table-1' },
+      orderItems: [
+        {
+          id: 'order-item-1',
+          menuItemId: 'menu-item-1',
+          nameSnapshot: 'Pisco Sour',
+          priceSnapshot: new Prisma.Decimal(5900),
+          quantity: 2,
+          notes: null,
+          status: OrderItemStatus.PENDING,
+          modifiers: [
+            {
+              modifierOptionId: 'a',
+              nameSnapshot: 'A',
+              pathSnapshot: ['A'],
+              priceDeltaSnapshot: new Prisma.Decimal(0),
+            },
+            {
+              modifierOptionId: 'b',
+              nameSnapshot: 'B',
+              pathSnapshot: ['B'],
+              priceDeltaSnapshot: new Prisma.Decimal(0),
+            },
+          ],
+        },
+      ],
+      ...overrides,
+    });
+
+    const place = (dto = requested, key: string | undefined = KEY) =>
+      service.execute('qr-token-1', dto, key);
+
+    it('does not look up orders without a key', async () => {
+      await placeOrder(service);
+
+      expect(orderFindFirstMock).not.toHaveBeenCalled();
+      expect(orderCreateMock.mock.calls[0][0]).not.toHaveProperty(
+        'data.idempotencyKey',
+      );
+    });
+
+    it('stores the key on the created order', async () => {
+      orderFindFirstMock.mockResolvedValue(null);
+
+      await place();
+
+      expect(orderFindFirstMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { branchId: 'branch-1', idempotencyKey: KEY },
+        }),
+      );
+      expect(orderCreateMock.mock.calls[0][0]).toMatchObject({
+        data: { idempotencyKey: KEY },
+      });
+    });
+
+    it('returns the existing order for the same key and payload without creating another', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+      resolveMock.mockRejectedValue(new BadRequestException('menu changed'));
+
+      const result = await place();
+
+      expect(result.orderId).toBe('order-1');
+      expect(result.status).toBe(OrderStatus.AWAITING_PAYMENT);
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(orderCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 IDEMPOTENCY_KEY_REUSED for the same key with another payload', async () => {
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const error = await place({
+        items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+      }).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the key was used on another table', async () => {
+      orderFindFirstMock.mockResolvedValue(
+        storedOrder({ tableSession: { tableId: 'table-2' } }),
+      );
+
+      const error = await place().catch((caught: unknown) => caught);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
+    });
+
+    it('still surfaces item validation errors when the key is new', async () => {
+      orderFindFirstMock.mockResolvedValue(null);
+      resolveMock.mockRejectedValue(new BadRequestException('no disponible'));
+
+      await expect(place()).rejects.toBeInstanceOf(BadRequestException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('returns the winner instead of retrying when the key index rejects the insert', async () => {
+      orderFindFirstMock
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(storedOrder());
+      transactionMock.mockRejectedValue(uniqueViolation());
+      orderFindUniqueOrThrowMock.mockImplementation(
+        (args: { where: { id: string } }) =>
+          Promise.resolve(storedOrder({ id: args.where.id })),
+      );
+
+      const result = await place();
+
+      expect(result.orderId).toBe('order-1');
+      expect(transactionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('creates exactly one order when two requests with the same key run concurrently', async () => {
+      let winner: ReturnType<typeof storedOrder> | null = null;
+      let inserted = 0;
+      orderFindFirstMock.mockImplementation(() => Promise.resolve(winner));
+      orderCreateMock.mockImplementation(() => {
+        if (winner) {
+          return Promise.reject(uniqueViolation());
+        }
+
+        winner = storedOrder();
+        inserted += 1;
+
+        return Promise.resolve({ id: 'order-1' });
+      });
+      orderFindUniqueOrThrowMock.mockImplementation(() =>
+        Promise.resolve(storedOrder()),
+      );
+
+      const results = await Promise.all([place(), place()]);
+
+      expect(results.map((result) => result.orderId)).toEqual([
+        'order-1',
+        'order-1',
+      ]);
+      expect(inserted).toBe(1);
+      expect(orderCreateMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('rethrows when the unique violation is not caused by the key', async () => {
+      orderFindFirstMock.mockResolvedValue(null);
+      const failure = uniqueViolation();
+      transactionMock.mockRejectedValue(failure);
+
+      await expect(place()).rejects.toBe(failure);
+      expect(transactionMock).toHaveBeenCalledTimes(3);
+    });
+  });
 });

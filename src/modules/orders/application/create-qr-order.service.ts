@@ -16,7 +16,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
-import { QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
+import { ORDER_INCLUDE, QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { insertOrderItems } from './insert-order-items';
 import type {
@@ -24,6 +24,11 @@ import type {
   QrOrderResponseDto,
 } from '../presentation/http/dto/orders.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
+import {
+  assertSameOrderPayload,
+  idempotencyKeyReused,
+  isUniqueViolation,
+} from './order-idempotency';
 
 const MAX_SESSION_ATTEMPTS = 3;
 
@@ -36,9 +41,16 @@ type ResolvedOrderItems = Awaited<
 type QrOrderTable = { id: string; branchId: string };
 
 const isRetryableSessionRace = (error: unknown): boolean =>
-  error instanceof QrSessionClosedError ||
-  (error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2002');
+  error instanceof QrSessionClosedError || isUniqueViolation(error);
+
+const REPLAY_INCLUDE = {
+  ...ORDER_INCLUDE,
+  tableSession: { select: { tableId: true } },
+} satisfies Prisma.OrderInclude;
+
+type ReplayableOrder = Prisma.OrderGetPayload<{
+  include: typeof REPLAY_INCLUDE;
+}>;
 
 @Injectable()
 export class CreateQrOrderService {
@@ -49,6 +61,7 @@ export class CreateQrOrderService {
   async execute(
     qrToken: string,
     dto: CreateQrOrderDto,
+    idempotencyKey?: string,
   ): Promise<QrOrderResponseDto> {
     const table = await this.prisma.table.findUnique({
       where: {
@@ -79,12 +92,31 @@ export class CreateQrOrderService {
       );
     }
 
-    const resolvedItems = await this.orderableMenuItemResolverService.resolve(
-      table.branchId,
-      dto.items,
-    );
+    const [resolveResult, existingResult] = await Promise.allSettled([
+      this.orderableMenuItemResolverService.resolve(table.branchId, dto.items),
+      idempotencyKey
+        ? this.findByKey(table.branchId, idempotencyKey)
+        : Promise.resolve(null),
+    ]);
 
-    const orderId = await this.createOrderInSession(table, resolvedItems, dto);
+    if (existingResult.status === 'rejected') {
+      throw existingResult.reason;
+    }
+
+    if (existingResult.value) {
+      return this.replay(existingResult.value, table.id, dto);
+    }
+
+    if (resolveResult.status === 'rejected') {
+      throw resolveResult.reason;
+    }
+
+    const orderId = await this.createOrderInSession(
+      table,
+      resolveResult.value,
+      dto,
+      idempotencyKey,
+    );
 
     const order = await this.prisma.order.findUniqueOrThrow({
       where: {
@@ -100,13 +132,24 @@ export class CreateQrOrderService {
     table: QrOrderTable,
     resolvedItems: ResolvedOrderItems,
     dto: CreateQrOrderDto,
+    idempotencyKey?: string,
   ): Promise<string> {
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.prisma.$transaction((tx) =>
-          this.insertOrder(tx, table, resolvedItems, dto),
+          this.insertOrder(tx, table, resolvedItems, dto, idempotencyKey),
         );
       } catch (error) {
+        if (idempotencyKey && isUniqueViolation(error)) {
+          const raced = await this.findByKey(table.branchId, idempotencyKey);
+
+          if (raced) {
+            this.assertReplayable(raced, table.id, dto);
+
+            return raced.id;
+          }
+        }
+
         if (attempt >= MAX_SESSION_ATTEMPTS || !isRetryableSessionRace(error)) {
           throw error;
         }
@@ -114,11 +157,44 @@ export class CreateQrOrderService {
     }
   }
 
+  private findByKey(
+    branchId: string,
+    idempotencyKey: string,
+  ): Promise<ReplayableOrder | null> {
+    return this.prisma.order.findFirst({
+      where: { branchId, idempotencyKey },
+      include: REPLAY_INCLUDE,
+    });
+  }
+
+  private assertReplayable(
+    existing: ReplayableOrder,
+    tableId: string,
+    dto: CreateQrOrderDto,
+  ): void {
+    if (existing.tableSession.tableId !== tableId) {
+      throw idempotencyKeyReused();
+    }
+
+    assertSameOrderPayload(existing, dto);
+  }
+
+  private replay(
+    existing: ReplayableOrder,
+    tableId: string,
+    dto: CreateQrOrderDto,
+  ): QrOrderResponseDto {
+    this.assertReplayable(existing, tableId, dto);
+
+    return mapQrOrder(existing);
+  }
+
   private async insertOrder(
     tx: Prisma.TransactionClient,
     table: QrOrderTable,
     resolvedItems: ResolvedOrderItems,
     dto: CreateQrOrderDto,
+    idempotencyKey?: string,
   ): Promise<string> {
     const existingSession = await tx.tableSession.findFirst({
       where: {
@@ -207,6 +283,7 @@ export class CreateQrOrderService {
         status: OrderStatus.AWAITING_PAYMENT,
         submittedAt: new Date(),
         notes: dto.notes?.trim() || null,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       },
     });
 
