@@ -13,6 +13,7 @@ import {
   TableStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { CreateQrOrderDto } from '../presentation/http/dto/orders.dto';
 import { CreateQrOrderService } from './create-qr-order.service';
 import type { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 
@@ -313,7 +314,7 @@ describe('CreateQrOrderService', () => {
       ...overrides,
     });
 
-    const place = (dto = requested, key: string | undefined = KEY) =>
+    const place = (dto: CreateQrOrderDto = requested, key = KEY) =>
       service.execute('qr-token-1', dto, key);
 
     it('does not look up orders without a key', async () => {
