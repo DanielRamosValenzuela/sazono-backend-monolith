@@ -88,7 +88,7 @@ export class UpdateMenuItemService {
 
       if (!target || target.menuId !== item.menuCategory.menuId) {
         throw new BadRequestException(
-          'La categoria destino no pertenece a la misma carta.',
+          'La categoría destino no pertenece a la misma carta.',
         );
       }
 

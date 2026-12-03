@@ -43,7 +43,7 @@ export class DeleteMenuCategoryService {
     });
 
     if (!category) {
-      throw new BadRequestException('La categoria indicada no existe.');
+      throw new BadRequestException('La categoría indicada no existe.');
     }
 
     await this.branchAccessService.ensureAccess(
@@ -54,7 +54,7 @@ export class DeleteMenuCategoryService {
 
     if (category.menu.status !== MenuStatus.DRAFT) {
       throw new ConflictException(
-        'Solo se pueden eliminar categorias de una carta en estado DRAFT.',
+        'Solo se pueden eliminar categorías de una carta en estado DRAFT.',
       );
     }
 

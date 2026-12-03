@@ -54,7 +54,7 @@ export class DeleteModifierOptionService {
 
     if (!option) {
       throw new BadRequestException(
-        'La opcion de modificador indicada no existe.',
+        'La opción de modificador indicada no existe.',
       );
     }
 
