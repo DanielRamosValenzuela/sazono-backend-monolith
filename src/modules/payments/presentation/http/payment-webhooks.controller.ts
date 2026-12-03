@@ -10,7 +10,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { HandleMercadoPagoWebhookService } from '../../application/handle-mercado-pago-webhook.service';
 import { MercadoPagoSignatureVerifier } from '../../infrastructure/mercado-pago/mercado-pago-signature.verifier';
@@ -21,7 +21,7 @@ export type MercadoPagoWebhookAckResponse = {
 };
 
 @ApiTags('webhooks')
-@SkipThrottle()
+@Throttle({ default: { limit: 600, ttl: 60_000 } })
 @Controller(buildVersionedControllerPath('webhooks/payments'))
 export class PaymentWebhooksController {
   private readonly logger = new Logger(PaymentWebhooksController.name);
@@ -35,7 +35,7 @@ export class PaymentWebhooksController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Recibe notificaciones de pago de Mercado Pago. Publico, protegido por firma HMAC (x-signature), sin throttling global.',
+      'Recibe notificaciones de pago de Mercado Pago. Publico, protegido por firma HMAC (x-signature) y con un limite de 600 solicitudes por minuto por IP.',
   })
   async handleMercadoPago(
     @Query('data.id') dataId: string | undefined,
@@ -65,7 +65,7 @@ export class PaymentWebhooksController {
 
     if (result.status === 'DEFERRED') {
       this.logger.warn(
-        `Notificacion de Mercado Pago procesada con DEFERRED (dataId=${dataId ?? 'desconocido'}). Revisar payment_webhook_events.process_error.`,
+        `webhook_deferred: notificacion de Mercado Pago procesada con DEFERRED (dataId=${dataId ?? 'desconocido'}). Revisar payment_webhook_events.process_error.`,
       );
     }
 

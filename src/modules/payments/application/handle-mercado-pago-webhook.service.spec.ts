@@ -37,6 +37,7 @@ describe('HandleMercadoPagoWebhookService', () => {
   const paymentWebhookEventFindUniqueMock = jest.fn();
   const paymentWebhookEventCreateMock = jest.fn();
   const paymentWebhookEventUpdateMock = jest.fn();
+  const paymentWebhookEventUpdateManyMock = jest.fn();
   const paymentAttemptFindFirstMock = jest.fn();
   const paymentAttemptFindUniqueMock = jest.fn();
   const paymentAttemptUpdateMock = jest.fn();
@@ -49,6 +50,7 @@ describe('HandleMercadoPagoWebhookService', () => {
       findUnique: paymentWebhookEventFindUniqueMock,
       create: paymentWebhookEventCreateMock,
       update: paymentWebhookEventUpdateMock,
+      updateMany: paymentWebhookEventUpdateManyMock,
     },
     paymentAttempt: {
       findFirst: paymentAttemptFindFirstMock,
@@ -153,19 +155,175 @@ describe('HandleMercadoPagoWebhookService', () => {
     },
   };
 
-  it('cuts early on a duplicate eventId and never touches the gateway or the correlation lookups', async () => {
-    paymentWebhookEventFindUniqueMock.mockResolvedValue({ id: 'existing-1' });
+  const uniqueViolation = () =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+
+  const duplicateBody = {
+    id: 555,
+    type: 'payment',
+    data: { id: '999999999' },
+  };
+
+  const deferredRow = (
+    processedAt: Date | null,
+    processError: string | null,
+  ) => ({
+    id: 'existing-1',
+    processedAt,
+    processError,
+  });
+
+  it('answers DUPLICATE when the insert hits the unique key of an already processed event, without touching the gateway or the correlation lookups', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(new Date('2026-07-27T12:00:00.000Z'), null),
+    );
 
     const result = await service.execute({
-      body: { id: 555, type: 'payment', data: { id: '999999999' } },
+      body: duplicateBody,
       dataId: '999999999',
     });
 
     expect(result).toEqual({ status: 'DUPLICATE' });
-    expect(paymentWebhookEventCreateMock).not.toHaveBeenCalled();
+    expect(paymentWebhookEventFindUniqueMock).toHaveBeenCalledWith({
+      where: {
+        provider_eventId: { provider: 'MERCADO_PAGO', eventId: '555' },
+      },
+    });
+    expect(paymentWebhookEventUpdateManyMock).not.toHaveBeenCalled();
     expect(resolveAvailableMock).not.toHaveBeenCalled();
     expect(paymentAttemptFindFirstMock).not.toHaveBeenCalled();
     expect(getPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it('answers DUPLICATE for a concurrent delivery whose first worker is still running (no processedAt yet)', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(null, null),
+    );
+
+    const result = await service.execute({
+      body: duplicateBody,
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'DUPLICATE' });
+    expect(paymentWebhookEventUpdateManyMock).not.toHaveBeenCalled();
+    expect(getPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it('answers DUPLICATE for a DEFERRED event that was retried less than a minute ago', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(new Date(Date.now() - 5_000), 'No fue posible correlacionar'),
+    );
+
+    const result = await service.execute({
+      body: duplicateBody,
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'DUPLICATE' });
+    expect(paymentWebhookEventUpdateManyMock).not.toHaveBeenCalled();
+    expect(getPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it('reprocesses a DEFERRED event redelivered after a minute and clears process_error once it correlates', async () => {
+    const processedAt = new Date(Date.now() - 120_000);
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(processedAt, 'No fue posible correlacionar'),
+    );
+    paymentWebhookEventUpdateManyMock.mockResolvedValue({ count: 1 });
+    paymentAttemptFindFirstMock.mockResolvedValue({
+      ...pendingAttempt,
+      status: PaymentAttemptStatus.SUCCEEDED,
+    });
+    billFindUniqueMock.mockResolvedValue(billWithBranch);
+    paymentAttemptUpdateMock.mockResolvedValue({});
+    getPaymentMock.mockResolvedValue({
+      providerReference: '999999999',
+      outcome: 'APPROVED',
+      rawStatus: 'approved',
+    });
+
+    const result = await service.execute({
+      body: duplicateBody,
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'PROCESSED' });
+    expect(paymentWebhookEventUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        id: 'existing-1',
+        processedAt,
+        processError: { not: null },
+      },
+      data: { processedAt: expect.any(Date) },
+    });
+    expect(getPaymentMock).toHaveBeenCalledWith('999999999', credentials);
+    expect(paymentWebhookEventUpdateMock).toHaveBeenCalledWith({
+      where: { id: 'existing-1' },
+      data: { processedAt: expect.any(Date), processError: null },
+    });
+  });
+
+  it('answers DUPLICATE when another worker claimed the DEFERRED retry first', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(
+        new Date(Date.now() - 120_000),
+        'No fue posible correlacionar',
+      ),
+    );
+    paymentWebhookEventUpdateManyMock.mockResolvedValue({ count: 0 });
+
+    const result = await service.execute({
+      body: duplicateBody,
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'DUPLICATE' });
+    expect(getPaymentMock).not.toHaveBeenCalled();
+    expect(paymentWebhookEventUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps an event DEFERRED when the retry still cannot be correlated', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(uniqueViolation());
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(
+      deferredRow(
+        new Date(Date.now() - 120_000),
+        'No fue posible correlacionar',
+      ),
+    );
+    paymentWebhookEventUpdateManyMock.mockResolvedValue({ count: 1 });
+    paymentAttemptFindFirstMock.mockResolvedValue(null);
+
+    const result = await service.execute({
+      body: duplicateBody,
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'DEFERRED' });
+    expect(paymentWebhookEventUpdateMock).toHaveBeenCalledWith({
+      where: { id: 'existing-1' },
+      data: {
+        processedAt: expect.any(Date),
+        processError: expect.stringContaining('No fue posible correlacionar'),
+      },
+    });
+  });
+
+  it('rethrows insert errors that are not a unique violation', async () => {
+    paymentWebhookEventCreateMock.mockRejectedValue(new Error('pool timeout'));
+
+    await expect(
+      service.execute({ body: duplicateBody, dataId: '999999999' }),
+    ).rejects.toThrow('pool timeout');
+    expect(paymentWebhookEventFindUniqueMock).not.toHaveBeenCalled();
   });
 
   it('records and ignores notifications for topics other than payment', async () => {

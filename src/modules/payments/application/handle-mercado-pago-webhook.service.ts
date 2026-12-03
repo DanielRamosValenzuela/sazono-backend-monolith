@@ -49,6 +49,7 @@ export type HandleMercadoPagoWebhookResult = {
 
 const MERCADOPAGO_PAYMENT_EVENT_TYPES = new Set(['payment', 'order', 'orders']);
 const NO_REAL_CHARGE_TIP_DELTA = new Prisma.Decimal(0);
+const DEFERRED_RETRY_AFTER_MS = 60 * 1000;
 const WEBHOOK_REJECTED_FAILURE_REASON =
   'El pago fue rechazado por Mercado Pago (confirmado via webhook).';
 
@@ -93,32 +94,19 @@ export class HandleMercadoPagoWebhookService {
       return { status: 'IGNORED' };
     }
 
-    const existingEvent = await this.prisma.paymentWebhookEvent.findUnique({
-      where: {
-        provider_eventId: {
-          provider: MERCADOPAGO_PROVIDER_NAME,
-          eventId,
-        },
-      },
-    });
-
-    if (existingEvent) {
-      return { status: 'DUPLICATE' };
-    }
-
     const eventType = readWebhookType(input.body);
     const resourceId = input.dataId ?? readWebhookDataId(input.body);
 
-    const event = await this.prisma.paymentWebhookEvent.create({
-      data: {
-        provider: MERCADOPAGO_PROVIDER_NAME,
-        eventId,
-        eventType,
-        resourceId,
-        signatureValid: true,
-        payload: input.body as unknown as Prisma.InputJsonValue,
-      },
-    });
+    const event = await this.claimEvent(
+      eventId,
+      eventType,
+      resourceId,
+      input.body,
+    );
+
+    if (!event) {
+      return { status: 'DUPLICATE' };
+    }
 
     if (!MERCADOPAGO_PAYMENT_EVENT_TYPES.has(eventType)) {
       await this.markProcessed(event.id);
@@ -173,6 +161,59 @@ export class HandleMercadoPagoWebhookService {
       await this.markProcessed(event.id, message);
       return { status: 'DEFERRED' };
     }
+  }
+
+  private async claimEvent(
+    eventId: string,
+    eventType: string,
+    resourceId: string | null,
+    body: MercadoPagoWebhookNotification,
+  ): Promise<{ id: string } | null> {
+    try {
+      return await this.prisma.paymentWebhookEvent.create({
+        data: {
+          provider: MERCADOPAGO_PROVIDER_NAME,
+          eventId,
+          eventType,
+          resourceId,
+          signatureValid: true,
+          payload: body as unknown as Prisma.InputJsonValue,
+        },
+      });
+    } catch (error) {
+      if (!(
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      )) {
+        throw error;
+      }
+    }
+
+    const existing = await this.prisma.paymentWebhookEvent.findUnique({
+      where: {
+        provider_eventId: { provider: MERCADOPAGO_PROVIDER_NAME, eventId },
+      },
+    });
+
+    if (
+      !existing ||
+      !existing.processError ||
+      !existing.processedAt ||
+      Date.now() - existing.processedAt.getTime() < DEFERRED_RETRY_AFTER_MS
+    ) {
+      return null;
+    }
+
+    const claimed = await this.prisma.paymentWebhookEvent.updateMany({
+      where: {
+        id: existing.id,
+        processedAt: existing.processedAt,
+        processError: { not: null },
+      },
+      data: { processedAt: new Date() },
+    });
+
+    return claimed.count === 1 ? existing : null;
   }
 
   private async correlate(
