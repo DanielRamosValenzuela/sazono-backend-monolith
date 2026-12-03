@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
-import { IsIn, IsOptional, IsString, Length } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsIn, IsOptional, IsString, Matches } from 'class-validator';
+
+const TRANSBANK_CHILD_COMMERCE_CODE_PATTERN = /^\d{12}$/;
 
 export class ConnectTransbankAccountDto {
   @ApiProperty({
@@ -8,8 +11,13 @@ export class ConnectTransbankAccountDto {
     description:
       'Codigo de comercio hijo (tienda) que Transbank asigno a este restaurante dentro del Mall de Sazono.',
   })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
-  @Length(1, 12)
+  @Matches(TRANSBANK_CHILD_COMMERCE_CODE_PATTERN, {
+    message: 'El código de comercio de Transbank debe tener 12 dígitos.',
+  })
   childCommerceCode!: string;
 
   @ApiPropertyOptional({
