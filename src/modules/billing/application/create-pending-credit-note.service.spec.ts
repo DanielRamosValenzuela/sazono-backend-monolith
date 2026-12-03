@@ -127,7 +127,13 @@ describe('enqueueCreditNoteForRefund', () => {
   };
 
   function buildTx(
-    options: { refund?: unknown; account?: unknown; boleta?: unknown } = {},
+    options: {
+      refund?: unknown;
+      account?: unknown;
+      boleta?: unknown;
+      boletas?: unknown[];
+      rejected?: unknown;
+    } = {},
   ) {
     return {
       refund: {
@@ -136,6 +142,7 @@ describe('enqueueCreditNoteForRefund', () => {
           .mockResolvedValue(
             options.refund === undefined ? consumptionRefund : options.refund,
           ),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       restaurantTaxProviderAccount: {
         findFirst: jest
@@ -147,19 +154,22 @@ describe('enqueueCreditNoteForRefund', () => {
           ),
       },
       $queryRaw: jest.fn().mockResolvedValue(
-        options.boleta === null
-          ? []
-          : [
-              options.boleta ?? {
-                id: 'td-boleta',
-                totalAmount: '10000',
-                requestSnapshot: boletaSnapshot,
-                timezone: 'America/Santiago',
-              },
-            ],
+        options.boletas ??
+          (options.boleta === null
+            ? []
+            : [
+                options.boleta ?? {
+                  id: 'td-boleta',
+                  totalAmount: '10000',
+                  requestSnapshot: boletaSnapshot,
+                  timezone: 'America/Santiago',
+                  coversPayment: true,
+                },
+              ]),
       ),
       taxDocument: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findFirst: jest.fn().mockResolvedValue(options.rejected ?? null),
       },
     };
   }
@@ -259,6 +269,147 @@ describe('enqueueCreditNoteForRefund', () => {
 
     await expect(run(tx)).resolves.toBeUndefined();
     expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+  });
+
+  it('marks the refund as not requiring a credit note when there is no active provider', async () => {
+    const tx = buildTx({ account: null });
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).toHaveBeenCalledWith({
+      where: { id: 'rf1', creditNoteStatus: 'PENDING' },
+      data: { creditNoteStatus: 'NOT_REQUIRED' },
+    });
+  });
+
+  it('marks the refund as not requiring a credit note when the bill has no boleta', async () => {
+    const tx = buildTx({ boleta: null });
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).toHaveBeenCalledWith({
+      where: { id: 'rf1', creditNoteStatus: 'PENDING' },
+      data: { creditNoteStatus: 'NOT_REQUIRED' },
+    });
+  });
+
+  it('marks the refund as not requiring a credit note when the boleta has no valid snapshot', async () => {
+    const tx = buildTx({
+      boleta: {
+        id: 'td-old',
+        totalAmount: '10000',
+        requestSnapshot: null,
+        timezone: 'America/Santiago',
+        coversPayment: true,
+      },
+    });
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps the refund pending while a rejected boleta waits for a reissue', async () => {
+    const tx = buildTx({ boleta: null, rejected: { id: 'td-rejected' } });
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).not.toHaveBeenCalled();
+    expect(tx.taxDocument.createMany).not.toHaveBeenCalled();
+  });
+
+  it('leaves the refund untouched when the credit note is queued', async () => {
+    const tx = buildTx();
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('leaves the refund pending when the snapshot cannot be built', async () => {
+    const tx = buildTx({
+      refund: { ...consumptionRefund, netAmount: new Prisma.Decimal(1) },
+    });
+
+    await run(tx);
+
+    expect(tx.refund.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('references the boleta of the round that collected the refunded payment', async () => {
+    const tx = buildTx({
+      boletas: [
+        {
+          id: 'td-round-1',
+          totalAmount: '10000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: true,
+        },
+        {
+          id: 'td-round-2',
+          totalAmount: '4000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: true,
+        },
+      ],
+    });
+
+    await run(tx);
+
+    expect(created(tx)).toMatchObject({ referenceDocumentId: 'td-round-1' });
+  });
+
+  it('references the second boleta for a payment collected after the first one', async () => {
+    const tx = buildTx({
+      boletas: [
+        {
+          id: 'td-round-1',
+          totalAmount: '10000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: false,
+        },
+        {
+          id: 'td-round-2',
+          totalAmount: '4000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: true,
+        },
+      ],
+    });
+
+    await run(tx);
+
+    expect(created(tx)).toMatchObject({ referenceDocumentId: 'td-round-2' });
+  });
+
+  it('falls back to the latest boleta when no round matches the payment', async () => {
+    const tx = buildTx({
+      boletas: [
+        {
+          id: 'td-round-1',
+          totalAmount: '10000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: false,
+        },
+        {
+          id: 'td-round-2',
+          totalAmount: '4000',
+          requestSnapshot: boletaSnapshot,
+          timezone: 'America/Santiago',
+          coversPayment: false,
+        },
+      ],
+    });
+
+    await run(tx);
+
+    expect(created(tx)).toMatchObject({ referenceDocumentId: 'td-round-2' });
   });
 
   it('does a single query when there is no active account and the refund is known', async () => {
