@@ -1,18 +1,26 @@
 # Operación, seguridad e infraestructura del backend
 
-Resumen de las reglas de arranque, cabeceras, errores, salud y jobs en proceso. Las variables están en `.env.example`.
+Resumen de las reglas de arranque, cabeceras, errores, salud y jobs en proceso. Las variables están en `.env.example` y su validación en `src/common/config/validate-environment.ts`.
 
 ## Configuración que falla cerrado en producción
 
-Con `NODE_ENV=production` el backend no arranca si:
+La validación (`validateEnvironment`, enganchada en `ConfigModule.forRoot({ validate })`) corre al arrancar, antes de atender tráfico. Con `NODE_ENV=production` el backend no arranca si:
 
-- `JWT_ACCESS_TOKEN_SECRET` o `JWT_REFRESH_TOKEN_SECRET` tienen menos de 32 caracteres, empiezan con `change-me` o son iguales entre sí (`openssl rand -hex 32`).
-- Falta `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` o `DATABASE_URL`.
-- Falta `PRINTING_PAIRING_SECRET` y `PAYMENTS_ENCRYPTION_KEY` (regla previa).
+- `JWT_ACCESS_TOKEN_SECRET` o `JWT_REFRESH_TOKEN_SECRET` tienen menos de 32 caracteres, empiezan con `change-me` (sin distinguir mayúsculas) o son iguales entre sí (`openssl rand -hex 32`).
+- Falta `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` o `DATABASE_URL` (una variable vacía o solo con espacios cuenta como faltante).
+- Faltan a la vez `PRINTING_PAIRING_SECRET` y `PAYMENTS_ENCRYPTION_KEY`: basta con una de las dos. `PRINTING_PAIRING_SECRET` firma los códigos de emparejamiento de impresión y, si no está, se usa `PAYMENTS_ENCRYPTION_KEY` (fuera de producción, sin ninguna de las dos, se usa un valor fijo de desarrollo).
 
-El mensaje nombra las variables, nunca imprime sus valores.
+El mensaje nombra las variables, nunca imprime sus valores, y junta los problemas de secretos JWT y de variables obligatorias en un solo error (`Configuración insegura para producción: ...`).
 
-Defaults que dependen del entorno (se puede forzar con la variable explícita):
+Validaciones que cortan el arranque en cualquier entorno:
+
+- `NODE_ENV`, si se define, debe ser `development`, `test` o `production`; otro valor (por ejemplo `staging`) no arranca.
+- `PROXY_SHARED_SECRET` y `PRINTING_PAIRING_SECRET` son opcionales, pero si la variable existe debe tener al menos 32 caracteres. Una línea vacía (`PROXY_SHARED_SECRET=`) cuenta como definida y falla con `minLength`: para dejarlas apagadas hay que quitar o comentar la línea. El `.env.example` trae las dos en blanco (`PROXY_SHARED_SECRET=` y `PRINTING_PAIRING_SECRET=`), de modo que copiado sin cambios no pasa la validación hasta comentarlas.
+- `MERCADOPAGO_ENABLED=true` exige `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET`, `MERCADOPAGO_OAUTH_REDIRECT_URI`, `MERCADOPAGO_WEBHOOK_URL`, `MERCADOPAGO_WEBHOOK_SECRET`, `PAYMENTS_OAUTH_UI_RETURN_URL` y `PAYMENTS_ENCRYPTION_KEY`, que debe decodificar a 32 bytes en base64 (`openssl rand -base64 32`).
+- `TRANSBANK_ENABLED=true` exige `TRANSBANK_MALL_COMMERCE_CODE`, `TRANSBANK_API_KEY` y `TRANSBANK_RETURN_URL`.
+- Un número o un booleano que no se puede interpretar (`PORT=abc`) no corta el arranque: toma el valor por defecto de la variable. Los booleanos aceptan `true`, `1`, `yes`, `on`, `false`, `0`, `no` y `off`, sin distinguir mayúsculas.
+
+Defaults que dependen del entorno (se puede forzar con la variable explícita). Sin `NODE_ENV` cuenta como fuera de producción, y el default solo se aplica si la variable no está definida o viene vacía; un valor explícito manda en cualquier entorno:
 
 | Variable | Fuera de producción | Producción |
 | --- | --- | --- |
@@ -21,23 +29,35 @@ Defaults que dependen del entorno (se puede forzar con la variable explícita):
 
 Un QA que corra con `NODE_ENV=production` debe poner `SWAGGER_ENABLED=true` y `CARD_TERMINALS_ALLOW_SIMULATED=true` si quiere conservar `/docs` y los terminales simulados. Con la bandera en `false`, crear, reactivar o cobrar con un terminal `SIMULATED` responde 400 con `code: SIMULATED_TERMINALS_DISABLED`.
 
+Otras variables que cambian el comportamiento en producción (el default del código vale en todos los entornos):
+
+| Variable | Default | Comportamiento |
+| --- | --- | --- |
+| `PAYMENTS_QR_GATEWAY_REQUIRED` | `true` | Con `true`, un pago QR de un restaurante sin pasarela utilizable se rechaza. Con `false` un restaurante sin pasarela conectada registra el pago QR sin cobro real (solo QA o demo) y en producción el arranque solo registra una advertencia: no falla. Un restaurante con cuenta conectada se rechaza igual sin checkout. Detalle en el doc 24 |
+| `CORS_ENABLED` y `CORS_ORIGIN` | `true` y `*` | En producción `CORS_ORIGIN=*` se ignora (ver "Cabeceras y CORS") |
+| `PROXY_SHARED_SECRET` | sin definir | Apagado: se usa la IP del socket. Definido (mínimo 32 caracteres) activa la IP real reenviada por la UI (ver la sección siguiente) |
+| `TRUST_PROXY_HOPS` | `0` (de 0 a 10) | Saltos de proxy confiables para `req.ip`; no se recomienda con una URL de backend pública |
+| `PRISMA_CONNECT_ON_STARTUP` | `false` | Con `true` el arranque espera la conexión a la base (`$connect()`); con `false` conecta de forma diferida. El `.env.example` lo sugiere en `true` para producción |
+
 ## IP real del cliente detrás del proxy de la UI
 
 El navegador nunca llama al backend directo: todo pasa por `/api/backend` de sazono-ui. Para que el límite de peticiones y la auditoría usen la IP del visitante y no la del proxy:
 
-1. Definir el mismo valor aleatorio de al menos 32 caracteres en el backend (`PROXY_SHARED_SECRET`) y en la UI (`BACKEND_PROXY_SECRET`).
+1. Definir el mismo valor aleatorio de al menos 32 caracteres en el backend (`PROXY_SHARED_SECRET`) y en la UI (`BACKEND_PROXY_SECRET`). Si `PROXY_SHARED_SECRET` existe con menos de 32 caracteres, el backend no arranca.
 2. La UI agrega `X-Sazono-Client-Ip` y `X-Sazono-Proxy-Secret` solo cuando conoce la IP y tiene el secreto.
-3. El backend reemplaza `req.ip` únicamente si el secreto coincide (comparación en tiempo constante) y la IP es válida; el header del secreto se elimina de la petición y se redacta en los logs. Sin `PROXY_SHARED_SECRET` el mecanismo está apagado y se usa la IP del socket. Al arrancar con el mecanismo activo se registra `Forwarded client IP enabled`.
+3. El backend reemplaza `req.ip` únicamente si el secreto coincide (comparación en tiempo constante) y la IP es válida; el header del secreto se elimina de la petición y se redacta en los logs. Sin `PROXY_SHARED_SECRET` (variable ausente: una línea vacía hace fallar el arranque) el mecanismo está apagado y se usa la IP del socket. Al arrancar con el mecanismo activo se registra `Forwarded client IP enabled`.
 
 `TRUST_PROXY_HOPS` sigue disponible pero no se recomienda para una URL de backend pública (cualquiera podría enviar su propio `X-Forwarded-For`).
 
-El contador de peticiones agrupa IPv4-mapeadas (`::ffff:a.b.c.d`) con la IPv4 y las IPv6 por prefijo `/64`. Con la IP real, todos los equipos de un mismo local comparten el cupo por ruta: si un restaurante con varias tablets recibe 429, subir `THROTTLE_LIMIT` (por ejemplo 600).
+El contador de peticiones agrupa IPv4-mapeadas (`::ffff:a.b.c.d`) con la IPv4 y las IPv6 por prefijo `/64`; los dispositivos de impresión (`Authorization: Device <token>`) cuentan por token y no por IP. El cupo por defecto es `THROTTLE_LIMIT` (100) peticiones cada `THROTTLE_TTL_SECONDS` (60) por ruta y cliente; las rutas que declaran su propio `@Throttle` (por ejemplo el alta pública de leads, 3 por minuto) usan ese límite. Con la IP real, todos los equipos de un mismo local comparten el cupo por ruta: si un restaurante con varias tablets recibe 429, subir `THROTTLE_LIMIT` (por ejemplo 600).
 
 ## Cabeceras y CORS
 
 Todas las respuestas llevan `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Strict-Transport-Security` y `X-Permitted-Cross-Domain-Policies`; `X-Powered-By` está desactivado. No se define CSP porque la API solo devuelve JSON y Swagger UI necesita scripts en línea.
 
-CORS: con `CORS_ORIGIN=*` en producción no se emiten cabeceras CORS (se registra una advertencia); fuera de producción se refleja el origen sin credenciales. Una lista explícita separada por comas sigue funcionando con credenciales. La UI llama al backend desde su servidor, por lo que en producción basta `CORS_ENABLED=false` o la lista de orígenes que de verdad necesiten acceso.
+CORS (`CORS_ENABLED`, por defecto `true`, y `CORS_ORIGIN`, por defecto `*`): con `CORS_ORIGIN=*` en producción el comodín se ignora y no se emiten cabeceras CORS (el arranque registra la advertencia `CORS_ORIGIN=* se ignora en produccion`); fuera de producción se refleja el origen sin credenciales. Una lista explícita separada por comas sigue funcionando con credenciales. La UI llama al backend desde su servidor, por lo que en producción basta `CORS_ENABLED=false` o la lista de orígenes que de verdad necesiten acceso.
+
+Las respuestas JSON de 1 KiB o más se comprimen con gzip cuando el cliente acepta `gzip`, y todo lo que cuelga de `/api/v1/reports` responde con `Cache-Control: private, no-store`.
 
 ## Contrato de errores
 
@@ -56,14 +76,38 @@ Un filtro global (`AllExceptionsFilter`) normaliza toda respuesta de error a:
 ## Salud
 
 - `GET /api/v1/health`: liveness constante, sin base de datos y sin límite de peticiones. Es el que debe usar un health check de plataforma.
-- `GET /api/v1/health/ready`: readiness; ejecuta `SELECT 1` con un máximo de 2 s y responde 503 `{ status: "down" }` si falla. Úsalo para el monitor de uptime y alertas, no para reiniciar la instancia (un bache de la base no debe reiniciar el servicio).
+- `GET /api/v1/health/ready`: readiness; ejecuta `SELECT 1` con un máximo de 2 s y, si falla, responde 503 con `status: "down"` y `code: DATABASE_UNAVAILABLE` (más `statusCode`, `error`, `message` y `requestId` del contrato de errores). Úsalo para el monitor de uptime y alertas, no para reiniciar la instancia (un bache de la base no debe reiniciar el servicio).
 - `GET /` conserva su respuesta anterior.
 
 ## Jobs en proceso e instancias
 
-Los jobs (impresión, documentos tributarios, terminales, conciliaciones de pagos y reembolsos, barrido de mesas virtuales y comisión mensual) corren con `setInterval` dentro de cada instancia, sin bloqueo entre instancias. El diseño asume una sola instancia en producción. Durante un deploy con solapamiento los cambios de estado son idempotentes (updates condicionales, unique en `platform_statements`, `FOR UPDATE SKIP LOCKED` en impresión y documentos tributarios); lo único que se duplica son consultas de estado al proveedor. El contador `reconcileAttempts` de los reembolsos solo avanza si el reembolso no cambió desde que se leyó, así dos instancias no escalan un reembolso a revisión manual antes de tiempo.
+Los jobs corren con `setInterval` (`SchedulerRegistry` de `@nestjs/schedule`) dentro de cada instancia, sin bloqueo entre instancias. Cada uno tiene su bandera `*_ENABLED` (por defecto `true`):
+
+| Bandera | Qué hace | Frecuencia por defecto | Condición adicional |
+| --- | --- | --- | --- |
+| `PRINTING_WORKER_ENABLED` | worker de transportes de impresión y su reconciliador | 2 s (`PRINTING_WORKER_INTERVAL_MS`) y 60 s (`PRINTING_RECONCILE_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `TAX_DOCUMENTS_WORKER_ENABLED` | emisión de documentos tributarios (outbox) | 15 s (`TAX_DOCUMENTS_WORKER_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `CARD_TERMINAL_WORKER_ENABLED` | reconciliador de cobros con terminal de tarjeta | 4 s (`CARD_TERMINAL_WORKER_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `REFUND_RECONCILIATION_ENABLED` | conciliación de reembolsos de pasarela pendientes | 2 min (`REFUND_RECONCILIATION_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `MERCADOPAGO_RECONCILIATION_ENABLED` | conciliación de intentos de pago `PENDING` en Mercado Pago | 5 min (`MERCADOPAGO_RECONCILIATION_INTERVAL_MS`) | solo con `MERCADOPAGO_ENABLED=true` y `MERCADOPAGO_API_MODE=orders` |
+| `TRANSBANK_RECONCILIATION_ENABLED` | conciliación de intentos de pago `PENDING` en Transbank | 5 min (`TRANSBANK_RECONCILIATION_INTERVAL_MS`) | solo con `TRANSBANK_ENABLED=true` |
+| `COUNTER_SESSIONS_SWEEP_ENABLED` | vence las mesas virtuales abiertas hace más de 12 h sin órdenes en curso recientes | 15 min (fijo) | |
+| `READY_ORDERS_AUTO_DELIVER_ENABLED` | entrega automática de órdenes listas según el ajuste de la sucursal (no aplica a mesas virtuales) | 30 s (fijo) | |
+| `QR_UNPAID_ORDERS_EXPIRE_ENABLED` | expira las órdenes QR sin pagar que llevan más de 30 min sin cambios | 5 min (fijo) | |
+| `PAYMENTS_MAINTENANCE_ENABLED` | verificación de integridad de cobros y purga de eventos de webhook (doc 12) | 6 h (fijo) | siempre apagado con `NODE_ENV=test` |
+| `PLATFORM_FEE_SCHEDULER_ENABLED` | borradores mensuales de estados de cuenta de plataforma (doc 14) | revisa cada 15 min y crea los del mes anterior desde el día 1 a las 03:00 `America/Santiago` | siempre apagado con `NODE_ENV=test` |
+
+El diseño asume una sola instancia en producción. Durante un deploy con solapamiento los cambios de estado son idempotentes (updates condicionales, unique `(restaurant_id, period_month)` en `platform_fee_statements`, `FOR UPDATE SKIP LOCKED` en impresión y documentos tributarios); lo único que se duplica son consultas de estado al proveedor. El contador `reconcileAttempts` de los reembolsos solo avanza si el reembolso no cambió desde que se leyó, así dos instancias no escalan un reembolso a revisión manual antes de tiempo.
 
 Si algún día hay una segunda instancia, apagar sus jobs con `PRINTING_WORKER_ENABLED`, `TAX_DOCUMENTS_WORKER_ENABLED`, `CARD_TERMINAL_WORKER_ENABLED`, `REFUND_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_ENABLED`, `TRANSBANK_RECONCILIATION_ENABLED`, `COUNTER_SESSIONS_SWEEP_ENABLED`, `READY_ORDERS_AUTO_DELIVER_ENABLED`, `QR_UNPAID_ORDERS_EXPIRE_ENABLED`, `PAYMENTS_MAINTENANCE_ENABLED` y `PLATFORM_FEE_SCHEDULER_ENABLED`, o construir un helper de lock con `pg_try_advisory_lock` sobre una conexión dedicada (no sirve usar `$queryRaw` porque el pool cambia de conexión entre la llamada de lock y la de unlock).
+
+Apagar los jobs no cubre el estado que cada instancia guarda en su propia memoria (se pierde al reiniciar y no se comparte):
+
+- Los contadores del limitador de peticiones (`ThrottlerModule` con su almacenamiento por defecto).
+- El `CACHE_STORE` (`InMemoryCacheStore`, un `Map` de hasta 5000 entradas): los intentos fallidos de login (5 seguidos por correo bloquean el login con 429 `LOGIN_LOCKED` durante 15 min), los roles del staff y el estado activo de su restaurante y sus sucursales (20 s), los ajustes de piso de la sucursal (asignación de mesas, entrega automática y entrega parcial; 30 s), la zona horaria de la sucursal (5 min), la carta pública del QR (30 s), el correo de la identidad en Supabase (10 min), los avisos del comensal (20 min, doc 08) y el panel de atención (15 s, doc 14).
+- El aviso que despierta a los dispositivos de impresión que esperan una comanda (`PrintWakeService`, un `EventEmitter` del proceso).
+
+Con dos instancias activas cada una llevaría sus propios contadores y cachés (por ejemplo, un aviso del comensal registrado en una no se vería desde la otra): es parte del supuesto de una sola instancia.
 
 ## Cobertura de tests
 
