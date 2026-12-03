@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OrderStatus } from '@prisma/client';
 import { IsDateString, IsOptional } from 'class-validator';
+import { ATTENTION_KINDS } from '../../../domain/attention';
 
 export class GetBranchSummaryQueryDto {
   @ApiPropertyOptional({
@@ -100,4 +101,29 @@ export class BranchSummaryResponseDto {
 
   @ApiProperty({ type: [TopItemMetricDto] })
   topItems!: TopItemMetricDto[];
+}
+
+export class AttentionItemDto {
+  @ApiProperty({ enum: ATTENTION_KINDS, example: 'PRINTERS_OFFLINE' })
+  kind!: string;
+
+  @ApiProperty({ example: 2 })
+  count!: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['Cocina', 'Barra'],
+    description:
+      'Hasta 3 ejemplos legibles (nombres, etiquetas de ticket o mesa).',
+  })
+  samples?: string[];
+}
+
+export class BranchAttentionResponseDto {
+  @ApiProperty({
+    type: [AttentionItemDto],
+    description:
+      'Solo los tipos con al menos un caso pendiente. Lista vacia cuando todo esta en orden.',
+  })
+  items!: AttentionItemDto[];
 }
