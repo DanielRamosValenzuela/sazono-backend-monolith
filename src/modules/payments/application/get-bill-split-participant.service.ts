@@ -1,9 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 import { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 import type { BillSplitParticipantDetailResponseDto } from '../presentation/http/dto/payments.dto';
 import { buildPaymentOptions } from './build-payment-options';
+import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 
 @Injectable()
 export class GetBillSplitParticipantService {
@@ -44,6 +46,13 @@ export class GetBillSplitParticipantService {
     }
 
     const bill = participant.billSplit.bill;
+    const pending = PAYABLE_PARTICIPANT_STATUSES.includes(participant.status)
+      ? Prisma.Decimal.max(
+          participant.allocatedAmount.sub(participant.paidAmount),
+          0,
+        )
+      : new Prisma.Decimal(0);
+    const payableAmount = Prisma.Decimal.min(pending, bill.remainingAmount);
 
     const connectedAccounts =
       await this.restaurantPaymentAccountRepository.findConnectedByRestaurant(
@@ -58,6 +67,8 @@ export class GetBillSplitParticipantService {
       status: participant.status,
       currency: bill.branch.restaurant.currency,
       billStatus: bill.status,
+      payableAmount: payableAmount.toString(),
+      outOfSync: pending.gt(bill.remainingAmount),
       options: buildPaymentOptions(
         connectedAccounts,
         this.paymentGatewayRegistry,

@@ -10,6 +10,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { applyOrderChargeToBill } from './apply-order-charge-to-bill';
 import { ORDER_CREATED_EVENT } from '../domain/order-events';
 import type { OrderCreatedEvent } from '../domain/order-events';
@@ -125,6 +126,7 @@ export class CreateWaiterOrderService {
       }
 
       await applyOrderChargeToBill(tx, bill, orderItemsWithIds);
+      await reconcileBillSplit(tx, bill.id);
       await routeOrderToStations(tx, order, orderItemsWithIds);
 
       return order.id;

@@ -42,9 +42,10 @@ no segun "que proveedor esta activo":
   resuelve la cuenta conectada del restaurante via `PAYMENT_GATEWAY_RESOLVER`.
   Solo cobra de verdad si ademas llega un `checkout` (`cardToken` +
   `paymentMethodId` + `installments`) en el mismo request. Si falta la cuenta
-  conectada o el checkout, cae al mismo registro offline **salvo** que
-  `PAYMENTS_QR_GATEWAY_REQUIRED=true`, en cuyo caso se rechaza en vez de
-  aprobar sin cobro real (ver "Limitaciones" mas abajo).
+  conectada o el checkout, se rechaza en vez de aprobar sin cobro real. El
+  registro offline solo existe para un restaurante SIN cuenta conectada y
+  unicamente con `PAYMENTS_QR_GATEWAY_REQUIRED=false` (ver "Limitaciones"
+  mas abajo).
 
 ### Los puertos y por que son tres, no uno
 
@@ -288,12 +289,12 @@ fuente de verdad, no se listan de nuevo aqui para evitar que se desincronicen.
 
 ## Limitaciones y gaps conocidos
 
-- **`PAYMENTS_QR_GATEWAY_REQUIRED=false` por default**: un pago QR sin cuenta
-  conectada (o con checkout incompleto) cae silenciosamente a registro
-  offline en vez de rechazarse. Es el default deliberado del MVP para que el
-  pedido QR siga funcionando antes de que todos los restaurantes conecten
-  una pasarela, pero implica que "aprobado" no siempre significa "el dinero
-  paso de verdad por Mercado Pago" a menos que se active esta bandera.
+- **`PAYMENTS_QR_GATEWAY_REQUIRED=true` por default**: un pago QR sin cuenta
+  conectada (o con checkout incompleto) se rechaza. Un restaurante con
+  cuenta conectada nunca se aprueba sin cobro real. Con `false` (solo QA o
+  demo) un restaurante SIN pasarela registra el pago QR como MANUAL sin
+  cobro; en produccion el arranque emite una advertencia. Mientras un
+  restaurante no conecte una pasarela no puede tomar pagos por QR.
 - **Gap de reconciliacion en el caso raro de crash entre `binary_mode` y
   finalize**: si el webhook llega a reconciliar un intento que seguia
   `PENDING`, hoy solo ejecuta `FinalizePaymentService` + aplicacion del

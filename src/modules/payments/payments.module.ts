@@ -8,9 +8,11 @@ import { ChargePaymentService } from './application/charge-payment.service';
 import { CompletePaymentAccountConnectionService } from './application/complete-payment-account-connection.service';
 import { ConfirmRedirectPaymentService } from './application/confirm-redirect-payment.service';
 import { ConnectTransbankAccountService } from './application/connect-transbank-account.service';
+import { CancelBillSplitService } from './application/cancel-bill-split.service';
 import { CreateBillSplitService } from './application/create-bill-split.service';
 import { DisconnectPaymentAccountService } from './application/disconnect-payment-account.service';
 import { DisconnectTransbankAccountService } from './application/disconnect-transbank-account.service';
+import { ApprovedChargeCompensationService } from './application/approved-charge-compensation.service';
 import { FailPaymentService } from './application/fail-payment.service';
 import { FinalizePaymentService } from './application/finalize-payment.service';
 import { GetBillSplitParticipantService } from './application/get-bill-split-participant.service';
@@ -85,6 +87,7 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
       useClass: PaymentGatewayResolverService,
     },
     ChargePaymentService,
+    ApprovedChargeCompensationService,
     FinalizePaymentService,
     FailPaymentService,
     SettleBillPaymentService,
@@ -104,6 +107,7 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
     ReconcileGatewayRefundsScheduler,
     ListPaymentRefundsService,
     CreateBillSplitService,
+    CancelBillSplitService,
     GetCurrentBillSplitService,
     PayBillSplitParticipantService,
     GetBillSplitParticipantService,

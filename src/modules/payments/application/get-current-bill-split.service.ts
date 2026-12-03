@@ -1,12 +1,7 @@
-﻿import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { BillSplitStatus, Role } from '@prisma/client';
+﻿import { BadRequestException, Injectable } from '@nestjs/common';
+import { BillSplitStatus, BillStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { BILL_SPLIT_INCLUDE, mapBillSplit } from './bill-split-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { BillSplitResponseDto } from '../presentation/http/dto/payments.dto';
@@ -46,38 +41,6 @@ export class GetCurrentBillSplitService {
     return this.findActiveSplit(bill.id);
   }
 
-  async executeForQrToken(
-    qrToken: string,
-  ): Promise<BillSplitResponseDto | null> {
-    const table = await this.prisma.table.findUnique({
-      where: {
-        qrToken,
-      },
-    });
-
-    if (!table || table.isVirtual) {
-      throw new NotFoundException('El QR indicado no esta disponible.');
-    }
-
-    const activeSession = await this.prisma.tableSession.findFirst({
-      where: {
-        tableId: table.id,
-        status: {
-          in: ACTIVE_TABLE_SESSION_STATUSES,
-        },
-      },
-      include: {
-        bill: true,
-      },
-    });
-
-    if (!activeSession?.bill) {
-      return null;
-    }
-
-    return this.findActiveSplit(activeSession.bill.id);
-  }
-
   private async findActiveSplit(
     billId: string,
   ): Promise<BillSplitResponseDto | null> {
@@ -86,6 +49,9 @@ export class GetCurrentBillSplitService {
         billId,
         status: {
           in: ACTIVE_SPLIT_STATUSES,
+        },
+        bill: {
+          status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
         },
       },
       include: BILL_SPLIT_INCLUDE,

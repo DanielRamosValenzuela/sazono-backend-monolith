@@ -22,6 +22,15 @@ export class MercadoPagoConfigService {
         'Mercado Pago no esta habilitado (MERCADOPAGO_ENABLED=false) - la conexion de cuentas de pago queda deshabilitada.',
       );
     }
+
+    if (
+      this.configService.get<string>('NODE_ENV') === 'production' &&
+      !this.qrGatewayRequired
+    ) {
+      this.logger.warn(
+        'PAYMENTS_QR_GATEWAY_REQUIRED=false en produccion: un restaurante sin pasarela conectada registra pagos QR sin cobro real. Configura PAYMENTS_QR_GATEWAY_REQUIRED=true.',
+      );
+    }
   }
 
   get clientId(): string {
@@ -81,7 +90,7 @@ export class MercadoPagoConfigService {
 
   get qrGatewayRequired(): boolean {
     return (
-      this.configService.get<boolean>('PAYMENTS_QR_GATEWAY_REQUIRED') ?? false
+      this.configService.get<boolean>('PAYMENTS_QR_GATEWAY_REQUIRED') ?? true
     );
   }
 

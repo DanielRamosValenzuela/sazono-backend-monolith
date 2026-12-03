@@ -16,8 +16,10 @@ describe('ChargePaymentService', () => {
   };
 
   const resolveAvailableMock = jest.fn();
+  const hasConnectedAccountMock = jest.fn();
   const paymentGatewayResolver: PaymentGatewayResolverPort = {
     resolveAvailable: resolveAvailableMock,
+    hasConnectedAccount: hasConnectedAccountMock,
   };
 
   const chargeMock = jest.fn();
@@ -42,6 +44,7 @@ describe('ChargePaymentService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    hasConnectedAccountMock.mockResolvedValue(false);
     mercadoPagoConfig = {
       qrGatewayRequired: false,
     } as unknown as MercadoPagoConfigService;
@@ -146,24 +149,6 @@ describe('ChargePaymentService', () => {
     expect(resolveAvailableMock).toHaveBeenCalledWith('restaurant-1');
     expect(chargeMock).not.toHaveBeenCalled();
     expect(recordMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('falls back to the offline recorder for QR_ONLINE when the gateway is connected but no checkout was submitted', async () => {
-    resolveAvailableMock.mockResolvedValue([resolvedGateway]);
-    recordMock.mockResolvedValue({ providerReference: 'manual-ref-3' });
-
-    const result = await service.execute({
-      ...baseRequest,
-      channel: PaymentChannel.QR_ONLINE,
-    });
-
-    expect(result).toEqual({
-      kind: 'SETTLED',
-      approved: true,
-      providerName: 'MANUAL',
-      providerReference: 'manual-ref-3',
-    });
-    expect(chargeMock).not.toHaveBeenCalled();
   });
 
   it('charges through the highest-priority resolved gateway for QR_ONLINE when a checkout is submitted', async () => {
@@ -337,6 +322,58 @@ describe('ChargePaymentService', () => {
       expiresAt,
     });
     expect(recordMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an anonymous QR payment without checkout when a gateway is connected even if PAYMENTS_QR_GATEWAY_REQUIRED is false', async () => {
+    resolveAvailableMock.mockResolvedValue([resolvedGateway]);
+
+    const result = await service.execute({
+      ...baseRequest,
+      channel: PaymentChannel.QR_ONLINE,
+    });
+
+    expect(result).toMatchObject({
+      kind: 'SETTLED',
+      approved: false,
+      providerName: 'MERCADO_PAGO',
+      failureReason: 'Falta el token de la tarjeta para completar el pago.',
+    });
+    expect(recordMock).not.toHaveBeenCalled();
+    expect(chargeMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects instead of falling back offline when a connected account cannot resolve credentials and the flag is false', async () => {
+    resolveAvailableMock.mockResolvedValue([]);
+    hasConnectedAccountMock.mockResolvedValue(true);
+
+    const result = await service.execute({
+      ...baseRequest,
+      channel: PaymentChannel.QR_ONLINE,
+      checkout,
+    });
+
+    expect(result).toMatchObject({
+      kind: 'SETTLED',
+      approved: false,
+      failureReason: expect.stringContaining('no está disponible'),
+    });
+    expect(hasConnectedAccountMock).toHaveBeenCalledWith('restaurant-1');
+    expect(recordMock).not.toHaveBeenCalled();
+    expect(chargeMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps recording offline for a tenant with no connected account when the flag is false', async () => {
+    resolveAvailableMock.mockResolvedValue([]);
+    hasConnectedAccountMock.mockResolvedValue(false);
+    recordMock.mockResolvedValue({ providerReference: 'manual-ref-3' });
+
+    const result = await service.execute({
+      ...baseRequest,
+      channel: PaymentChannel.QR_ONLINE,
+    });
+
+    expect(result).toMatchObject({ approved: true, providerName: 'MANUAL' });
+    expect(recordMock).toHaveBeenCalledTimes(1);
   });
 
   it('rejects instead of falling back offline when PAYMENTS_QR_GATEWAY_REQUIRED is true and no gateway is connected', async () => {

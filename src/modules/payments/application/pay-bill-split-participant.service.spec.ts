@@ -11,8 +11,29 @@ import { FailPaymentService } from './fail-payment.service';
 import { FinalizePaymentService } from './finalize-payment.service';
 import { PayBillSplitParticipantService } from './pay-bill-split-participant.service';
 import type { OfflinePaymentRecorderPort } from './ports/offline-payment-recorder.port';
+import { reservePaymentAttempt } from './reserve-payment-attempt';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
+
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('./reserve-payment-attempt', () => ({
+  reservePaymentAttempt: jest.fn(
+    (
+      client: { paymentAttempt: { create: (args: unknown) => unknown } },
+      input: unknown,
+    ) => client.paymentAttempt.create({ data: input }),
+  ),
+}));
+jest.mock('./assert-no-active-terminal-charge', () => ({
+  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+}));
 
 describe('PayBillSplitParticipantService', () => {
+  const compensateMock = jest.fn().mockResolvedValue(undefined);
+  const approvedChargeCompensation = {
+    execute: compensateMock,
+  } as unknown as ApprovedChargeCompensationService;
   const participantFindFirstMock = jest.fn();
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
@@ -67,6 +88,7 @@ describe('PayBillSplitParticipantService', () => {
       chargePaymentService,
       new FinalizePaymentService(),
       new FailPaymentService(),
+      approvedChargeCompensation,
     );
   });
 
@@ -86,12 +108,13 @@ describe('PayBillSplitParticipantService', () => {
 
     await expect(service.execute('token', dto)).rejects.toThrow(/en revision/);
 
-    expect(attemptCreateMock).toHaveBeenCalledWith({
-      data: expect.objectContaining({
+    expect(reservePaymentAttempt).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({
         tipAmount: new Prisma.Decimal(300),
-        billSplitParticipantId: 'participant-1',
+        participant: { id: 'participant-1', paidAmount: new Prisma.Decimal(0) },
       }),
-    });
+    );
     expect(attemptUpdateMock).toHaveBeenCalledWith({
       where: { id: 'attempt-1', status: PaymentAttemptStatus.PENDING },
       data: { provider: 'MERCADO_PAGO', providerReference: 'ORD01' },
@@ -108,5 +131,86 @@ describe('PayBillSplitParticipantService', () => {
 
     expect(attemptCreateMock).not.toHaveBeenCalled();
     expect(chargeExecuteMock).not.toHaveBeenCalled();
+  });
+
+  it('does not charge when the reservation finds the split out of sync or another tap in flight', async () => {
+    jest.mocked(reservePaymentAttempt).mockRejectedValueOnce(
+      new ConflictException({
+        message: 'Ya hay un pago en curso para esta cuenta.',
+        code: 'PAYMENT_IN_PROGRESS',
+      }),
+    );
+
+    await expect(service.execute('token', dto)).rejects.toMatchObject({
+      response: { code: 'PAYMENT_IN_PROGRESS' },
+    });
+
+    expect(chargeExecuteMock).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('hands the approved gateway charge to the compensation service when the participant claim loses the race', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'ORD01',
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          billSplitParticipant: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+    );
+
+    await expect(service.execute('token', dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(compensateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: 'attempt-1',
+        billId: 'bill-1',
+        restaurantId: 'restaurant-1',
+        currency: 'CLP',
+        charge: expect.objectContaining({ providerReference: 'ORD01' }),
+      }),
+    );
+    expect(attemptUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it('fails the offline attempt when the participant claim loses the race', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MANUAL',
+      providerReference: 'manual-ref-1',
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          billSplitParticipant: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+    );
+
+    await expect(service.execute('token', dto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+
+    expect(attemptUpdateMock).toHaveBeenCalledWith({
+      where: {
+        id: 'attempt-1',
+        status: PaymentAttemptStatus.PENDING,
+        provider: 'MANUAL',
+      },
+      data: {
+        status: PaymentAttemptStatus.FAILED,
+        failureReason: 'Este participante ya completó su pago o fue cancelado.',
+      },
+    });
   });
 });

@@ -9,6 +9,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
 import { applyOrderChargeToBill } from '../../orders/application/apply-order-charge-to-bill';
 import {
   ORDER_CREATED_EVENT,
@@ -575,6 +576,7 @@ export class ConfirmRedirectPaymentService {
     details: GatewayPaymentDetails,
   ): Promise<ApprovedPayment> {
     const orderId = attempt.orderId as string;
+    await lockBill(tx, billId);
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: { orderItems: true },

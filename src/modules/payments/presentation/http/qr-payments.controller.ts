@@ -1,9 +1,14 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
-import { CreateBillSplitService } from '../../application/create-bill-split.service';
 import { GetBillSplitParticipantService } from '../../application/get-bill-split-participant.service';
-import { GetCurrentBillSplitService } from '../../application/get-current-bill-split.service';
 import { GetQrBillService } from '../../application/get-qr-bill.service';
 import { GetQrOrderPaymentStatusService } from '../../application/get-qr-order-payment-status.service';
 import { GetQrPaymentConfigService } from '../../application/get-qr-payment-config.service';
@@ -13,9 +18,7 @@ import { PayQrOrderService } from '../../application/pay-qr-order.service';
 import { StartRedirectPaymentService } from '../../application/start-redirect-payment.service';
 import {
   BillSplitParticipantDetailResponseDto,
-  BillSplitResponseDto,
   BillSummaryResponseDto,
-  CreateBillSplitDto,
   PayBillSplitParticipantDto,
   PayQrBillDto,
   PayQrOrderDto,
@@ -37,8 +40,6 @@ export class QrPaymentsController {
     private readonly getQrBillService: GetQrBillService,
     private readonly getQrOrderPaymentStatusService: GetQrOrderPaymentStatusService,
     private readonly getQrPaymentConfigService: GetQrPaymentConfigService,
-    private readonly createBillSplitService: CreateBillSplitService,
-    private readonly getCurrentBillSplitService: GetCurrentBillSplitService,
     private readonly payBillSplitParticipantService: PayBillSplitParticipantService,
     private readonly getBillSplitParticipantService: GetBillSplitParticipantService,
     private readonly startRedirectPaymentService: StartRedirectPaymentService,
@@ -73,7 +74,7 @@ export class QrPaymentsController {
   })
   getQrOrderPaymentStatus(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
   ): Promise<QrOrderPaymentStatusResponseDto> {
     return this.getQrOrderPaymentStatusService.execute(qrToken, orderId);
   }
@@ -85,7 +86,7 @@ export class QrPaymentsController {
   })
   payQrOrder(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: PayQrOrderDto,
   ): Promise<PaymentResultResponseDto> {
     return this.payQrOrderService.execute(qrToken, orderId, dto);
@@ -98,7 +99,7 @@ export class QrPaymentsController {
   })
   startQrOrderRedirectPayment(
     @Param('qrToken') qrToken: string,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: StartRedirectOrderPaymentDto,
   ): Promise<RedirectPaymentResponseDto> {
     return this.startRedirectPaymentService.startForQrOrder(
@@ -130,28 +131,6 @@ export class QrPaymentsController {
     @Body() dto: StartRedirectBillPaymentDto,
   ): Promise<RedirectPaymentResponseDto> {
     return this.startRedirectPaymentService.startForQrBill(qrToken, dto);
-  }
-
-  @Post('tables/:qrToken/bill/splits')
-  @ApiOperation({
-    summary:
-      'Divide el saldo pendiente de la cuenta de la mesa entre participantes. Endpoint publico.',
-  })
-  createQrBillSplit(
-    @Param('qrToken') qrToken: string,
-    @Body() dto: CreateBillSplitDto,
-  ): Promise<BillSplitResponseDto> {
-    return this.createBillSplitService.executeForQrToken(qrToken, dto);
-  }
-
-  @Get('tables/:qrToken/bill/splits/current')
-  @ApiOperation({
-    summary: 'Retorna el split activo de la mesa, si existe. Endpoint publico.',
-  })
-  getCurrentQrBillSplit(
-    @Param('qrToken') qrToken: string,
-  ): Promise<BillSplitResponseDto | null> {
-    return this.getCurrentBillSplitService.executeForQrToken(qrToken);
   }
 
   @Get('split-participants/:participantToken')

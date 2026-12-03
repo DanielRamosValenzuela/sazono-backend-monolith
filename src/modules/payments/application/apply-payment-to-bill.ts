@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { ConflictException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { BillStatus } from '@prisma/client';
 import { lockBill } from '../../billing/application/lock-bill';
@@ -39,9 +39,11 @@ export async function applyPaymentToBill(
   const remainingAmount = totalAmount.sub(alreadyPaid).sub(paidAmount);
 
   if (remainingAmount.lt(0)) {
-    throw new BadRequestException(
-      'El monto pagado supera el saldo pendiente de la cuenta.',
-    );
+    throw new ConflictException({
+      message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+      code: 'PAYMENT_EXCEEDS_REMAINING',
+      remainingAmount: bill.remainingAmount.toString(),
+    });
   }
 
   const status = remainingAmount.lte(0)

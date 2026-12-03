@@ -52,10 +52,10 @@ Base `/api/v1/branches/:branchId`.
 | `POST terminal-charges` | idem lista | Envía un cobro. Header `Idempotency-Key` obligatorio. Body `{billId, terminalId, amount, tipAmount?}` en CLP entero |
 | `GET terminal-charges/:id` | idem | Estado; si sigue en curso consulta al terminal |
 | `GET terminal-charges?billId=&active=true` | idem | Últimos 50 |
-| `POST terminal-charges/:id/cancel` | idem | Cancela un cobro no pagado |
-| `POST terminal-charges/:id/resolve` | ADMIN, SUPERVISOR, CASHIER | Resuelve un `UNKNOWN`: `{resolution:'NOT_CHARGED'}` o `{resolution:'APPROVED', operationNumber, paymentMethod, cardLast4?}` |
+| `POST terminal-charges/:id/cancel` | ADMIN, SUPERVISOR, CASHIER; un WAITER solo el cobro que él inició (`403 TERMINAL_CANCEL_FORBIDDEN`) | Cancela un cobro no pagado |
+| `POST terminal-charges/:id/resolve` | ADMIN directo; SUPERVISOR y CASHIER con PIN de un ADMIN | Resuelve un `UNKNOWN`: `{resolution:'NOT_CHARGED'}` o `{resolution:'APPROVED', operationNumber, paymentMethod, cardLast4?}`, más `approverStaffUserId` y `approverPin` cuando quien resuelve no es ADMIN de la sucursal (aplica a ambas resoluciones) |
 
-Códigos de error en `code`: `TERMINAL_BUSY`, `BILL_HAS_ACTIVE_CHARGE`, `TERMINAL_CANCEL_REFUSED`, `TERMINAL_UNREACHABLE`, `IDEMPOTENCY_KEY_REUSED`, `TERMINAL_CHARGE_NOT_UNKNOWN`, `TERMINAL_HAS_CHARGES`.
+Códigos de error en `code`: `TERMINAL_BUSY` (el terminal tiene un cobro de otra cuenta), `BILL_HAS_ACTIVE_CHARGE` (la cuenta ya tiene un cobro en curso, aunque sea en el mismo terminal; trae `chargeId` para retomarlo), `TERMINAL_CANCEL_FORBIDDEN`, `TERMINAL_CANCEL_REFUSED`, `TERMINAL_UNREACHABLE`, `IDEMPOTENCY_KEY_REUSED`, `TERMINAL_CHARGE_NOT_UNKNOWN`, `TERMINAL_HAS_CHARGES`, `TERMINAL_RESOLVE_NEEDS_APPROVAL` (403, trae `approvers`), `TERMINAL_RESOLVE_APPROVER_INVALID`, `TERMINAL_RESOLVE_PIN_INVALID`, `TERMINAL_RESOLVE_PIN_LOCKED`, `TERMINAL_RESOLVE_APPROVAL_BLOCKED` (mismo mecanismo de aprobación por PIN que los descuentos grandes).
 
 Un mesero solo puede cobrar cuentas de mostrador, igual que el cobro manual.
 
@@ -65,7 +65,7 @@ Un mesero solo puede cobrar cuentas de mostrador, igual que el cobro manual.
 
 El pago queda con `provider = TERMINAL_<ADAPTER>`, `method` crédito o débito, `source = CASHIER` y `gatewayMeta` con el id del cobro y los datos de la tarjeta. Los reembolsos de estos pagos son `MANUAL_EXTERNAL` (solo ADMIN, se hace en el terminal).
 
-Una resolución manual queda marcada (`manualResolution`) y en `AuditLog` (`TERMINAL_CHARGE_RESOLVED_MANUALLY`, `TERMINAL_CHARGE_CANCELLED`).
+Una resolución manual queda marcada (`manualResolution`) y en `AuditLog` (`TERMINAL_CHARGE_RESOLVED_MANUALLY` con `approverStaffUserId` cuando hubo aprobación, `TERMINAL_RESOLVE_DENIED`, `TERMINAL_RESOLVE_APPROVAL_FAILED`, `TERMINAL_CHARGE_CANCELLED`).
 
 ## 6. Variables de entorno
 

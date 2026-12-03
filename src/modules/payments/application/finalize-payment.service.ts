@@ -6,6 +6,7 @@ import {
   PaymentStatus,
   Prisma,
 } from '@prisma/client';
+import { lockBill } from '../../billing/application/lock-bill';
 import { findOpenCashSessionId } from './find-open-cash-session';
 
 export const PaymentSource = {
@@ -37,6 +38,8 @@ export class FinalizePaymentService {
     tx: Prisma.TransactionClient,
     input: FinalizePaymentInput,
   ): Promise<Payment> {
+    await lockBill(tx, input.billId);
+
     const updatedAttempts = await tx.paymentAttempt.updateMany({
       where: {
         id: input.attemptId,
@@ -65,7 +68,7 @@ export class FinalizePaymentService {
         status: PaymentStatus.PAID,
         paidAt: new Date(),
         tipAmount: input.tipAmount ?? new Prisma.Decimal(0),
-        method: input.method ?? null,
+        method: input.method ?? PaymentMethod.OTHER,
         staffUserId: input.staffUserId ?? null,
         cashSessionId,
         source: input.source ?? null,

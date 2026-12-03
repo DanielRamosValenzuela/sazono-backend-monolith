@@ -19,4 +19,5 @@ export type ResolvedPaymentGateway = {
 
 export interface PaymentGatewayResolverPort {
   resolveAvailable(restaurantId: string): Promise<ResolvedPaymentGateway[]>;
+  hasConnectedAccount(restaurantId: string): Promise<boolean>;
 }

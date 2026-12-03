@@ -7,14 +7,22 @@ import {
 } from '@nestjs/common';
 import {
   BillStatus,
+  PaymentAttemptStatus,
   PaymentMethod,
   Prisma,
   Role,
   TerminalChargeStatus,
 } from '@prisma/client';
+import {
+  ApprovalPinService,
+  type ApprovalRequestMeta,
+} from '../../../common/approval/approval-pin.service';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { lockBill } from '../../billing/application/lock-bill';
+import { assertTipWithinLimit } from '../../payments/application/assert-tip-within-limit';
+import { PAYMENT_DUPLICATE_WINDOW_MS } from '../../payments/application/reserve-payment-attempt';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   ACTIVE_CHARGE_STATUSES,
@@ -60,7 +68,51 @@ export class TerminalChargesService {
     private readonly registry: CardTerminalRegistry,
     private readonly advance: AdvanceTerminalChargeService,
     private readonly config: CardTerminalsConfigService,
+    private readonly approvalPinService: ApprovalPinService,
   ) {}
+
+  private async assertBillStillChargeable(
+    tx: Prisma.TransactionClient,
+    billId: string,
+    amount: Prisma.Decimal,
+  ): Promise<void> {
+    const bill = await tx.bill.findUnique({
+      where: { id: billId },
+      select: { status: true, remainingAmount: true },
+    });
+
+    if (!bill || !PAYABLE.includes(bill.status)) {
+      throw new ConflictException(
+        'La cuenta indicada no admite pagos en su estado actual.',
+      );
+    }
+
+    if (amount.gt(bill.remainingAmount)) {
+      throw new ConflictException({
+        message: 'El monto a cobrar supera el saldo pendiente de la cuenta.',
+        code: 'PAYMENT_EXCEEDS_REMAINING',
+        remainingAmount: bill.remainingAmount.toString(),
+      });
+    }
+
+    const inFlight = await tx.paymentAttempt.findFirst({
+      where: {
+        billId,
+        status: PaymentAttemptStatus.PENDING,
+        providerReference: null,
+        createdAt: { gte: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS) },
+      },
+      select: { id: true },
+    });
+
+    if (inFlight) {
+      throw new ConflictException({
+        message:
+          'Se está registrando otro pago en esta cuenta. Espera unos segundos y reintenta el cobro.',
+        code: 'PAYMENT_IN_PROGRESS',
+      });
+    }
+  }
 
   async create(
     authUser: JwtPayload,
@@ -79,6 +131,8 @@ export class TerminalChargesService {
     if (amount.lte(0)) {
       throw new BadRequestException('El monto a cobrar debe ser mayor a cero.');
     }
+
+    assertTipWithinLimit(tip, amount);
 
     const existing = await this.findByKey(branchId, idempotencyKey);
 
@@ -139,18 +193,23 @@ export class TerminalChargesService {
     let created: { id: string };
 
     try {
-      created = await this.prisma.terminalCharge.create({
-        data: {
-          branchId,
-          billId: bill.id,
-          terminalId: terminal.id,
-          idempotencyKey,
-          amount,
-          tipAmount: tip,
-          currency: bill.branch.restaurant.currency,
-          requestedByStaffId: context.staffUserId,
-        },
-        select: { id: true },
+      created = await this.prisma.$transaction(async (tx) => {
+        await lockBill(tx, bill.id);
+        await this.assertBillStillChargeable(tx, bill.id, amount);
+
+        return tx.terminalCharge.create({
+          data: {
+            branchId,
+            billId: bill.id,
+            terminalId: terminal.id,
+            idempotencyKey,
+            amount,
+            tipAmount: tip,
+            currency: bill.branch.restaurant.currency,
+            requestedByStaffId: context.staffUserId,
+          },
+          select: { id: true },
+        });
       });
     } catch (error) {
       if (!isUniqueViolation(error)) {
@@ -165,7 +224,7 @@ export class TerminalChargesService {
         return this.refresh(raced.id);
       }
 
-      throw await this.busyError(terminal.id);
+      throw await this.busyError(bill.id, terminal.id);
     }
 
     const pending = await this.advance.load(created.id);
@@ -262,7 +321,18 @@ export class TerminalChargesService {
       branchId,
       TERMINAL_USE_ROLES,
     );
-    await this.requireCharge(branchId, chargeId);
+    const requested = await this.requireCharge(branchId, chargeId);
+
+    if (
+      requested.requestedByStaffId !== context.staffUserId &&
+      !context.roles.some((role) => STAFF_ROLES.includes(role))
+    ) {
+      throw new ForbiddenException({
+        message:
+          'Solo caja, supervisor o admin puede cancelar un cobro que inició otra persona.',
+        code: 'TERMINAL_CANCEL_FORBIDDEN',
+      });
+    }
 
     const current = await this.advance.advance(chargeId);
 
@@ -321,6 +391,7 @@ export class TerminalChargesService {
     branchId: string,
     chargeId: string,
     dto: ResolveTerminalChargeDto,
+    requestMeta: ApprovalRequestMeta,
   ): Promise<TerminalChargeResponse> {
     const context = await this.branchAccess.ensureAccess(
       authUser,
@@ -339,6 +410,15 @@ export class TerminalChargesService {
       });
     }
 
+    const approverStaffUserId = context.roles.includes(Role.ADMIN)
+      ? null
+      : await this.requireApproval(
+          context,
+          branchId,
+          chargeId,
+          dto,
+          requestMeta,
+        );
     const note = dto.note?.trim() || null;
 
     if (dto.resolution === 'NOT_CHARGED') {
@@ -403,10 +483,64 @@ export class TerminalChargesService {
         resolution: dto.resolution,
         provider: providerNameFor(charge.terminal.adapter),
         operationNumber: dto.operationNumber ?? null,
+        approverStaffUserId,
       },
     });
 
     return this.fetch(branchId, chargeId);
+  }
+
+  private async requireApproval(
+    context: { staffUserId: string; restaurantId: string; roles: Role[] },
+    branchId: string,
+    chargeId: string,
+    dto: ResolveTerminalChargeDto,
+    requestMeta: ApprovalRequestMeta,
+  ): Promise<string> {
+    if (!dto.approverStaffUserId || !dto.approverPin) {
+      const approvers = await this.approvalPinService.listApprovers(
+        branchId,
+        context.restaurantId,
+      );
+
+      await this.audit.record(null, {
+        restaurantId: context.restaurantId,
+        branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: context.roles[0] ?? null,
+        action: 'TERMINAL_RESOLVE_DENIED',
+        entityType: 'TerminalCharge',
+        entityId: chargeId,
+        after: {
+          code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL',
+          resolution: dto.resolution,
+        },
+        ip: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+      });
+
+      throw new ForbiddenException({
+        message:
+          'Resolver un cobro dudoso requiere el PIN de un administrador.',
+        code: 'TERMINAL_RESOLVE_NEEDS_APPROVAL',
+        approvers,
+      });
+    }
+
+    return this.approvalPinService.verify(
+      context,
+      branchId,
+      dto.approverStaffUserId,
+      dto.approverPin,
+      requestMeta,
+      {
+        failureAction: 'TERMINAL_RESOLVE_APPROVAL_FAILED',
+        codePrefix: 'TERMINAL_RESOLVE',
+        entityContext: { chargeId },
+        blockedMessage:
+          'Demasiados intentos de aprobacion fallidos. Pide a un administrador que resuelva el cobro.',
+      },
+    );
   }
 
   private async refresh(chargeId: string): Promise<TerminalChargeResponse> {
@@ -474,7 +608,23 @@ export class TerminalChargesService {
     }
   }
 
-  private async busyError(terminalId: string): Promise<ConflictException> {
+  private async busyError(
+    billId: string,
+    terminalId: string,
+  ): Promise<ConflictException> {
+    const onBill = await this.prisma.terminalCharge.findFirst({
+      where: { billId, status: { in: ACTIVE_CHARGE_STATUSES } },
+      select: { id: true },
+    });
+
+    if (onBill) {
+      return new ConflictException({
+        message: 'La cuenta ya tiene un cobro con terminal en curso.',
+        code: 'BILL_HAS_ACTIVE_CHARGE',
+        chargeId: onBill.id,
+      });
+    }
+
     const onTerminal = await this.prisma.terminalCharge.findFirst({
       where: { terminalId, status: { in: ACTIVE_CHARGE_STATUSES } },
       select: { id: true },

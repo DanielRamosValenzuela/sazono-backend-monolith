@@ -46,6 +46,7 @@ describe('ConfirmRedirectPaymentService order created event', () => {
 
   const txOrderFindUnique = jest.fn();
   const txMock = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     order: {
       findUnique: txOrderFindUnique,
       update: jest
@@ -80,6 +81,7 @@ describe('ConfirmRedirectPaymentService order created event', () => {
   } as unknown as PaymentGatewayRegistry;
   const resolver: PaymentGatewayResolverPort = {
     resolveAvailable: jest.fn().mockResolvedValue([]),
+    hasConnectedAccount: jest.fn().mockResolvedValue(false),
   };
   const finalizeMock = jest.fn();
   const failMock = jest.fn();

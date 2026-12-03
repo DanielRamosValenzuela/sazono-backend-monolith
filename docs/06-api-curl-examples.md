@@ -681,10 +681,11 @@ curl --request GET "http://localhost:3000/api/v1/payments/bills/<BILL_ID>" \
   --header "Authorization: Bearer <TOKEN_STAFF>"
 ```
 
-## QR create bill split (publico)
+## Payments create bill split (staff)
 
 ```bash
-curl --request POST "http://localhost:3000/api/v1/qr/tables/<QR_TOKEN>/bill/splits" \
+curl --request POST "http://localhost:3000/api/v1/payments/bills/<BILL_ID>/splits" \
+  --header "Authorization: Bearer <TOKEN_STAFF>" \
   --header "Content-Type: application/json" \
   --data '{
     "participants": [

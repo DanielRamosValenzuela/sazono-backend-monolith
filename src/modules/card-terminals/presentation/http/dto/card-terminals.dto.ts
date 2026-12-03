@@ -4,15 +4,22 @@ import {
   IsBoolean,
   IsEnum,
   IsIn,
-  IsNumberString,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
+import {
+  CLP_AMOUNT_MESSAGE,
+  CLP_AMOUNT_PATTERN,
+  CLP_TIP_MESSAGE,
+  CLP_TIP_PATTERN,
+} from '../../../../payments/domain/clp-amount';
 
 export class CreateCardTerminalDto {
   @IsString()
@@ -61,16 +68,18 @@ export class CreateTerminalChargeDto {
   @IsUUID()
   terminalId!: string;
 
-  @IsNumberString({ no_symbols: true })
-  @MaxLength(12)
+  @Matches(CLP_AMOUNT_PATTERN, { message: CLP_AMOUNT_MESSAGE })
   amount!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsNumberString({ no_symbols: true })
-  @MaxLength(12)
+  @Matches(CLP_TIP_PATTERN, { message: CLP_TIP_MESSAGE })
   tipAmount?: string;
 }
+
+const APPROVER_PIN_PATTERN = /^\d{4,6}$/;
+
+const isPresent = (value: unknown) => value !== undefined && value !== null;
 
 export class ResolveTerminalChargeDto {
   @IsIn(['APPROVED', 'NOT_CHARGED'])
@@ -98,4 +107,22 @@ export class ResolveTerminalChargeDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Administrador que aprueba. Obligatorio (con su PIN) cuando quien resuelve no es ADMIN de la sucursal.',
+  })
+  @ValidateIf((dto: ResolveTerminalChargeDto) => isPresent(dto.approverPin))
+  @IsUUID()
+  approverStaffUserId?: string;
+
+  @ApiPropertyOptional({ example: '1234' })
+  @ValidateIf((dto: ResolveTerminalChargeDto) =>
+    isPresent(dto.approverStaffUserId),
+  )
+  @Matches(APPROVER_PIN_PATTERN, {
+    message: 'El PIN debe tener entre 4 y 6 digitos.',
+  })
+  approverPin?: string;
 }

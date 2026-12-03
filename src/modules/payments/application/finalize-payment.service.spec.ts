@@ -1,5 +1,10 @@
 import { PaymentMethod, Prisma } from '@prisma/client';
+import { lockBill } from '../../billing/application/lock-bill';
 import { FinalizePaymentService } from './finalize-payment.service';
+
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+}));
 
 function buildTx(options: { sessionId?: string; require?: boolean }) {
   return {
@@ -31,6 +36,21 @@ const input = {
 
 describe('FinalizePaymentService cash session link', () => {
   const service = new FinalizePaymentService();
+
+  it('locks the bill before touching the attempt or inserting the payment', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, input);
+
+    expect(lockBill).toHaveBeenCalledWith(tx, 'bill1');
+    const lockOrder = jest.mocked(lockBill).mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(
+      tx.paymentAttempt.updateMany.mock.invocationCallOrder[0],
+    );
+    expect(lockOrder).toBeLessThan(
+      tx.payment.create.mock.invocationCallOrder[0],
+    );
+  });
 
   it('links the payment to the open session of the collector', async () => {
     const tx = buildTx({ sessionId: 'cs1' });
@@ -76,5 +96,43 @@ describe('FinalizePaymentService cash session link', () => {
     const web = buildTx({ require: true });
     await service.execute(web as never, { ...input, staffUserId: undefined });
     expect(web.bill.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('FinalizePaymentService method', () => {
+  const service = new FinalizePaymentService();
+
+  it.each([
+    ['omitted', undefined],
+    ['null', null],
+  ])('records OTHER when the method is %s', async (_label, method) => {
+    const tx = buildTx({});
+
+    await service.execute(tx as never, {
+      ...input,
+      staffUserId: undefined,
+      method,
+    });
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: PaymentMethod.OTHER }),
+      }),
+    );
+  });
+
+  it('keeps the method the caller provided', async () => {
+    const tx = buildTx({});
+
+    await service.execute(tx as never, {
+      ...input,
+      method: PaymentMethod.DEBIT_CARD,
+    });
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ method: PaymentMethod.DEBIT_CARD }),
+      }),
+    );
   });
 });

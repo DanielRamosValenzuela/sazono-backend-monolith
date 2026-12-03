@@ -19,6 +19,7 @@ import type {
   TableSessionResponseDto,
 } from '../presentation/http/dto/floor.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
+import { cancelUnpaidSessionOrders } from './cancel-unpaid-session-orders';
 
 @Injectable()
 export class CloseTableSessionService {
@@ -91,6 +92,8 @@ export class CloseTableSessionService {
           );
         }
       }
+
+      await cancelUnpaidSessionOrders(tx, existingSession.id);
 
       const closedAt = new Date();
 

@@ -18,8 +18,6 @@ Este slice cierra los flujos operativos finales del MVP backend:
 
 ### QR publico
 
-- `POST /api/v1/qr/tables/:qrToken/bill/splits`
-- `GET /api/v1/qr/tables/:qrToken/bill/splits/current`
 - `GET /api/v1/qr/split-participants/:participantToken`
 - `POST /api/v1/qr/split-participants/:participantToken/pay`
 

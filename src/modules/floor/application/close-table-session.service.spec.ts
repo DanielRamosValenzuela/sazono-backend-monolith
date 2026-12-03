@@ -45,6 +45,12 @@ type TransactionClient = {
   table: {
     update: jest.Mock<Promise<unknown>, [unknown]>;
   };
+  order: {
+    updateMany: jest.Mock<Promise<unknown>, [unknown]>;
+  };
+  paymentAttempt: {
+    updateMany: jest.Mock<Promise<unknown>, [unknown]>;
+  };
 };
 
 type BillRecord = {
@@ -66,6 +72,8 @@ type TableSessionRecord = {
 describe('CloseTableSessionService', () => {
   const findUniqueMock = jest.fn();
   const transactionMock = jest.fn();
+  const orderUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
+  const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 0 });
   const prisma = {
     tableSession: {
       findUnique: findUniqueMock,
@@ -152,6 +160,8 @@ describe('CloseTableSessionService', () => {
           table: {
             update: updateTableMock,
           },
+          order: { updateMany: orderUpdateManyMock },
+          paymentAttempt: { updateMany: attemptUpdateManyMock },
         }),
     );
 
@@ -187,6 +197,83 @@ describe('CloseTableSessionService', () => {
     expect(updateBillArgs.data.closeReason).toBe('Caja cerrada');
     expect(updateTableArgs.data.status).toBe(TableStatus.AVAILABLE);
     expect(result.status).toBe(TableSessionStatus.CLOSED);
+  });
+
+  it('cancels the unpaid QR orders of the session and fails their offline attempts when closing', async () => {
+    findUniqueMock.mockResolvedValue({
+      id: 'session-1',
+      tableId: 'table-1',
+      branchId: 'branch-1',
+      status: TableSessionStatus.OPEN,
+      openedBySource: TableSessionOpenedBySource.WAITER,
+      openedAt: new Date('2026-07-03T12:00:00.000Z'),
+      closeReason: null,
+      closedAt: null,
+      bill: { id: 'bill-1', remainingAmount: new Prisma.Decimal('0') },
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles: [Role.WAITER],
+    });
+    transactionMock.mockImplementation(
+      (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
+        callback({
+          bill: {
+            create: jest.fn(),
+            update: jest.fn().mockResolvedValue({}),
+          },
+          tableSession: {
+            update: jest.fn().mockResolvedValue({
+              id: 'session-1',
+              tableId: 'table-1',
+              branchId: 'branch-1',
+              status: TableSessionStatus.CLOSED,
+              openedBySource: TableSessionOpenedBySource.WAITER,
+              openedAt: new Date('2026-07-03T12:00:00.000Z'),
+              closeReason: null,
+              closedAt: new Date('2026-07-03T13:00:00.000Z'),
+            }),
+          },
+          table: { update: jest.fn().mockResolvedValue({}) },
+          order: { updateMany: orderUpdateManyMock },
+          paymentAttempt: { updateMany: attemptUpdateManyMock },
+        }),
+    );
+
+    await service.execute(
+      {
+        sub: 'auth-1',
+        profileType: LoginProfileType.STAFF,
+        profileId: 'staff-1',
+        restaurantId: 'restaurant-1',
+      },
+      'session-1',
+      {},
+    );
+
+    expect(orderUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        tableSessionId: 'session-1',
+        status: { in: ['AWAITING_PAYMENT', 'PAYMENT_FAILED'] },
+      },
+      data: { status: 'CANCELLED' },
+    });
+    expect(attemptUpdateManyMock).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        status: 'PENDING',
+        provider: 'MANUAL',
+        order: {
+          tableSessionId: 'session-1',
+          status: { in: ['AWAITING_PAYMENT', 'PAYMENT_FAILED'] },
+        },
+      }),
+      data: { status: 'FAILED', failureReason: 'Mesa cerrada' },
+    });
+    expect(attemptUpdateManyMock.mock.invocationCallOrder[0]).toBeLessThan(
+      orderUpdateManyMock.mock.invocationCallOrder[0],
+    );
   });
 
   it('creates the missing bill for a legacy active session before closing it', async () => {
@@ -258,6 +345,8 @@ describe('CloseTableSessionService', () => {
           table: {
             update: updateTableMock,
           },
+          order: { updateMany: orderUpdateManyMock },
+          paymentAttempt: { updateMany: attemptUpdateManyMock },
         }),
     );
 
@@ -325,6 +414,8 @@ describe('CloseTableSessionService', () => {
           table: {
             update: updateTableMock,
           },
+          order: { updateMany: orderUpdateManyMock },
+          paymentAttempt: { updateMany: attemptUpdateManyMock },
         }),
     );
 

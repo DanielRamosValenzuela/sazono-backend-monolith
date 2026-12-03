@@ -10,8 +10,9 @@ Responsable de intentos de pago, confirmacion de pagos, split bill y conciliacio
 - `POST /api/v1/qr/tables/:qrToken/bill/payments/redirect`: inicia el mismo pago de cuenta con una pasarela de redireccion. Sin autenticacion
 - `POST /api/v1/payments/bills/:billId`: pago registrado por caja, supervisor o admin
 - `GET /api/v1/payments/bills/:billId`: lista pagos de una cuenta
-- `POST /api/v1/payments/bills/:billId/splits` y `POST /api/v1/qr/tables/:qrToken/bill/splits`: split `BY_AMOUNT` del saldo pendiente
-- `GET .../splits/current`: consulta del split activo
+- `POST /api/v1/payments/bills/:billId/splits`: split `BY_AMOUNT` del saldo pendiente (solo staff; el comensal usa unicamente el enlace `/split/<token>` que le entrega el personal)
+- `GET .../splits/current`: consulta del split activo (ignora splits de cuentas ya pagadas o abandonadas)
+- `POST /api/v1/payments/bills/:billId/splits/current/cancel`: cancela las partes sin pagar del split activo (ADMIN, SUPERVISOR, CASHIER); los pagos hechos se conservan y el saldo se puede dividir de nuevo. `409 NO_ACTIVE_SPLIT` si no hay split y `409 SPLIT_PAYMENT_PENDING` mientras un comensal completa un pago en linea. El split tambien se cancela solo cuando un pago de caja, un cobro de terminal, una orden de mesero o la anulacion de una orden dejan el saldo distinto de la suma de las partes pendientes (`reconcileBillSplit`)
 - `GET /api/v1/qr/split-participants/:participantToken`: detalle de un participante (cuanto debe, cuanto pago), sin autenticacion
 - `POST /api/v1/qr/split-participants/:participantToken/pay`: pago de la parte de un participante (checkout embebido)
 - `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: inicia el mismo pago de participante con una pasarela de redireccion. Sin autenticacion
@@ -37,6 +38,19 @@ Responsable de intentos de pago, confirmacion de pagos, split bill y conciliacio
 - `POST /api/v1/payment-accounts/transbank/return`: endpoint publico, sin
   guards, al que Transbank redirige (via POST del navegador del cliente)
   tras el pago; confirma o falla el `PaymentAttempt` asociado
+
+## Concurrencia y codigos de error de pago
+
+- Todo pago se serializa por cuenta: `FinalizePaymentService` toma primero `lockBill`, y `reservePaymentAttempt` (lock, saldo, duplicados) crea el intento antes de cobrar en la pasarela, asi un doble toque no cobra dos veces.
+- Si el registro falla despues de un cobro offline el intento queda `FAILED`; si una pasarela ya aprobo el cobro queda `PENDING` y se registra un error para revision manual. Los intentos de redireccion nunca se marcan fallidos desde aqui.
+- Codigos `409` estables: `PAYMENT_EXCEEDS_REMAINING` (con `remainingAmount`), `PAYMENT_IN_PROGRESS`, `PAYMENT_BUSY` (timeout del lock, reintentable), `PAYMENT_REJECTED`, `SPLIT_OUT_OF_SYNC` (la parte del participante supera el saldo de la cuenta) y `BILL_HAS_ACTIVE_CHARGE` (hay un cobro con terminal PENDING/SENT/UNKNOWN; bloquea pagos manuales, QR, redirecciones, descuentos, anular ordenes y abandonar la mesa).
+- `GET /qr/split-participants/:token` devuelve ademas `payableAmount` y `outOfSync`.
+- Los montos y propinas de los DTO de pago (staff, QR, redireccion, split y terminal) son pesos enteros: `amount` 1 a 999.999.999 y `tipAmount` 0 a 99.999.999 como string (`400` si traen decimales, signo o mas digitos; los `orderId` de las rutas QR deben ser UUID). La propina no puede superar el monto pagado (`400 TIP_TOO_HIGH`).
+- Mesa cerrada: `POST /qr/tables/:qrToken/orders/:orderId/pay` y `/pay/redirect` responden `409 TABLE_SESSION_CLOSED` si la sesion de la orden ya no esta activa (CLOSED o ABANDONED); `payment-status` informa `CANCELLED` para una orden sin pagar de una sesion cerrada. Cerrar o abandonar una mesa cancela sus ordenes `AWAITING_PAYMENT` / `PAYMENT_FAILED` y marca `FAILED` sus intentos manuales pendientes (los intentos de redireccion no se tocan: una aprobacion tardia de Transbank sigue la rama de revision manual de `ConfirmRedirectPaymentService`).
+- Cobro aprobado que no se pudo registrar (pago QR de la cuenta, de una orden o de un participante del split): `ApprovedChargeCompensationService` guarda `provider` y `providerReference` en el intento y, si el fallo es un conflicto de negocio (409/400: saldo, orden ya pagada, participante ya pagado), pide a la pasarela la devolucion total (`Idempotency-Key = auto-<attemptId>`); con `REFUNDED` el intento queda `FAILED` (`Cobro devuelto automáticamente...`) y se audita `PAYMENT_CHARGE_AUTO_REFUNDED`. Si la devolucion queda `PENDING`, es rechazada o ambigua, o la cuenta de la pasarela ya no esta disponible, el intento sigue `PENDING` con `failureReason = REQUIERE CONCILIACIÓN MANUAL...`, se audita `PAYMENT_CHARGE_ORPHANED` y se registra un error con el id del intento. Un fallo transitorio (timeout, deadlock, conexion) no devuelve nada: el intento queda `PENDING` con su referencia para que el webhook o la conciliacion lo registren. Un pago ya registrado por otra via nunca se devuelve.
+- `POST /payments/bills/:billId` acepta el header opcional `Idempotency-Key` (8 a 100 caracteres `A-Za-z0-9._:-`, `400 PAYMENT_IDEMPOTENCY_KEY_INVALID`). El pago se guarda con `provider_reference = manual-idem-<billId>-<key>` (unico por `provider + provider_reference`, sin migracion): un reintento con la misma clave devuelve el pago ya registrado (con el estado actual de la cuenta) antes de validar estado o saldo, y una peticion concurrente con la misma clave termina con su intento `FAILED` y devuelve el pago ganador. La misma clave con otro monto, propina o cajero responde `409 PAYMENT_IDEMPOTENCY_KEY_REUSED`. Sin header el comportamiento no cambia.
+- Todo pago `PAID` guarda `method`: si quien lo registra no informa un medio (pago QR sin pasarela conectada, pasarela que no devuelve el tipo) `FinalizePaymentService` usa `OTHER`, asi no infla el efectivo del Z. Con el CHECK `payments_paid_requires_method_check` (migracion pendiente) la base tambien lo exige.
+- Una cuenta tiene como maximo un split activo (`OPEN` o `PARTIALLY_PAID`): `CreateBillSplitService` crea el split dentro de una transaccion que toma `lockBill`, relee estado y saldo despues del lock y responde `409` con el mensaje `La cuenta ya tiene un split activo...` si ya hay uno; un `P2002` del indice unico parcial `bill_splits_one_active_per_bill_idx` (migracion pendiente) se traduce al mismo `409`.
 
 ## Transbank Webpay Plus Mall (Fase 2)
 
@@ -109,9 +123,12 @@ El cobro pasa siempre por `ChargePaymentService`, que decide la ruta segun el
   cuenta conectada del restaurante via el puerto `PAYMENT_GATEWAY_RESOLVER`.
   Solo cobra de verdad si ademas viene un `checkout` (cardToken +
   paymentMethodId + installments) en el mismo request; si falta cualquiera de
-  los dos, cae al mismo registro offline salvo que
-  `PAYMENTS_QR_GATEWAY_REQUIRED=true`, en cuyo caso se rechaza en vez de
-  aprobar sin cobro real.
+  los dos, se rechaza (409) en vez de aprobar sin cobro real: un restaurante
+  con una cuenta CONNECTED nunca cae al registro offline, aunque sus
+  credenciales no se puedan resolver. Solo un restaurante SIN ninguna cuenta
+  conectada puede caer al registro offline, y unicamente si
+  `PAYMENTS_QR_GATEWAY_REQUIRED=false` (default `true`; el arranque en
+  produccion con `false` emite una advertencia).
 
 `PAYMENT_GATEWAY_RESOLVER` esta implementado por
 `PaymentGatewayResolverService.resolveAvailable(restaurantId)`, que devuelve

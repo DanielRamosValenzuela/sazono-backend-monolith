@@ -17,6 +17,8 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { lockBill } from '../../billing/application/lock-bill';
+import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { refreshBillDiscounts } from '../../billing/application/refresh-bill-discounts';
 import { computeBillTotals } from '../../billing/domain/tax-policy';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
@@ -160,6 +162,7 @@ export class CancelOrderService {
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await lockBill(tx, order.billId);
+      await assertNoActiveTerminalCharge(tx, order.billId);
 
       const orderItemIds = order.orderItems.map((item) => item.id);
 
@@ -244,6 +247,8 @@ export class CancelOrderService {
           status,
         },
       });
+
+      await reconcileBillSplit(tx, bill.id);
 
       await voidStationTicketPrint(
         tx,

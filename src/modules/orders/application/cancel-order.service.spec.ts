@@ -8,11 +8,22 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
+import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
+import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
 import { CancelOrderService } from './cancel-order.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock(
+  '../../payments/application/assert-no-active-terminal-charge',
+  () => ({
+    assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+  }),
+);
+jest.mock('../../payments/application/reconcile-bill-split', () => ({
+  reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));
 jest.mock('../../billing/application/refresh-bill-discounts', () => ({
   refreshBillDiscounts: jest
@@ -218,6 +229,39 @@ describe('CancelOrderService', () => {
     expect(transactionMock).not.toHaveBeenCalled();
   });
 
+  it('refuses to cancel an in-production order while a terminal charge is active on the bill', async () => {
+    orderFindUniqueMock.mockResolvedValue({
+      id: 'order-4',
+      branchId: 'branch-1',
+      status: OrderStatus.IN_PREPARATION,
+      paymentPolicy: PaymentPolicy.POSTPAID,
+      billId: 'bill-1',
+      orderItems: [{ id: 'order-item-1' }],
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      branchId: 'branch-1',
+      roles: ['ADMIN'],
+    });
+    jest.mocked(assertNoActiveTerminalCharge).mockRejectedValueOnce(
+      new ConflictException({
+        message: 'La cuenta tiene un cobro con terminal en curso.',
+        code: 'BILL_HAS_ACTIVE_CHARGE',
+      }),
+    );
+    const billUpdateMock = jest.fn();
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({ bill: { update: billUpdateMock } }),
+    );
+
+    await expect(
+      service.execute(authUser, 'order-4', { reason: 'Error de cocina' }),
+    ).rejects.toMatchObject({ response: { code: 'BILL_HAS_ACTIVE_CHARGE' } });
+
+    expect(billUpdateMock).not.toHaveBeenCalled();
+  });
+
   it('allows an ADMIN to cancel an order that is IN_PREPARATION', async () => {
     orderFindUniqueMock.mockResolvedValue({
       id: 'order-4',
@@ -278,6 +322,10 @@ describe('CancelOrderService', () => {
 
     const result = await service.execute(authUser, 'order-4', {});
     expect(result.status).toBe(OrderStatus.CANCELLED);
+    expect(reconcileBillSplit).toHaveBeenCalledWith(
+      expect.anything(),
+      'bill-1',
+    );
   });
 
   it('answers REFUND_REQUIRED with the bill id for a prepaid order in production', async () => {

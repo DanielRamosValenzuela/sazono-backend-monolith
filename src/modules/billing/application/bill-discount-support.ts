@@ -5,6 +5,7 @@ import {
   BillSplitStatus,
   BillStatus,
 } from '@prisma/client';
+import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
 import { settleBillIfFullyPaid } from '../../payments/application/settle-bill-if-fully-paid';
 import type {
   BillDiscountDto,
@@ -71,6 +72,8 @@ export async function assertNoPaymentInProgress(
   client: Prisma.TransactionClient,
   billId: string,
 ): Promise<void> {
+  await assertNoActiveTerminalCharge(client, billId);
+
   const pending = await client.paymentAttempt.count({
     where: {
       billId,

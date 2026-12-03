@@ -76,6 +76,7 @@ describe('ConfirmRedirectPaymentService', () => {
   const resolveAvailableMock = jest.fn();
   const paymentGatewayResolver: PaymentGatewayResolverPort = {
     resolveAvailable: resolveAvailableMock,
+    hasConnectedAccount: jest.fn().mockResolvedValue(false),
   };
 
   const finalizePaymentService = new FinalizePaymentService();
@@ -409,7 +410,7 @@ describe('ConfirmRedirectPaymentService', () => {
               update: txParticipantUpdateMock,
               findMany: txBillSplitParticipantFindManyMock,
             },
-            billSplit: { update: txBillSplitUpdateMock },
+            billSplit: { updateMany: txBillSplitUpdateMock },
             paymentAttempt: { updateMany: txAttemptUpdateManyMock },
             payment: { create: txPaymentCreateMock },
             bill: {
@@ -435,7 +436,7 @@ describe('ConfirmRedirectPaymentService', () => {
       });
       expect(txBillSplitUpdateMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 'split-1' },
+          where: { id: 'split-1', status: { not: 'CANCELLED' } },
           data: { status: 'PAID' },
         }),
       );

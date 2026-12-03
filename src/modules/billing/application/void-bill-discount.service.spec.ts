@@ -76,6 +76,7 @@ function build(options: {
     },
     billSplit: { findFirst: jest.fn().mockResolvedValue(null) },
     paymentAttempt: { count: jest.fn().mockResolvedValue(0) },
+    terminalCharge: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const prisma = {
     $transaction: jest.fn((callback: (client: unknown) => unknown) =>
@@ -129,6 +130,26 @@ describe('VoidBillDiscountService', () => {
       expect.anything(),
       expect.objectContaining({ action: 'DISCOUNT_VOIDED' }),
     );
+  });
+
+  it('refuses to void while a terminal charge is active', async () => {
+    const { service, tx, billUpdate } = build({ roles: [Role.SUPERVISOR] });
+
+    tx.terminalCharge.findFirst.mockResolvedValue({ status: 'SENT' });
+
+    await expect(
+      service.execute(
+        AUTH,
+        'branch-1',
+        'bill-1',
+        'discount-1',
+        { reasonText: 'Error de digitacion' },
+        META,
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'BILL_HAS_ACTIVE_CHARGE' },
+    });
+    expect(billUpdate).not.toHaveBeenCalled();
   });
 
   it('refuses to void while a payment is in progress', async () => {
