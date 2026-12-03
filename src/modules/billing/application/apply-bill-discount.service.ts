@@ -14,6 +14,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { readQueries } from '../../../common/prisma/read-queries';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeDiscounts,
@@ -76,6 +77,7 @@ export class ApplyBillDiscountService {
       value,
       context.isAdmin,
       false,
+      true,
     );
     const approvers = evaluation.needsApproval
       ? await this.approvalPinService.listApprovers(
@@ -140,6 +142,7 @@ export class ApplyBillDiscountService {
       value,
       context.isAdmin,
       true,
+      true,
     );
     let approverStaffUserId: string | null = null;
 
@@ -182,6 +185,7 @@ export class ApplyBillDiscountService {
           value,
           context.isAdmin,
           true,
+          false,
         );
 
         if (evaluation.needsApproval && !approverStaffUserId) {
@@ -371,6 +375,7 @@ export class ApplyBillDiscountService {
     value: Prisma.Decimal,
     isAdmin: boolean,
     checkInProgress: boolean,
+    concurrent: boolean,
   ): Promise<Evaluation> {
     const bill = await loadDiscountBill(client, branchId, billId);
 
@@ -380,13 +385,19 @@ export class ApplyBillDiscountService {
       await assertNoPaymentInProgress(client, billId);
     }
 
-    const [items, active, settings] = await Promise.all([
+    const readItems = () =>
       client.billItem.findMany({
         where: { billId, status: BillItemStatus.OPEN },
         select: { id: true, totalPrice: true },
-      }),
-      client.billDiscount.findMany({ where: { billId, voidedAt: null } }),
-      client.branchSettings.findUnique({ where: { branchId } }),
+      });
+    const readActive = () =>
+      client.billDiscount.findMany({ where: { billId, voidedAt: null } });
+    const readSettings = () =>
+      client.branchSettings.findUnique({ where: { branchId } });
+    const [items, active, settings] = await readQueries(concurrent, [
+      readItems,
+      readActive,
+      readSettings,
     ]);
 
     const targetItem = dto.billItemId

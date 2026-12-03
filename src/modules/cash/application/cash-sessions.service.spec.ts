@@ -585,3 +585,59 @@ describe('CashSessionsService closed figures', () => {
     expect(session.expectedCash).toBe('59000');
   });
 });
+
+describe('CashSessionsService computeFigures', () => {
+  function trackedClient() {
+    const state = { running: 0, max: 0 };
+    const read = <T>(value: T) =>
+      jest.fn(async () => {
+        state.running += 1;
+        state.max = Math.max(state.max, state.running);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        state.running -= 1;
+
+        return value;
+      });
+
+    return {
+      state,
+      client: {
+        payment: { aggregate: read({ _sum: { amount: D(40000) } }) },
+        cashMovement: {
+          groupBy: read([
+            { type: CashMovementType.CASH_OUT, _sum: { amount: D(-1000) } },
+          ]),
+        },
+      },
+    };
+  }
+
+  it('reads sales and movements one at a time by default, which is what a transaction needs', async () => {
+    const { service } = build();
+    const { client, state } = trackedClient();
+
+    const figures = await service.computeFigures(
+      client as never,
+      'cs1',
+      D(20000),
+    );
+
+    expect(state.max).toBe(1);
+    expect(figures.expectedCash.toString()).toBe('59000');
+  });
+
+  it('reads both together when asked to, for the pooled client', async () => {
+    const { service } = build();
+    const { client, state } = trackedClient();
+
+    const figures = await service.computeFigures(
+      client as never,
+      'cs1',
+      D(20000),
+      true,
+    );
+
+    expect(state.max).toBe(2);
+    expect(figures.expectedCash.toString()).toBe('59000');
+  });
+});

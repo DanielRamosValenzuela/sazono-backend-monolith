@@ -196,6 +196,55 @@ describe('ApplyBillDiscountService', () => {
     );
   });
 
+  it('reads the items, discounts and settings one at a time inside the transaction and together outside it', async () => {
+    const { service, tx, prisma } = build({});
+    const state = { inTransaction: false, running: 0, max: { tx: 0, pool: 0 } };
+    const track =
+      (read: jest.Mock) =>
+      async (...args: unknown[]) => {
+        state.running += 1;
+        const bucket = state.inTransaction ? 'tx' : 'pool';
+        state.max[bucket] = Math.max(state.max[bucket], state.running);
+        const result = (await read(...args)) as unknown;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        state.running -= 1;
+
+        return result;
+      };
+
+    tx.billItem.findMany = jest
+      .fn()
+      .mockImplementation(track(tx.billItem.findMany));
+    tx.billDiscount.findMany = jest
+      .fn()
+      .mockImplementation(track(tx.billDiscount.findMany));
+    tx.branchSettings.findUnique = jest
+      .fn()
+      .mockImplementation(track(tx.branchSettings.findUnique));
+    prisma.billItem = tx.billItem;
+    prisma.billDiscount = {
+      ...prisma.billDiscount,
+      findMany: tx.billDiscount.findMany,
+    };
+    prisma.branchSettings = tx.branchSettings;
+    prisma.$transaction = jest.fn(
+      async (callback: (client: unknown) => unknown) => {
+        state.inTransaction = true;
+
+        try {
+          return await callback(tx);
+        } finally {
+          state.inTransaction = false;
+        }
+      },
+    );
+
+    await service.execute(AUTH, BRANCH, BILL, 'key-123456789', dto(), META);
+
+    expect(state.max.pool).toBe(3);
+    expect(state.max.tx).toBe(1);
+  });
+
   it('asks for an admin PIN when a non admin goes over the percent threshold', async () => {
     const { service, discountCreate } = build({});
 
