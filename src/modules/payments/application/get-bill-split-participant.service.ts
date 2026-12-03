@@ -17,7 +17,7 @@ export class GetBillSplitParticipantService {
   async execute(
     participantToken: string,
   ): Promise<BillSplitParticipantDetailResponseDto> {
-    const participant = await this.prisma.billSplitParticipant.findFirst({
+    const participant = await this.prisma.billSplitParticipant.findUnique({
       where: {
         participantToken,
       },

@@ -200,7 +200,7 @@ export class StartRedirectPaymentService {
     participantToken: string,
     dto: StartRedirectSplitParticipantPaymentDto,
   ): Promise<RedirectPaymentResponseDto> {
-    const participant = await this.prisma.billSplitParticipant.findFirst({
+    const participant = await this.prisma.billSplitParticipant.findUnique({
       where: { participantToken },
       include: {
         billSplit: {

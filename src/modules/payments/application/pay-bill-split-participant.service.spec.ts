@@ -34,13 +34,13 @@ describe('PayBillSplitParticipantService', () => {
   const approvedChargeCompensation = {
     execute: compensateMock,
   } as unknown as ApprovedChargeCompensationService;
-  const participantFindFirstMock = jest.fn();
+  const participantFindUniqueMock = jest.fn();
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
   const attemptFindFirstMock = jest.fn();
   const transactionMock = jest.fn();
   const prisma = {
-    billSplitParticipant: { findFirst: participantFindFirstMock },
+    billSplitParticipant: { findUnique: participantFindUniqueMock },
     paymentAttempt: {
       create: attemptCreateMock,
       updateMany: attemptUpdateMock,
@@ -65,7 +65,7 @@ describe('PayBillSplitParticipantService', () => {
     attemptFindFirstMock.mockResolvedValue(null);
     attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
     attemptUpdateMock.mockResolvedValue({});
-    participantFindFirstMock.mockResolvedValue({
+    participantFindUniqueMock.mockResolvedValue({
       id: 'participant-1',
       billSplitId: 'split-1',
       status: BillSplitParticipantStatus.PENDING,

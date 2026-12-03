@@ -26,7 +26,7 @@ describe('StartRedirectPaymentService', () => {
   const tableFindUniqueMock = jest.fn();
   const orderFindUniqueMock = jest.fn();
   const tableSessionFindFirstMock = jest.fn();
-  const billSplitParticipantFindFirstMock = jest.fn();
+  const billSplitParticipantFindUniqueMock = jest.fn();
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
   const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
@@ -34,7 +34,7 @@ describe('StartRedirectPaymentService', () => {
     table: { findUnique: tableFindUniqueMock },
     order: { findUnique: orderFindUniqueMock },
     tableSession: { findFirst: tableSessionFindFirstMock },
-    billSplitParticipant: { findFirst: billSplitParticipantFindFirstMock },
+    billSplitParticipant: { findUnique: billSplitParticipantFindUniqueMock },
     billDiscount: { findMany: jest.fn().mockResolvedValue([]) },
     paymentAttempt: {
       create: attemptCreateMock,
@@ -351,7 +351,7 @@ describe('StartRedirectPaymentService', () => {
     };
 
     it('refuses a stale split link whose share exceeds what the bill still owes', async () => {
-      billSplitParticipantFindFirstMock.mockResolvedValue({
+      billSplitParticipantFindUniqueMock.mockResolvedValue({
         ...participant,
         billSplit: {
           bill: {
@@ -374,7 +374,7 @@ describe('StartRedirectPaymentService', () => {
     });
 
     it('starts a redirect payment for the pending part of the participant', async () => {
-      billSplitParticipantFindFirstMock.mockResolvedValue(participant);
+      billSplitParticipantFindUniqueMock.mockResolvedValue(participant);
       attemptCreateMock.mockResolvedValue({ id: 'attempt-3' });
       const expiresAt = new Date('2026-07-27T12:10:00.000Z');
       chargeMock.mockResolvedValue({
@@ -403,7 +403,7 @@ describe('StartRedirectPaymentService', () => {
     });
 
     it('rejects a participant that has no pending balance', async () => {
-      billSplitParticipantFindFirstMock.mockResolvedValue({
+      billSplitParticipantFindUniqueMock.mockResolvedValue({
         ...participant,
         paidAmount: new Prisma.Decimal(11800),
       });

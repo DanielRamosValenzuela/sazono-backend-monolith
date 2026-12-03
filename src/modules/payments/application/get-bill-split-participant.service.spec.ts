@@ -11,10 +11,10 @@ import { GetBillSplitParticipantService } from './get-bill-split-participant.ser
 import type { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 
 describe('GetBillSplitParticipantService', () => {
-  const findFirstMock = jest.fn();
+  const findUniqueMock = jest.fn();
   const prisma = {
     billSplitParticipant: {
-      findFirst: findFirstMock,
+      findUnique: findUniqueMock,
     },
   } as unknown as PrismaService;
 
@@ -68,7 +68,7 @@ describe('GetBillSplitParticipantService', () => {
   const participant = participantWith([]);
 
   it('caps the payable amount and flags the link when the bill owes less than the share', async () => {
-    findFirstMock.mockResolvedValue({
+    findUniqueMock.mockResolvedValue({
       ...participant,
       billSplit: {
         bill: {
@@ -84,7 +84,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('reports a cancelled participant with an unpaid share as not payable', async () => {
-    findFirstMock.mockResolvedValue({
+    findUniqueMock.mockResolvedValue({
       ...participant,
       status: BillSplitParticipantStatus.CANCELLED,
     });
@@ -99,7 +99,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('reports a cancelled participant that already paid as not payable', async () => {
-    findFirstMock.mockResolvedValue({
+    findUniqueMock.mockResolvedValue({
       ...participant,
       status: BillSplitParticipantStatus.CANCELLED,
       paidAmount: new Prisma.Decimal(11800),
@@ -121,7 +121,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('returns no options when there is no connected account', async () => {
-    findFirstMock.mockResolvedValue(participantWith([]));
+    findUniqueMock.mockResolvedValue(participantWith([]));
 
     const result = await service.execute('participant-token-1');
 
@@ -129,12 +129,12 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('reads the participant, the bill status, the currency and the connected accounts in a single query', async () => {
-    findFirstMock.mockResolvedValue(participantWith([]));
+    findUniqueMock.mockResolvedValue(participantWith([]));
 
     await service.execute('participant-token-1');
 
-    expect(findFirstMock).toHaveBeenCalledTimes(1);
-    const args = findFirstMock.mock.calls[0][0] as {
+    expect(findUniqueMock).toHaveBeenCalledTimes(1);
+    const args = findUniqueMock.mock.calls[0][0] as {
       where: unknown;
       select: {
         billSplit: {
@@ -171,7 +171,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('returns an embedded option for a connected Mercado Pago account', async () => {
-    findFirstMock.mockResolvedValue(
+    findUniqueMock.mockResolvedValue(
       participantWith([
         {
           provider: PaymentGatewayProvider.MERCADO_PAGO,
@@ -198,7 +198,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('returns a redirect option for a restaurant connected only to Transbank', async () => {
-    findFirstMock.mockResolvedValue(
+    findUniqueMock.mockResolvedValue(
       participantWith([
         {
           provider: PaymentGatewayProvider.TRANSBANK,
@@ -222,7 +222,7 @@ describe('GetBillSplitParticipantService', () => {
   });
 
   it('throws NotFoundException when the token does not match any participant', async () => {
-    findFirstMock.mockResolvedValue(null);
+    findUniqueMock.mockResolvedValue(null);
 
     await expect(service.execute('bad-token')).rejects.toBeInstanceOf(
       NotFoundException,
