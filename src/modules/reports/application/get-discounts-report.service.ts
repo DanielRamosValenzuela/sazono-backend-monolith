@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { money } from './insights-shared';
+import { DISCOUNT_REASON_LABELS } from './report-labels';
 import {
   ReportScopeService,
   type ReportScopeQuery,
@@ -200,7 +201,12 @@ export class GetDiscountsReportService {
         voidedCount += 1;
       } else {
         total = total.add(amount);
-        addTo(byReason, record.reason_code, record.reason_code, amount);
+        addTo(
+          byReason,
+          record.reason_code,
+          DISCOUNT_REASON_LABELS[record.reason_code] ?? record.reason_code,
+          amount,
+        );
         addTo(
           byCashier,
           record.applied_by_id,

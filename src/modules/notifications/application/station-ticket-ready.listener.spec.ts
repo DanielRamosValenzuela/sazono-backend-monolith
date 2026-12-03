@@ -25,7 +25,7 @@ describe('StationTicketReadyListener', () => {
 
     expect(sendToStaffUsersMock).toHaveBeenCalledWith(['staff-1'], {
       title: 'Pedido listo',
-      body: 'M01: tu pedido esta listo para servir.',
+      body: 'M01: tu pedido está listo para servir.',
       data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
     });
     expect(notifyBranchRolesMock).not.toHaveBeenCalled();
@@ -46,7 +46,7 @@ describe('StationTicketReadyListener', () => {
       [Role.WAITER, Role.CASHIER],
       {
         title: 'Pedido listo',
-        body: '#12 Ana: tu pedido esta listo para servir.',
+        body: '#12 Ana: tu pedido está listo para servir.',
         data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
       },
       ['staff-2'],
@@ -62,7 +62,7 @@ describe('StationTicketReadyListener', () => {
 
     expect(sendToStaffUsersMock).toHaveBeenCalledWith(
       ['staff-1'],
-      expect.objectContaining({ body: 'Tu pedido esta listo para servir.' }),
+      expect.objectContaining({ body: 'Tu pedido está listo para servir.' }),
     );
   });
 

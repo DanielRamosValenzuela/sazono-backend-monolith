@@ -18,8 +18,8 @@ export class StationTicketReadyListener {
     const payload = {
       title: 'Pedido listo',
       body: event.label
-        ? `${event.label}: tu pedido esta listo para servir.`
-        : 'Tu pedido esta listo para servir.',
+        ? `${event.label}: tu pedido está listo para servir.`
+        : 'Tu pedido está listo para servir.',
       data: { orderId: event.orderId, type: STATION_TICKET_READY_EVENT },
     };
 

@@ -33,8 +33,8 @@ describe('PushNotificationService', () => {
     service = new PushNotificationService(prisma, firebaseAdminService);
 
     await service.sendToStaffUsers(['staff-1'], {
-      title: 'Nueva orden',
-      body: 'Hay una nueva orden en el salon.',
+      title: 'Nuevo pedido',
+      body: 'Hay un nuevo pedido en el salón.',
     });
 
     expect(staffDeviceTokenFindManyMock).not.toHaveBeenCalled();
@@ -49,8 +49,8 @@ describe('PushNotificationService', () => {
     service = new PushNotificationService(prisma, firebaseAdminService);
 
     await service.sendToStaffUsers([], {
-      title: 'Nueva orden',
-      body: 'Hay una nueva orden en el salon.',
+      title: 'Nuevo pedido',
+      body: 'Hay un nuevo pedido en el salón.',
     });
 
     expect(staffDeviceTokenFindManyMock).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ describe('PushNotificationService', () => {
 
     await service.sendToStaffUsers(['staff-1'], {
       title: 'Pedido listo',
-      body: 'Tu pedido esta listo para servir.',
+      body: 'Tu pedido está listo para servir.',
     });
 
     expect(sendEachForMulticastMock).toHaveBeenCalledWith(
@@ -119,8 +119,8 @@ describe('PushNotificationService', () => {
       });
 
     await service.sendToStaffUsers(['staff-1'], {
-      title: 'Nueva orden',
-      body: 'Hay una nueva orden.',
+      title: 'Nuevo pedido',
+      body: 'Hay un nuevo pedido.',
     });
 
     expect(sendEachForMulticastMock).toHaveBeenCalledTimes(2);
@@ -157,8 +157,8 @@ describe('PushNotificationService', () => {
     staffDeviceTokenFindManyMock.mockResolvedValue([]);
 
     await service.notifyBranchRoles('branch-1', [Role.KITCHEN, Role.BAR], {
-      title: 'Nueva orden',
-      body: 'Hay una nueva orden en el salon.',
+      title: 'Nuevo pedido',
+      body: 'Hay un nuevo pedido en el salón.',
     });
 
     expect(staffUserBranchRoleFindManyMock).toHaveBeenCalledWith(

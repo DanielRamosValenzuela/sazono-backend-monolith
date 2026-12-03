@@ -22,8 +22,8 @@ export class OrderCreatedListener {
         event.branchId,
         [Role.KITCHEN, Role.BAR],
         {
-          title: 'Nueva orden',
-          body: 'Hay una nueva orden en el salon.',
+          title: 'Nuevo pedido',
+          body: 'Hay un nuevo pedido en el salón.',
           data: { orderId: event.orderId, type: ORDER_CREATED_EVENT },
         },
       );

@@ -54,7 +54,7 @@ export const SALES_BY_METHOD_CSV_HEADERS = [
   'Propina',
   'Reembolsado',
   'Neto',
-  'Participacion %',
+  'Participación %',
 ];
 
 export function buildSalesByMethod(

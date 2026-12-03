@@ -10,6 +10,14 @@ import {
 } from '../infrastructure/reports-insights.prisma.repository';
 import type { CsvDownload } from './get-sales-by-order.service';
 import { ZERO, money, rowsCsv } from './insights-shared';
+import {
+  CLOSE_REASON_LABELS,
+  NO_LABEL,
+  OPEN_TAB_KIND_FILE_SLUGS,
+  TAB_STATUS_LABELS,
+  YES_LABEL,
+  labelOf,
+} from './report-labels';
 import { parseReportFilters } from './report-filters';
 import {
   ReportScopeService,
@@ -76,7 +84,7 @@ export const OPEN_TABS_CSV_HEADERS = [
   'Pendiente',
   'Alerta',
   'Motivo',
-  'Ordenes anuladas',
+  'Pedidos anulados',
   'Monto anulado',
 ];
 
@@ -144,7 +152,7 @@ export class GetOpenTabsService {
     const { rows } = response;
 
     return rowsCsv(
-      `cuentas-${response.kind}_${branchId}.csv`,
+      `cuentas-${OPEN_TAB_KIND_FILE_SLUGS[response.kind] ?? response.kind}_${branchId}.csv`,
       OPEN_TABS_CSV_HEADERS,
       rows.map((row) => [
         row.orderNumber,
@@ -153,7 +161,7 @@ export class GetOpenTabsService {
         row.waiter,
         row.customerLabel,
         row.guests,
-        row.billStatus ?? row.sessionStatus,
+        labelOf(TAB_STATUS_LABELS, row.billStatus ?? row.sessionStatus),
         formatZonedDateTime(new Date(row.openedAt), response.timeZone),
         row.endedAt
           ? formatZonedDateTime(new Date(row.endedAt), response.timeZone)
@@ -162,8 +170,8 @@ export class GetOpenTabsService {
         Number(row.total),
         Number(row.paid),
         Number(row.pending),
-        row.alert ? 'SI' : 'NO',
-        row.closeReason,
+        row.alert ? YES_LABEL : NO_LABEL,
+        labelOf(CLOSE_REASON_LABELS, row.closeReason),
         row.cancelledOrders,
         row.cancelledAmount === null ? null : Number(row.cancelledAmount),
       ]),
