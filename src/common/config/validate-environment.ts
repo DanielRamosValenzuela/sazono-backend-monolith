@@ -62,7 +62,9 @@ class EnvironmentVariables {
   @IsString()
   API_PREFIX = 'api';
 
-  @Transform(({ value }) => toBoolean(value, true))
+  @Transform(({ value, obj }) =>
+    toBoolean(value, (obj as { NODE_ENV?: unknown }).NODE_ENV !== 'production'),
+  )
   @IsBoolean()
   SWAGGER_ENABLED = true;
 
@@ -536,10 +538,67 @@ function validatePairingSecret(validatedConfig: EnvironmentVariables): void {
   }
 }
 
+const MIN_JWT_SECRET_LENGTH = 32;
+const PLACEHOLDER_SECRET_PREFIX = 'change-me';
+
+function validateProductionSafety(validatedConfig: EnvironmentVariables): void {
+  if (validatedConfig.NODE_ENV !== 'production') {
+    return;
+  }
+
+  const problems: string[] = [];
+
+  for (const variableName of [
+    'JWT_ACCESS_TOKEN_SECRET',
+    'JWT_REFRESH_TOKEN_SECRET',
+  ] as const) {
+    const secret = validatedConfig[variableName];
+
+    if (
+      secret.length < MIN_JWT_SECRET_LENGTH ||
+      secret.toLowerCase().startsWith(PLACEHOLDER_SECRET_PREFIX)
+    ) {
+      problems.push(
+        `${variableName} debe tener al menos ${MIN_JWT_SECRET_LENGTH} caracteres y no puede ser el valor por defecto`,
+      );
+    }
+  }
+
+  if (
+    validatedConfig.JWT_ACCESS_TOKEN_SECRET ===
+    validatedConfig.JWT_REFRESH_TOKEN_SECRET
+  ) {
+    problems.push(
+      'JWT_ACCESS_TOKEN_SECRET y JWT_REFRESH_TOKEN_SECRET deben ser distintos',
+    );
+  }
+
+  for (const variableName of [
+    'SUPABASE_URL',
+    'SUPABASE_ANON_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'DATABASE_URL',
+  ] as const) {
+    if (!validatedConfig[variableName]?.trim()) {
+      problems.push(`${variableName} es obligatoria`);
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Configuración insegura para producción: ${problems.join('; ')}.`,
+    );
+  }
+}
+
 export function validateEnvironment(config: Record<string, unknown>) {
   const validatedConfig = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: false,
   });
+
+  if (config.SWAGGER_ENABLED === undefined || config.SWAGGER_ENABLED === '') {
+    validatedConfig.SWAGGER_ENABLED = validatedConfig.NODE_ENV !== 'production';
+  }
 
   const errors = validateSync(validatedConfig, {
     skipMissingProperties: false,
@@ -552,6 +611,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
   validateMercadoPagoCrossFields(validatedConfig);
   validateTransbankCrossFields(validatedConfig);
   validatePairingSecret(validatedConfig);
+  validateProductionSafety(validatedConfig);
 
   return validatedConfig;
 }
