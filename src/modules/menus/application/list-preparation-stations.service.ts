@@ -22,6 +22,9 @@ export class ListPreparationStationsService {
   ): Promise<PreparationStationResponseDto[]> {
     await this.branchAccessService.ensureAccess(authUser, query.branchId, [
       Role.ADMIN,
+      Role.SUPERVISOR,
+      Role.KITCHEN,
+      Role.BAR,
     ]);
 
     const stations = await this.prisma.preparationStation.findMany({
