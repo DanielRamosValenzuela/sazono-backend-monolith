@@ -195,6 +195,46 @@ describe('CreateBranchService', () => {
     );
   });
 
+  it.each([
+    [undefined, true],
+    [true, true],
+    [false, false],
+  ])(
+    'stores requireOpenCashSession %s as %s for a new branch',
+    async (requested, stored) => {
+      staffUserFindFirstMock.mockResolvedValue({
+        id: 'staff-1',
+        restaurantId: 'restaurant-1',
+        status: StaffUserStatus.ACTIVE,
+        branchRoles: [],
+      });
+      const { createBranchMock } = mockTransaction({
+        quota: 5,
+        branchCount: 0,
+      });
+
+      await service.execute(authUser('staff-1'), {
+        name: 'Providencia',
+        settings:
+          requested === undefined
+            ? undefined
+            : { requireOpenCashSession: requested },
+      });
+
+      expect(createBranchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            settings: {
+              create: expect.objectContaining({
+                requireOpenCashSession: stored,
+              }),
+            },
+          }),
+        }),
+      );
+    },
+  );
+
   it('rejects a staff user without admin rights when branch roles already exist', async () => {
     staffUserFindFirstMock.mockResolvedValue({
       id: 'staff-2',

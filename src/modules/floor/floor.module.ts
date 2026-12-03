@@ -8,6 +8,7 @@ import { AssignTableSessionService } from './application/assign-table-session.se
 import { CreateTableService } from './application/create-table.service';
 import { CreateTableZoneService } from './application/create-table-zone.service';
 import { CloseTableSessionService } from './application/close-table-session.service';
+import { DeleteTableService } from './application/delete-table.service';
 import { DeleteTableZoneService } from './application/delete-table-zone.service';
 import { GetCurrentTableSessionService } from './application/get-current-table-session.service';
 import { ListBranchStaffService } from './application/list-branch-staff.service';
@@ -22,6 +23,8 @@ import { RenameTableZoneService } from './application/rename-table-zone.service'
 import { SetTableZoneService } from './application/set-table-zone.service';
 import { SetZoneStaffService } from './application/set-zone-staff.service';
 import { TableAssistanceService } from './application/table-assistance.service';
+import { RotateTableQrService } from './application/rotate-table-qr.service';
+import { UpdateTableService } from './application/update-table.service';
 import { AbandonStaleCounterSessionsService } from './application/abandon-stale-counter-sessions.service';
 import { AbandonStaleCounterSessionsScheduler } from './infrastructure/abandon-stale-counter-sessions.scheduler';
 import { QrAssistanceController } from './presentation/http/qr-assistance.controller';
@@ -45,6 +48,9 @@ import { FloorController } from './presentation/http/floor.controller';
     DeleteTableZoneService,
     SetTableZoneService,
     SetZoneStaffService,
+    UpdateTableService,
+    RotateTableQrService,
+    DeleteTableService,
     ListBranchStaffService,
     EnsureCounterTableService,
     OpenCounterSessionService,

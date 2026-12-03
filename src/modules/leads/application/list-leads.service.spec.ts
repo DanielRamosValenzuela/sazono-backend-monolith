@@ -5,10 +5,12 @@ import { ListLeadsService } from './list-leads.service';
 describe('ListLeadsService', () => {
   const leadFindManyMock = jest.fn();
   const leadCountMock = jest.fn();
+  const leadGroupByMock = jest.fn();
   const prisma = {
     lead: {
       findMany: leadFindManyMock,
       count: leadCountMock,
+      groupBy: leadGroupByMock,
     },
   } as unknown as PrismaService;
 
@@ -88,5 +90,19 @@ describe('ListLeadsService', () => {
       skip: 40,
     });
     expect(leadCountMock).toHaveBeenCalledWith({ where });
+  });
+
+  it('summarizes counts per status filling the missing ones with zero', async () => {
+    leadGroupByMock.mockResolvedValue([
+      { status: LeadStatus.NEW, _count: { _all: 3 } },
+      { status: LeadStatus.CLOSED, _count: { _all: 2 } },
+    ]);
+
+    await expect(service.summary()).resolves.toEqual({
+      NEW: 3,
+      CONTACTED: 0,
+      CLOSED: 2,
+      total: 5,
+    });
   });
 });

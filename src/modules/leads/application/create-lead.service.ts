@@ -1,15 +1,18 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { LeadStatus, type Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type {
   CreateLeadDto,
   LeadResponseDto,
 } from '../presentation/http/dto/leads.dto';
 
-const DUPLICATE_WINDOW_MS = 60_000;
+const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const COALESCE_WINDOW_MS = 60_000;
 
 @Injectable()
 export class CreateLeadService {
+  private readonly logger = new Logger(CreateLeadService.name);
   private readonly recentLeads = new Map<
     string,
     { at: number; lead: Promise<LeadResponseDto> }
@@ -26,11 +29,16 @@ export class CreateLeadService {
       intent: dto.intent,
       message: dto.message?.trim() || null,
     };
+
+    if (dto.website?.trim()) {
+      return Promise.resolve(this.acknowledge(randomUUID(), data));
+    }
+
     const key = JSON.stringify(data);
     const now = Date.now();
 
     for (const [recentKey, recent] of this.recentLeads) {
-      if (now - recent.at > DUPLICATE_WINDOW_MS) {
+      if (now - recent.at > COALESCE_WINDOW_MS) {
         this.recentLeads.delete(recentKey);
       }
     }
@@ -49,9 +57,27 @@ export class CreateLeadService {
   }
 
   private async persist(
-    data: Prisma.LeadUncheckedCreateInput,
+    data: Prisma.LeadUncheckedCreateInput & {
+      name: string;
+      email: string;
+      intent: LeadResponseDto['intent'];
+    },
   ): Promise<LeadResponseDto> {
+    const existing = await this.prisma.lead.findFirst({
+      where: {
+        email: data.email,
+        intent: data.intent,
+        createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      return this.acknowledge(existing.id, data);
+    }
+
     const lead = await this.prisma.lead.create({ data });
+    this.logger.log(`Nuevo lead ${lead.id} (${lead.intent}) recibido.`);
 
     return {
       leadId: lead.id,
@@ -63,6 +89,30 @@ export class CreateLeadService {
       message: lead.message,
       status: lead.status,
       createdAt: lead.createdAt.toISOString(),
+    };
+  }
+
+  private acknowledge(
+    leadId: string,
+    submitted: {
+      name: string;
+      email: string;
+      phone?: string | null;
+      businessName?: string | null;
+      intent: LeadResponseDto['intent'];
+      message?: string | null;
+    },
+  ): LeadResponseDto {
+    return {
+      leadId,
+      name: submitted.name,
+      email: submitted.email,
+      phone: submitted.phone ?? null,
+      businessName: submitted.businessName ?? null,
+      intent: submitted.intent,
+      message: submitted.message ?? null,
+      status: LeadStatus.NEW,
+      createdAt: new Date().toISOString(),
     };
   }
 }

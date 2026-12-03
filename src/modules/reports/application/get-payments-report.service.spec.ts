@@ -437,7 +437,7 @@ describe('GetPaymentsReportService', () => {
     expect(download.filename).toBe('pagos_branch-1_2026-07-14_2026-07-15.csv');
     expect(lines[0]).toBe(BOM + PAYMENTS_CSV_HEADERS.join(';'));
     expect(lines[1]).toBe(
-      '15-07-2026 23:30;15-07-2026 23:30;Pago;7;Mesa 1;Efectivo;MANUAL;manual-1;PAID;;;;10000;1000;11000;Caro Cajera;Caro Cajera;CASHIER;0;0',
+      '15-07-2026 23:30;15-07-2026 23:30;Pago;7;Mesa 1;Efectivo;MANUAL;manual-1;Pagado;;;;10000;1000;11000;Caro Cajera;Caro Cajera;Cajero;0;0',
     );
   });
 });

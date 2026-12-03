@@ -130,7 +130,7 @@ describe('insights services', () => {
       'ventas-por-medio_branch-1_2026-07-14_2026-07-15.csv',
     );
     expect(await read(download.stream)).toBe(
-      `${BOM}Medio de pago;N° pagos;Monto;Propina;Reembolsado;Neto;Participacion %\r\nEfectivo;2;3000;0;0;3000;100\r\nTOTAL;2;3000;0;0;3000;100\r\n`,
+      `${BOM}Medio de pago;N° pagos;Monto;Propina;Reembolsado;Neto;Participación %\r\nEfectivo;2;3000;0;0;3000;100\r\nTOTAL;2;3000;0;0;3000;100\r\n`,
     );
   });
 
@@ -362,7 +362,7 @@ describe('insights services', () => {
       const lines = (await read(download.stream)).split('\r\n');
 
       expect(lines[0]).toBe(
-        `${BOM}Indicador;Actual;Anterior;Variacion;Variacion %`,
+        `${BOM}Indicador;Actual;Anterior;Variación;Variación %`,
       );
       expect(lines[3]).toBe('Venta neta;10000;10000;0;0');
       expect(lines).toHaveLength(10);

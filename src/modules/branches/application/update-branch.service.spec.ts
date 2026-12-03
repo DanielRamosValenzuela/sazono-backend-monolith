@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { BranchStatus, Prisma, Role } from '@prisma/client';
 import {
@@ -13,6 +14,7 @@ import type { BranchFloorSettingsService } from '../../../common/branch-access/b
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import type { BranchTipConfigService } from './branch-tip-config.service';
 import { UpdateBranchService } from './update-branch.service';
 
 type BranchWithSettingsResult = {
@@ -92,15 +94,27 @@ describe('UpdateBranchService', () => {
   const branchFloorSettings = {
     invalidate: invalidateFloorSettingsMock,
   } as unknown as BranchFloorSettingsService;
+  const tipReadOneMock = jest.fn();
+  const tipEnsureWritableMock = jest.fn();
+  const tipWriteMock = jest.fn();
+  const tipConfigService = {
+    readOne: tipReadOneMock,
+    ensureWritable: tipEnsureWritableMock,
+    write: tipWriteMock,
+  } as unknown as BranchTipConfigService;
   let service: UpdateBranchService;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    tipReadOneMock.mockResolvedValue(null);
+    tipEnsureWritableMock.mockResolvedValue(undefined);
+    tipWriteMock.mockResolvedValue(undefined);
     service = new UpdateBranchService(
       prisma,
       branchAccessService,
       auditService,
       branchFloorSettings,
+      tipConfigService,
     );
   });
 
@@ -553,5 +567,98 @@ describe('UpdateBranchService', () => {
     });
 
     expect(auditRecordMock).not.toHaveBeenCalled();
+  });
+
+  describe('suggested tip settings', () => {
+    const savedBranch = {
+      id: 'branch-1',
+      restaurantId: 'restaurant-1',
+      name: 'Providencia',
+      address: null,
+      status: BranchStatus.ACTIVE,
+      settings: {
+        qrOrderingEnabled: true,
+        qrPaymentMode: 'prepaid_order',
+        splitBillEnabled: true,
+        partialDeliveryEnabled: true,
+      },
+    };
+
+    function stubTransaction() {
+      const settingsUpsertMock = jest
+        .fn<Promise<{ branchId: string }>, [unknown]>()
+        .mockResolvedValue({ branchId: 'branch-1' });
+      const tx = {
+        branch: {
+          update: jest.fn().mockResolvedValue({ id: 'branch-1' }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue(savedBranch),
+        },
+        branchSettings: { upsert: settingsUpsertMock },
+      };
+      transactionMock.mockImplementation((callback) => callback(tx));
+      return tx;
+    }
+
+    it('stores the tip settings, audits them and returns them in the response', async () => {
+      getStaffContextMock.mockResolvedValue(adminContext);
+      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      const tx = stubTransaction();
+      tipReadOneMock
+        .mockResolvedValueOnce({ tipDefaultPercent: 0, tipPresets: [0, 5, 10] })
+        .mockResolvedValueOnce({
+          tipDefaultPercent: 10,
+          tipPresets: [0, 10, 15],
+        });
+
+      const result = await service.execute(authUser, 'branch-1', {
+        settings: { tipDefaultPercent: 10, tipPresets: [0, 10, 15] },
+      });
+
+      expect(tipEnsureWritableMock).toHaveBeenCalled();
+      expect(tipWriteMock).toHaveBeenCalledWith(tx, 'branch-1', {
+        tipDefaultPercent: 10,
+        tipPresets: [0, 10, 15],
+      });
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          action: 'BRANCH_TIP_SETTINGS_CHANGED',
+          before: { tipDefaultPercent: 0, tipPresets: [0, 5, 10] },
+          after: { tipDefaultPercent: 10, tipPresets: [0, 10, 15] },
+        }),
+      );
+      expect(result.settings).toMatchObject({
+        tipDefaultPercent: 10,
+        tipPresets: [0, 10, 15],
+      });
+    });
+
+    it('refuses to change the tip settings while the columns are missing', async () => {
+      getStaffContextMock.mockResolvedValue(adminContext);
+      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      tipEnsureWritableMock.mockRejectedValue(
+        new ServiceUnavailableException({ code: 'TIP_CONFIG_UNAVAILABLE' }),
+      );
+
+      await expect(
+        service.execute(authUser, 'branch-1', {
+          settings: { tipPresets: [0, 10] },
+        }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('does not touch the tip columns when the patch has no tip field', async () => {
+      getStaffContextMock.mockResolvedValue(adminContext);
+      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      stubTransaction();
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { qrOrderingEnabled: false },
+      });
+
+      expect(tipEnsureWritableMock).not.toHaveBeenCalled();
+      expect(tipWriteMock).not.toHaveBeenCalled();
+    });
   });
 });

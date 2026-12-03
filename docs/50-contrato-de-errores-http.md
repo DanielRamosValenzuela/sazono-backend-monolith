@@ -1,0 +1,59 @@
+# Contrato de errores HTTP
+
+Todo error que el backend devuelve a la UI debe poder traducirse sin leer el texto. El texto en español queda como detalle para quien no tenga el código traducido.
+
+## Forma del cuerpo
+
+```json
+{ "statusCode": 400, "code": "VALIDATION_FAILED", "error": "Bad Request", "message": ["..."] }
+```
+
+- `code`: estable, `SNAKE_UPPER`. La UI lo traduce con `ApiErrors.codes.<CODE>`.
+- `message`: español con tildes. Un texto o, en validación, una lista de textos.
+- Campos extra (`retryAfterSeconds`, `min`, `fields`...) se usan como parámetros ICU o como detalle.
+
+## Códigos transversales (infraestructura)
+
+| Código | Estado | Origen | Campos extra |
+| --- | --- | --- | --- |
+| `RATE_LIMITED` | 429 | `AppThrottlerGuard` (`src/common/http/app-throttler.guard.ts`), registrado como `APP_GUARD` | `retryAfterSeconds`; la cabecera `Retry-After` se mantiene |
+| `VALIDATION_FAILED` | 400 | `validationExceptionFactory` (`src/common/http/validation-exception.factory.ts`), usado por el `ValidationPipe` global en `main.ts` | `fields: [{ field, constraints[] }]` |
+
+`VALIDATION_FAILED`:
+
+- `message` sigue siendo una lista (compatible con la UI anterior) pero con los textos por defecto de `class-validator` traducidos (`password: debe tener al menos 8 caracteres`). Los mensajes propios de cada DTO (`message:` en el decorador) pasan sin cambios.
+- `fields[].field` es la ruta de la propiedad (`lines.0.quantity`) y `fields[].constraints` los nombres de `class-validator` (`isEmail`, `minLength`, `isUuid`, `whitelistValidation`...), para que la UI muestre el error junto al campo.
+- Nunca se devuelve el valor recibido.
+
+## Códigos de dominio (sala, leads, caja, propina)
+
+| Código | Estado | Dónde | Campos extra |
+| --- | --- | --- | --- |
+| `TABLE_NOT_FOUND` | 404 | `PATCH`, `POST rotate-qr` y `DELETE /floor/tables/:tableId` | |
+| `TABLE_VIRTUAL` | 400 | las mismas rutas sobre la mesa virtual | |
+| `TABLE_CODE_TAKEN` | 409 | `PATCH /floor/tables/:tableId` con un código repetido en la sucursal (sin distinguir mayúsculas) | |
+| `TABLE_CODE_RESERVED` | 400 | código `MOSTRADOR` | |
+| `TABLE_HAS_ACTIVE_SESSION` | 409 | deshabilitar o cambiar el código con una cuenta abierta | |
+| `TABLE_HAS_HISTORY` | 409 | `DELETE` de una mesa que ya tuvo cuentas | |
+| `LEAD_NOT_FOUND` | 404 | `PATCH /leads/:leadId` | |
+| `CASH_OUT_EXCEEDS_DRAWER` | 409 | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado | `available` (pesos) |
+| `CASH_SESSION_ROLE_CANNOT_OPEN` | 409 | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja | |
+| `TIP_CONFIG_UNAVAILABLE` | 503 | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina | |
+
+## Reglas para errores nuevos
+
+- Condiciones que la UI debe distinguir: `new XException({ code: 'MI_CODIGO', message: 'Texto en español con tildes.' })`.
+- Valores interpolados en campos extra (`{ code, min, itemName }`), no dentro del texto.
+- No usar `500` para condiciones esperadas.
+- Los códigos nuevos deben tener su traducción en `messages/es.json` y `messages/en.json` (`ApiErrors.codes`).
+
+## Pendiente
+
+Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID`, `PIN_LOCKED`; faltan `attemptsRemaining` y `retryAfterSeconds` en el PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
+
+## Textos que el backend escribe fuera de los errores
+
+- Cabeceras de CSV con tildes; los valores de estado, rol, motivo y origen salen como etiquetas en español (`src/modules/reports/application/report-labels.ts`). El JSON de los reportes sigue entregando los códigos.
+- Nombres de archivo de los CSV en español (`cuentas-abandonadas_...`, `ventas-por-dia-semana_...`).
+- Notificaciones push: texto en español con tildes más `data.type` y `data.orderId` para que un cliente pueda localizar. Hoy no hay idioma por dispositivo.
+- `Sin asignar` y `QR/Online` (`CAJA_UNASSIGNED_LABEL`, `CAJA_ONLINE_LABEL`) siguen viajando como texto en el JSON de reportes; la UI puede traducir esos dos valores exactos.

@@ -57,6 +57,7 @@ function build(roles: Role[] = [Role.CASHIER]) {
     },
     payment: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { amount: D(50000) } }),
+      groupBy: jest.fn().mockResolvedValue([]),
     },
     cashMovement: {
       groupBy: jest
@@ -109,6 +110,26 @@ describe('CashSessionsService', () => {
     expect(audit.record).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ action: 'CASH_SESSION_OPENED' }),
+    );
+  });
+
+  it('lets a supervisor open a caja and audits the supervisor role', async () => {
+    const { service, audit, access } = build([Role.SUPERVISOR]);
+
+    await service.open(authUser, 'b1', { openingFloat: '20000' }, meta);
+
+    expect(access.ensureAccess).toHaveBeenCalledWith(
+      authUser,
+      'b1',
+      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
+      { fresh: true },
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'CASH_SESSION_OPENED',
+        actorRole: Role.SUPERVISOR,
+      }),
     );
   });
 
@@ -308,6 +329,8 @@ describe('CashMovementsService', () => {
     session?: boolean;
     require?: boolean;
     hadSession?: boolean;
+    roles?: Role[];
+    expected?: { sales: number; movements: number; opening: number };
   }) {
     const created = {
       id: 'm1',
@@ -320,11 +343,29 @@ describe('CashMovementsService', () => {
       staffUser: { firstName: 'Ana', lastName: 'Cajera' },
     };
     const tx = {
-      cashMovement: { create: jest.fn().mockResolvedValue(created) },
       $queryRaw: jest
         .fn()
         .mockResolvedValue(options.session === false ? [] : [{ id: 'cs1' }]),
-      cashSession: { findFirst: jest.fn().mockResolvedValue(null) },
+      cashSession: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          openingFloat: D(options.expected?.opening ?? 20000),
+        }),
+      },
+      payment: {
+        aggregate: jest.fn().mockResolvedValue({
+          _sum: { amount: D(options.expected?.sales ?? 0) },
+        }),
+      },
+      cashMovement: {
+        create: jest.fn().mockResolvedValue(created),
+        groupBy: jest.fn().mockResolvedValue([
+          {
+            type: CashMovementType.CASH_OUT,
+            _sum: { amount: D(options.expected?.movements ?? 0) },
+          },
+        ]),
+      },
       branchSettings: {
         findUnique: jest
           .fn()
@@ -349,7 +390,7 @@ describe('CashMovementsService', () => {
         staffUserId: 's1',
         restaurantId: 'r1',
         branchId: 'b1',
-        roles: [Role.CASHIER],
+        roles: options.roles ?? [Role.CASHIER],
       }),
     };
     const audit = { record: jest.fn() };
@@ -359,7 +400,7 @@ describe('CashMovementsService', () => {
       audit as never,
     );
 
-    return { service, tx, prisma, audit, created };
+    return { service, tx, prisma, audit, created, access };
   }
 
   it('stores CASH_OUT as a negative amount linked to the open session', async () => {
@@ -386,6 +427,93 @@ describe('CashMovementsService', () => {
       expect.anything(),
       expect.objectContaining({ action: 'CASH_MOVEMENT_CREATED' }),
     );
+  });
+
+  it('lets a supervisor register movements and audits the supervisor role', async () => {
+    const { service, audit, access } = buildMovements({
+      roles: [Role.SUPERVISOR],
+    });
+
+    await service.create(
+      authUser,
+      'b1',
+      'key-12345678',
+      { type: 'CASH_IN', amount: '3000', reason: 'Cambio' },
+      meta,
+    );
+
+    expect(access.ensureAccess).toHaveBeenCalledWith(
+      authUser,
+      'b1',
+      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
+      { fresh: true },
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorRole: Role.SUPERVISOR }),
+    );
+  });
+
+  it('rejects a CASH_OUT larger than the expected drawer cash and creates nothing', async () => {
+    const { service, tx } = buildMovements({
+      expected: { opening: 20000, sales: 10000, movements: -5000 },
+    });
+
+    await expect(
+      service.create(
+        authUser,
+        'b1',
+        'key-12345678',
+        { type: 'CASH_OUT', amount: '25001', reason: 'Proveedor' },
+        meta,
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'CASH_OUT_EXCEEDS_DRAWER', available: '25000' },
+    });
+    expect(tx.cashMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a CASH_OUT equal to the expected drawer cash after locking the session first', async () => {
+    const { service, tx } = buildMovements({
+      expected: { opening: 20000, sales: 10000, movements: -5000 },
+    });
+
+    await service.create(
+      authUser,
+      'b1',
+      'key-12345678',
+      { type: 'CASH_OUT', amount: '25000', reason: 'Proveedor' },
+      meta,
+    );
+
+    expect(tx.cashMovement.create).toHaveBeenCalled();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.cashMovement.create.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('never caps CASH_IN or a CASH_OUT without a session', async () => {
+    const cashIn = buildMovements({
+      expected: { opening: 0, sales: 0, movements: 0 },
+    });
+    await cashIn.service.create(
+      authUser,
+      'b1',
+      'key-12345678',
+      { type: 'CASH_IN', amount: '900000', reason: 'Cambio' },
+      meta,
+    );
+    expect(cashIn.tx.cashMovement.create).toHaveBeenCalled();
+
+    const sessionless = buildMovements({ session: false });
+    await sessionless.service.create(
+      authUser,
+      'b1',
+      'key-12345678',
+      { type: 'CASH_OUT', amount: '900000', reason: 'Hielo' },
+      meta,
+    );
+    expect(sessionless.tx.cashMovement.create).toHaveBeenCalled();
   });
 
   it('stores CASH_IN as positive', async () => {
@@ -561,6 +689,72 @@ describe('CashMovementsService', () => {
     );
 
     expect(replayed.id).toBe('m1');
+  });
+});
+
+describe('CashSessionsService list', () => {
+  it('computes the figures of every listed session with two grouped queries', async () => {
+    const { service, prisma } = build();
+    prisma.cashSession.findMany.mockResolvedValue([
+      sessionRecord({ id: 'cs1', openingFloat: D(20000) }),
+      sessionRecord({ id: 'cs2', openingFloat: D(10000) }),
+      sessionRecord({ id: 'cs3', openingFloat: D(0) }),
+    ]);
+    prisma.payment.groupBy.mockResolvedValue([
+      { cashSessionId: 'cs1', _sum: { amount: D(40000) } },
+      { cashSessionId: 'cs2', _sum: { amount: D(5000) } },
+    ]);
+    prisma.cashMovement.groupBy.mockResolvedValue([
+      {
+        cashSessionId: 'cs1',
+        type: CashMovementType.CASH_OUT,
+        _sum: { amount: D(-3000) },
+      },
+      {
+        cashSessionId: 'cs1',
+        type: CashMovementType.CASH_IN,
+        _sum: { amount: D(1000) },
+      },
+      {
+        cashSessionId: 'cs2',
+        type: CashMovementType.REFUND_OUT,
+        _sum: { amount: D(-2000) },
+      },
+    ]);
+
+    const { sessions } = await service.list(authUser, 'b1', {});
+
+    expect(sessions.map((session) => session.expectedCash)).toEqual([
+      '58000',
+      '13000',
+      '0',
+    ]);
+    expect(sessions[0]).toMatchObject({
+      cashSalesAmount: '40000',
+      cashInAmount: '1000',
+      cashOutAmount: '-3000',
+    });
+    expect(sessions[1].refundOutAmount).toBe('-2000');
+    expect(prisma.payment.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.cashMovement.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.payment.aggregate).not.toHaveBeenCalled();
+    expect(prisma.payment.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          cashSessionId: { in: ['cs1', 'cs2', 'cs3'] },
+        }),
+      }),
+    );
+  });
+
+  it('skips the aggregate queries when there are no sessions', async () => {
+    const { service, prisma } = build();
+
+    const { sessions } = await service.list(authUser, 'b1', {});
+
+    expect(sessions).toEqual([]);
+    expect(prisma.payment.groupBy).not.toHaveBeenCalled();
+    expect(prisma.cashMovement.groupBy).not.toHaveBeenCalled();
   });
 });
 

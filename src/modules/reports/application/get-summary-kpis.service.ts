@@ -79,8 +79,8 @@ export const SUMMARY_KPIS_CSV_HEADERS = [
   'Indicador',
   'Actual',
   'Anterior',
-  'Variacion',
-  'Variacion %',
+  'Variación',
+  'Variación %',
 ];
 
 export function buildKpiBlock(

@@ -55,12 +55,12 @@ export type SalesByHierarchyResponse = {
 };
 
 export const SALES_BY_HIERARCHY_CSV_HEADERS = [
-  'Jerarquia',
+  'Jerarquía',
   'Tipo',
   'Nivel',
   'Monto',
   'Cantidad',
-  'Participacion (%)',
+  'Participación (%)',
   'Anulado',
   'Precio promedio',
 ];

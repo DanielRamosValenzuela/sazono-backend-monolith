@@ -12,6 +12,9 @@ El modulo `floor` cubre la operacion basica del salon:
 ## Endpoints actuales
 
 - `POST /api/v1/floor/tables`
+- `PATCH /api/v1/floor/tables/:tableId` (codigo, nombre, capacidad 1 a 24, `status` `DISABLED` o `AVAILABLE`; ADMIN o SUPERVISOR)
+- `POST /api/v1/floor/tables/:tableId/rotate-qr` (solo ADMIN, el QR impreso anterior deja de funcionar)
+- `DELETE /api/v1/floor/tables/:tableId` (solo ADMIN, solo mesas que nunca tuvieron cuenta)
 - `GET /api/v1/floor/tables`
 - `POST /api/v1/floor/table-sessions/open`
 - `GET /api/v1/floor/tables/:tableId/current-session`
@@ -31,8 +34,10 @@ El modulo `floor` cubre la operacion basica del salon:
 - al cerrar, la cuenta queda `PAID`, salvo la que nunca recibio un cobro, suma `0` y no tiene ninguna orden sin cancelar (mesa abierta y cerrada vacia, o con todas sus ordenes canceladas): esa queda `VOID` y los reportes la muestran como anulada
 - cerrar una sesion marca la mesa como `AVAILABLE` (no en mesa virtual: la mesa virtual no cambia de estado)
 - `open-table-session`, `get-current-session` y `set-zone` sobre la mesa virtual, y `assign-table-session` sobre una sesion de mesa virtual, responden `400`
-- no se puede abrir sesion sobre una mesa `DISABLED`
+- no se puede abrir sesion sobre una mesa `DISABLED`; el QR de una mesa `DISABLED` responde como mesa inexistente
 - nombres de zona y codigo/nombre de mesa se recortan (`trim`), no pueden quedar vacios (codigo hasta 20 y nombre hasta 60 caracteres) y su unicidad por sucursal ignora mayusculas (`409` si 'm01' ya existe como 'M01'); el indice unico en base de datos queda pendiente
+- deshabilitar una mesa o cambiar su codigo exige que no tenga cuenta activa (`409 TABLE_HAS_ACTIVE_SESSION`); el codigo es unico por sucursal sin distinguir mayusculas (`409 TABLE_CODE_TAKEN`); renombrar y cambiar la capacidad se permite siempre
+- eliminar una mesa con historial de cuentas responde `409 TABLE_HAS_HISTORY` (se deshabilita en su lugar, porque borrarla arrastraria cuentas y pagos); rotar el QR, editar y eliminar quedan en `audit_logs` (`TABLE_QR_ROTATED`, `TABLE_UPDATED`, `TABLE_DELETED`)
 
 ## Asignacion formal (opcional, ver doc 18)
 

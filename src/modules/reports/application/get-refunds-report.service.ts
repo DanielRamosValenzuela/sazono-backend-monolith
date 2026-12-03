@@ -12,6 +12,12 @@ import {
 import type { CsvDownload } from './get-sales-by-order.service';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  CREDIT_NOTE_STATUS_LABELS,
+  REFUND_STATUS_LABELS,
+  ROLE_LABELS,
+  labelOf,
+} from './report-labels';
+import {
   decodeCursor,
   encodeCursor,
   type CursorValueKind,
@@ -155,7 +161,7 @@ function parseList<T extends string>(
   const invalid = requested.filter((value) => !allowed.includes(value as T));
 
   if (invalid.length > 0) {
-    throw new BadRequestException(`${label} no valido: ${invalid.join(', ')}.`);
+    throw new BadRequestException(`${label} no válido: ${invalid.join(', ')}.`);
   }
 
   return [...new Set(requested as T[])];
@@ -308,10 +314,10 @@ export const REFUNDS_CSV_HEADERS = [
   'Rol',
   'Aprobado por',
   'Cajero',
-  'Metodo de reembolso',
+  'Método de reembolso',
   'Estado',
-  'Nota de credito',
-  'Folio nota de credito',
+  'Nota de crédito',
+  'Folio nota de crédito',
 ];
 
 function refundRowToCsv(row: RefundsReportRow, timeZone: string): CsvCell[] {
@@ -331,13 +337,13 @@ function refundRowToCsv(row: RefundsReportRow, timeZone: string): CsvCell[] {
     REFUND_REASON_LABELS[row.reasonCode as RefundReasonCode] ?? row.reasonCode,
     row.reasonText,
     row.requestedBy,
-    row.requestedByRole,
+    labelOf(ROLE_LABELS, row.requestedByRole),
     row.approvedBy,
     row.cashier,
     REFUND_METHOD_LABELS[row.refundMethod as RefundMethodKey] ??
       row.refundMethod,
-    row.status,
-    row.creditNoteStatus,
+    labelOf(REFUND_STATUS_LABELS, row.status),
+    labelOf(CREDIT_NOTE_STATUS_LABELS, row.creditNoteStatus),
     row.creditNoteFolio,
   ];
 }
@@ -484,7 +490,7 @@ export class GetRefundsReportService {
       refundMethods: parseList(
         query.refundMethod,
         REFUND_METHODS,
-        'Metodo de reembolso',
+        'Método de reembolso',
       ),
       waiterId: scope.filters.waiterId,
       tableId: scope.filters.tableId,

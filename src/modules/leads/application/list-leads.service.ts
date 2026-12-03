@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type {
   LeadResponseDto,
+  LeadSummaryResponseDto,
   ListLeadsQueryDto,
   PaginatedLeadsResponseDto,
 } from '../presentation/http/dto/leads.dto';
@@ -69,5 +70,20 @@ export class ListLeadsService {
     }
 
     return where;
+  }
+
+  async summary(): Promise<LeadSummaryResponseDto> {
+    const groups = await this.prisma.lead.groupBy({
+      by: ['status'],
+      _count: { _all: true },
+    });
+    const counts = { NEW: 0, CONTACTED: 0, CLOSED: 0 };
+    for (const group of groups) {
+      counts[group.status] = group._count._all;
+    }
+    return {
+      ...counts,
+      total: counts.NEW + counts.CONTACTED + counts.CLOSED,
+    };
   }
 }

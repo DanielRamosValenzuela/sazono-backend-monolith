@@ -94,3 +94,39 @@ describe.each([
     }
   });
 });
+
+describe('UpdateBranchDto tip settings', () => {
+  const body = (settings: Record<string, unknown>) => ({ settings });
+
+  it('accepts a default and a list of presets between 0 and 30', async () => {
+    expect(
+      await fieldsOf(
+        UpdateBranchDto,
+        body({ tipDefaultPercent: 10, tipPresets: [0, 5, 10, 15] }),
+      ),
+    ).toBe('[]');
+  });
+
+  it('rejects out of range, repeated, empty or too many presets', async () => {
+    for (const tipPresets of [
+      [0, 31],
+      [-1, 5],
+      [5, 5],
+      [],
+      [0, 5, 10, 15, 20, 25, 30],
+      [2.5],
+    ]) {
+      expect(await fieldsOf(UpdateBranchDto, body({ tipPresets }))).toContain(
+        'tipPresets',
+      );
+    }
+  });
+
+  it('rejects a default outside 0 to 30', async () => {
+    for (const tipDefaultPercent of [-1, 31, 7.5]) {
+      expect(
+        await fieldsOf(UpdateBranchDto, body({ tipDefaultPercent })),
+      ).toContain('tipDefaultPercent');
+    }
+  });
+});

@@ -15,6 +15,7 @@ import {
   noStoreResponses,
 } from './common/http/response-headers.middleware';
 import { securityHeaders } from './common/http/security-headers';
+import { validationExceptionFactory } from './common/http/validation-exception.factory';
 import { startTelemetry } from './common/observability/tracing';
 
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -85,6 +86,7 @@ async function bootstrap() {
       whitelist: true,
       transform: true,
       forbidNonWhitelisted: true,
+      exceptionFactory: validationExceptionFactory,
       transformOptions: {
         enableImplicitConversion: true,
       },

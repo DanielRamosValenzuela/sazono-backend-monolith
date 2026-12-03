@@ -22,6 +22,7 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import { TIME_BUCKET_FILE_SLUGS } from './report-labels';
 import type { ReportScope } from './report-types';
 
 export type SalesByTimeQuery = InsightsQuery & { bucket?: TimeBucket };
@@ -62,10 +63,10 @@ export type SalesByTimeResponse = {
 export const WEEKDAY_LABELS = [
   'Lunes',
   'Martes',
-  'Miercoles',
+  'Miércoles',
   'Jueves',
   'Viernes',
-  'Sabado',
+  'Sábado',
   'Domingo',
 ];
 
@@ -300,7 +301,7 @@ export class GetSalesByTimeService {
     const totals = sumTimeRows(rows);
 
     return rowsCsv(
-      `ventas-por-${bucket}_${branchId}_${scope.from}_${scope.to}.csv`,
+      `ventas-por-${TIME_BUCKET_FILE_SLUGS[bucket] ?? bucket}_${branchId}_${scope.from}_${scope.to}.csv`,
       SALES_BY_TIME_CSV_HEADERS,
       [
         ...rows.map((row) => [

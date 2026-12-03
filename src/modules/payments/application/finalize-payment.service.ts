@@ -7,7 +7,10 @@ import {
   Prisma,
 } from '@prisma/client';
 import { lockBill } from '../../billing/application/lock-bill';
-import { findCashSessionContext } from './find-open-cash-session';
+import {
+  cashSessionRequiredError,
+  findCashSessionContext,
+} from './find-open-cash-session';
 
 export const PaymentSource = {
   WEB_QR: 'WEB_QR',
@@ -102,10 +105,11 @@ export class FinalizePaymentService {
       input.method === PaymentMethod.CASH &&
       context.requireOpenCashSession
     ) {
-      throw new ConflictException({
-        message: 'Debes abrir tu caja antes de cobrar en efectivo.',
-        code: 'CASH_SESSION_REQUIRED',
-      });
+      throw await cashSessionRequiredError(
+        tx,
+        context.branchId,
+        input.staffUserId,
+      );
     }
 
     return sessionId;

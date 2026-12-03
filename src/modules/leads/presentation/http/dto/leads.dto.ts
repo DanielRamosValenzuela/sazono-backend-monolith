@@ -52,6 +52,35 @@ export class CreateLeadDto {
   @IsOptional()
   @TrimmedString({ max: 2000, allowEmpty: true })
   message?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Campo trampa para bots: el formulario lo deja oculto y vacio. Si llega con texto, el lead se descarta en silencio.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  website?: string;
+}
+
+export class UpdateLeadStatusDto {
+  @ApiProperty({ enum: LeadStatus, enumName: 'LeadStatus' })
+  @IsEnum(LeadStatus)
+  status!: LeadStatus;
+}
+
+export class LeadSummaryResponseDto {
+  @ApiProperty()
+  NEW!: number;
+
+  @ApiProperty()
+  CONTACTED!: number;
+
+  @ApiProperty()
+  CLOSED!: number;
+
+  @ApiProperty()
+  total!: number;
 }
 
 export class LeadResponseDto {

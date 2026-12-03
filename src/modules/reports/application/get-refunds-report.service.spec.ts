@@ -413,7 +413,7 @@ describe('GetRefundsReportService', () => {
     expect(lines[0]).toBe(BOM + REFUNDS_CSV_HEADERS.join(';'));
     expect(lines[0]).toBe(
       BOM +
-        'Fecha;Comanda;Mesa;Medio de pago;Proveedor;Monto;Consumo;Propina;Neto;IVA;Motivo;Detalle;Registrado por;Rol;Aprobado por;Cajero;Metodo de reembolso;Estado;Nota de credito;Folio nota de credito',
+        'Fecha;Comanda;Mesa;Medio de pago;Proveedor;Monto;Consumo;Propina;Neto;IVA;Motivo;Detalle;Registrado por;Rol;Aprobado por;Cajero;Método de reembolso;Estado;Nota de crédito;Folio nota de crédito',
     );
     expect(
       lines[1].startsWith(

@@ -24,6 +24,7 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import { TIP_PAYOUT_STATUS_LABELS, labelOf } from './report-labels';
 import { CAJA_UNASSIGNED_LABEL } from './report-types';
 
 export const CARD_TIP_PAYOUT_BUSINESS_DAYS = 7;
@@ -97,9 +98,9 @@ export const TIPS_CSV_HEADERS = [
   'Propina otros medios',
   'Tarjeta en plazo',
   'Tarjeta vencida',
-  'Tarjeta mas antigua',
+  'Tarjeta más antigua',
   'Vence',
-  'Dias de antiguedad',
+  'Días de antigüedad',
   'Estado',
 ];
 
@@ -383,7 +384,7 @@ export class GetTipsReportService {
           row.oldestCardTipDate,
           row.oldestCardTipDueDate,
           row.oldestCardTipAgeDays,
-          row.payoutStatus,
+          labelOf(TIP_PAYOUT_STATUS_LABELS, row.payoutStatus),
         ]),
         [
           'TOTAL',

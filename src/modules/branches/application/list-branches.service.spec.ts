@@ -6,6 +6,7 @@ import {
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import type { BranchTipConfigService } from './branch-tip-config.service';
 import { ListBranchesService } from './list-branches.service';
 
 type BranchLookupResult = {
@@ -79,9 +80,19 @@ describe('ListBranchesService', () => {
     ...overrides,
   });
 
+  const tipReadManyMock = jest.fn();
+  const tipConfigService = {
+    readMany: tipReadManyMock,
+  } as unknown as BranchTipConfigService;
+
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new ListBranchesService(prisma, branchAccessService);
+    tipReadManyMock.mockResolvedValue(null);
+    service = new ListBranchesService(
+      prisma,
+      branchAccessService,
+      tipConfigService,
+    );
   });
 
   it('returns every restaurant branch when the caller owns the restaurant', async () => {
@@ -226,5 +237,34 @@ describe('ListBranchesService', () => {
 
     expect(result).toEqual([]);
     expect(branchFindManyMock).not.toHaveBeenCalled();
+  });
+
+  it('adds the suggested tip settings of each branch when the columns exist', async () => {
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      memberBranchIds: new Set(['branch-1', 'branch-2']),
+      adminBranchIds: new Set(['branch-1']),
+      roles: new Set(['ADMIN']),
+      isRestaurantOwner: false,
+    });
+    branchFindManyMock.mockResolvedValue([
+      buildBranch(),
+      buildBranch({ id: 'branch-2', name: 'Las Condes' }),
+    ]);
+    tipReadManyMock.mockResolvedValue(
+      new Map([
+        ['branch-1', { tipDefaultPercent: 10, tipPresets: [0, 10, 15] }],
+      ]),
+    );
+
+    const result = await service.execute(authUser);
+
+    expect(tipReadManyMock).toHaveBeenCalledWith(['branch-1', 'branch-2']);
+    expect(result[0].settings).toMatchObject({
+      tipDefaultPercent: 10,
+      tipPresets: [0, 10, 15],
+    });
+    expect(result[1].settings).not.toHaveProperty('tipPresets');
   });
 });

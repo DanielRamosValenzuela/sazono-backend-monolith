@@ -73,6 +73,15 @@ class CreateBranchSettingsDto {
   @IsOptional()
   @IsBoolean()
   refundTipDefault?: boolean;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Exige una caja abierta para cobrar en efectivo, mover efectivo y devolver efectivo. Las sucursales nuevas lo traen activado.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requireOpenCashSession?: boolean;
 }
 
 export class CreateBranchDto {

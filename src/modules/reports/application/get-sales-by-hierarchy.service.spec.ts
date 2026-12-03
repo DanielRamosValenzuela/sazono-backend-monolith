@@ -277,7 +277,7 @@ describe('GetSalesByHierarchyService', () => {
 
     expect(lines[0]).toBe(
       BOM +
-        'Jerarquia;Tipo;Nivel;Monto;Cantidad;Participacion (%);Anulado;Precio promedio',
+        'Jerarquía;Tipo;Nivel;Monto;Cantidad;Participación (%);Anulado;Precio promedio',
     );
     expect(lines[1]).toBe(
       'Cafe > Bebidas Calientes;Categoria;2;7000;2;87,50;0;3500',

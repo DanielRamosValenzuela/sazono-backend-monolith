@@ -118,7 +118,12 @@ describe('AuthService.login', () => {
         profileType: LoginProfileType.STAFF,
         restaurantSlug: 'no-existe',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({
+      response: {
+        code: 'INVALID_CREDENTIALS',
+        message: 'Credenciales inválidas.',
+      },
+    });
     expect(staffUserFindManyMock).not.toHaveBeenCalled();
   });
 
@@ -425,7 +430,7 @@ describe('AuthService PIN login', () => {
 
     await expect(
       service.loginWithPin({ staffUserId: 'staff-1', pin: '0000' }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({ response: { code: 'PIN_INVALID' } });
 
     expect(executeRawMock).toHaveBeenCalledTimes(1);
     const sql = sqlText(executeRawMock.mock.calls[0] as unknown[]);
@@ -461,7 +466,7 @@ describe('AuthService PIN login', () => {
 
     await expect(
       service.loginWithPin({ staffUserId: 'staff-1', pin: '1234' }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({ response: { code: 'PIN_LOCKED' } });
 
     expect(staffUserUpdateMock).not.toHaveBeenCalled();
     expect(executeRawMock).not.toHaveBeenCalled();
@@ -475,7 +480,7 @@ describe('AuthService PIN login', () => {
 
     await expect(
       service.loginWithPin({ staffUserId: 'staff-1', pin: '1234' }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({ response: { code: 'PIN_INVALID' } });
   });
 });
 
@@ -1094,7 +1099,7 @@ describe('AuthService restaurant status, lockout and sessions', () => {
         password: 'Password123!',
         profileType: LoginProfileType.STAFF,
       }),
-    ).rejects.toThrow('Credenciales invalidas.');
+    ).rejects.toThrow('Credenciales inválidas.');
     expect(reserveAttemptMock).toHaveBeenCalledTimes(1);
     expect(clearAttemptsMock).not.toHaveBeenCalled();
   });

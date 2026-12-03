@@ -152,6 +152,8 @@ export class CreateBranchService {
                 dto.settings?.tableAssignmentEnabled ?? false,
               cashierRefundLimit: dto.settings?.cashierRefundLimit ?? null,
               refundTipDefault: dto.settings?.refundTipDefault ?? false,
+              requireOpenCashSession:
+                dto.settings?.requireOpenCashSession ?? true,
             },
           },
         },

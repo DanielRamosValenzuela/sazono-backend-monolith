@@ -15,6 +15,7 @@ import type {
   ListCashMovementsQueryDto,
 } from '../presentation/http/dto/cash.dto';
 import { findOpenCashSessionId } from '../../payments/application/find-open-cash-session';
+import { loadSessionFigures } from './cash-figures';
 import type { CashRequestMeta } from './cash-sessions.service';
 
 const MOVEMENT_SELECT = {
@@ -76,7 +77,7 @@ export class CashMovementsService {
     const context = await this.branchAccessService.ensureAccess(
       authUser,
       branchId,
-      [Role.ADMIN, Role.CASHIER],
+      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
       { fresh: true },
     );
     const type = dto.type as CashMovementType;
@@ -198,6 +199,15 @@ export class CashMovementsService {
 
     try {
       const created = await this.prisma.$transaction(async (tx) => {
+        const capsDrawer =
+          type === CashMovementType.CASH_OUT && !explicitSessionId;
+
+        if (capsDrawer) {
+          await tx.$queryRaw(
+            Prisma.sql`SELECT 1 FROM cash_sessions WHERE branch_id = ${branchId}::uuid AND cashier_staff_user_id = ${context.staffUserId}::uuid AND status = 'OPEN' FOR UPDATE`,
+          );
+        }
+
         const sessionId = await this.resolveSession(
           tx,
           branchId,
@@ -205,6 +215,10 @@ export class CashMovementsService {
           explicitSessionId,
           hadSession,
         );
+
+        if (capsDrawer && sessionId) {
+          await this.ensureDrawerCovers(tx, sessionId, amount.abs());
+        }
 
         const movement = await tx.cashMovement.create({
           data: {
@@ -225,7 +239,9 @@ export class CashMovementsService {
           actorStaffUserId: context.staffUserId,
           actorRole: context.roles.includes(Role.ADMIN)
             ? Role.ADMIN
-            : Role.CASHIER,
+            : context.roles.includes(Role.SUPERVISOR)
+              ? Role.SUPERVISOR
+              : Role.CASHIER,
           action,
           entityType: 'CashMovement',
           entityId: movement.id,
@@ -257,6 +273,30 @@ export class CashMovementsService {
       }
 
       throw error;
+    }
+  }
+
+  private async ensureDrawerCovers(
+    tx: Prisma.TransactionClient,
+    sessionId: string,
+    withdrawal: Prisma.Decimal,
+  ): Promise<void> {
+    const session = await tx.cashSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: { openingFloat: true },
+    });
+    const figures = await loadSessionFigures(
+      tx,
+      sessionId,
+      session.openingFloat,
+    );
+
+    if (withdrawal.gt(figures.expectedCash)) {
+      throw new ConflictException({
+        message: 'El retiro supera el efectivo esperado en caja.',
+        code: 'CASH_OUT_EXCEEDS_DRAWER',
+        available: Prisma.Decimal.max(figures.expectedCash, 0).toFixed(0),
+      });
     }
   }
 

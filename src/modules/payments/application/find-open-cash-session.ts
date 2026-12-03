@@ -1,4 +1,11 @@
-import { Prisma } from '@prisma/client';
+import { ConflictException } from '@nestjs/common';
+import { BranchRoleStatus, Prisma, Role } from '@prisma/client';
+
+const CASH_SESSION_OPENER_ROLES: Role[] = [
+  Role.ADMIN,
+  Role.SUPERVISOR,
+  Role.CASHIER,
+];
 
 export async function findOpenCashSessionId(
   tx: Prisma.TransactionClient,
@@ -51,4 +58,31 @@ export async function findCashSessionContext(
   );
 
   return rows[0] ?? null;
+}
+
+export async function cashSessionRequiredError(
+  tx: Prisma.TransactionClient,
+  branchId: string,
+  staffUserId: string,
+): Promise<ConflictException> {
+  const opener = await tx.staffUserBranchRole.findFirst({
+    where: {
+      staffUserId,
+      branchId,
+      status: BranchRoleStatus.ACTIVE,
+      role: { in: CASH_SESSION_OPENER_ROLES },
+    },
+    select: { id: true },
+  });
+
+  return opener
+    ? new ConflictException({
+        message: 'Debes abrir tu caja antes de cobrar en efectivo.',
+        code: 'CASH_SESSION_REQUIRED',
+      })
+    : new ConflictException({
+        message:
+          'Solo caja, supervisor o administrador pueden abrir caja. Cobra con otro medio de pago.',
+        code: 'CASH_SESSION_ROLE_CANNOT_OPEN',
+      });
 }

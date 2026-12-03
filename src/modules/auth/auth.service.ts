@@ -120,7 +120,12 @@ export class AuthService {
     ]);
 
     if (!authenticatedIdentity) {
-      throw new UnauthorizedException('Credenciales invalidas.');
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'INVALID_CREDENTIALS',
+        error: 'Unauthorized',
+        message: 'Credenciales inválidas.',
+      });
     }
 
     await this.loginAttempts.clear(loginDto.email);
@@ -336,19 +341,33 @@ export class AuthService {
       staffUser.status !== StaffUserStatus.ACTIVE ||
       !staffUser.pinHash
     ) {
-      throw new UnauthorizedException('PIN invalido.');
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'PIN_INVALID',
+        error: 'Unauthorized',
+        message: 'PIN inválido.',
+      });
     }
 
     const pinResult = await this.verifyStaffPin(staffUser, dto.pin, 'LOGIN');
 
     if (pinResult === 'LOCKED') {
-      throw new UnauthorizedException(
-        'PIN bloqueado temporalmente por demasiados intentos fallidos. Intenta mas tarde o entra con tu contrasena.',
-      );
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'PIN_LOCKED',
+        error: 'Unauthorized',
+        message:
+          'PIN bloqueado temporalmente por demasiados intentos fallidos. Inténtalo más tarde o entra con tu contraseña.',
+      });
     }
 
     if (pinResult === 'INVALID') {
-      throw new UnauthorizedException('PIN invalido.');
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'PIN_INVALID',
+        error: 'Unauthorized',
+        message: 'PIN inválido.',
+      });
     }
 
     if (staffUser.restaurant.status !== RestaurantStatus.ACTIVE) {
@@ -360,7 +379,12 @@ export class AuthService {
     );
 
     if (!authenticatedIdentity) {
-      throw new UnauthorizedException('PIN invalido.');
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'PIN_INVALID',
+        error: 'Unauthorized',
+        message: 'PIN inválido.',
+      });
     }
 
     const profile = this.mapStaffUser(
@@ -589,7 +613,12 @@ export class AuthService {
     });
 
     if (!restaurant) {
-      throw new UnauthorizedException('Credenciales invalidas.');
+      throw new UnauthorizedException({
+        statusCode: 401,
+        code: 'INVALID_CREDENTIALS',
+        error: 'Unauthorized',
+        message: 'Credenciales inválidas.',
+      });
     }
 
     return restaurant.id;

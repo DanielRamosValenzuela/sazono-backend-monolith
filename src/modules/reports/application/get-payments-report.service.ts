@@ -12,6 +12,11 @@ import {
 import type { CsvDownload } from './get-sales-by-order.service';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  PAYMENT_SOURCE_LABELS,
+  PAYMENT_STATUS_LABELS,
+  labelOf,
+} from './report-labels';
+import {
   decodeCursor,
   encodeCursor,
   type CursorValueKind,
@@ -313,7 +318,7 @@ function paymentRowToCsv(row: PaymentsReportRow, timeZone: string): CsvCell[] {
       : null,
     row.provider,
     row.providerReference,
-    row.status,
+    labelOf(PAYMENT_STATUS_LABELS, row.status),
     row.providerStatus,
     row.providerStatusDetail,
     row.failureReason,
@@ -322,7 +327,7 @@ function paymentRowToCsv(row: PaymentsReportRow, timeZone: string): CsvCell[] {
     Number(row.total),
     row.caja,
     row.cashier,
-    row.source,
+    labelOf(PAYMENT_SOURCE_LABELS, row.source),
     Number(row.refunded),
     Number(row.refundedTip),
   ];

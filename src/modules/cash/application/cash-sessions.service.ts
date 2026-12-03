@@ -5,18 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  BillStatus,
-  CashSessionStatus,
-  PaymentMethod,
-  PaymentStatus,
-  Prisma,
-  Role,
-} from '@prisma/client';
+import { BillStatus, CashSessionStatus, Prisma, Role } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { readQueries } from '../../../common/prisma/read-queries';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeDifference,
@@ -24,6 +16,7 @@ import {
   normalizeRegisterLabel,
   type CashSessionFigures,
 } from '../domain/cash-expected';
+import { loadSessionFigures, loadSessionsFigures } from './cash-figures';
 import type {
   CloseCashSessionDto,
   ListCashSessionsQueryDto,
@@ -103,7 +96,7 @@ export class CashSessionsService {
     const context = await this.branchAccessService.ensureAccess(
       authUser,
       branchId,
-      [Role.ADMIN, Role.CASHIER],
+      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
       { fresh: true },
     );
     const label = normalizeRegisterLabel(dto.registerLabel);
@@ -128,7 +121,9 @@ export class CashSessionsService {
           actorStaffUserId: context.staffUserId,
           actorRole: context.roles.includes(Role.ADMIN)
             ? Role.ADMIN
-            : Role.CASHIER,
+            : context.roles.includes(Role.SUPERVISOR)
+              ? Role.SUPERVISOR
+              : Role.CASHIER,
           action: 'CASH_SESSION_OPENED',
           entityType: 'CashSession',
           entityId: created.id,
@@ -206,9 +201,15 @@ export class CashSessionsService {
       include: SESSION_INCLUDE,
     });
 
+    const figures = await loadSessionsFigures(this.prisma, sessions);
+
     return {
-      sessions: await Promise.all(
-        sessions.map((session) => this.withLiveFigures(session)),
+      sessions: sessions.map((session) =>
+        this.toDto(
+          session,
+          figures.get(session.id)!,
+          session.status === CashSessionStatus.CLOSED,
+        ),
       ),
     };
   }
@@ -310,40 +311,13 @@ export class CashSessionsService {
     return this.closeSession(authUser, branchId, sessionId, dto, meta, true);
   }
 
-  async computeFigures(
+  computeFigures(
     client: Pick<Prisma.TransactionClient, 'payment' | 'cashMovement'>,
     sessionId: string,
     openingFloat: Prisma.Decimal,
     concurrent = false,
   ): Promise<CashSessionFigures> {
-    const readSales = () =>
-      client.payment.aggregate({
-        where: {
-          cashSessionId: sessionId,
-          method: PaymentMethod.CASH,
-          status: PaymentStatus.PAID,
-        },
-        _sum: { amount: true },
-      });
-    const readMovements = () =>
-      client.cashMovement.groupBy({
-        by: ['type'],
-        where: { cashSessionId: sessionId },
-        _sum: { amount: true },
-      });
-    const [sales, movements] = await readQueries(concurrent, [
-      readSales,
-      readMovements,
-    ]);
-
-    return computeSessionFigures(
-      openingFloat,
-      sales._sum.amount ?? 0,
-      movements.map((row) => ({
-        type: row.type,
-        amount: row._sum.amount ?? 0,
-      })),
-    );
+    return loadSessionFigures(client, sessionId, openingFloat, concurrent);
   }
 
   private async closeSession(

@@ -3,6 +3,7 @@ import { DiscoveryModule } from '@nestjs/core';
 import { ApprovalPinService } from '../../common/approval/approval-pin.service';
 import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { BranchesModule } from '../branches/branches.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { ChargePaymentService } from './application/charge-payment.service';
@@ -68,7 +69,7 @@ import { RefundsController } from './presentation/http/refunds.controller';
 import { RefundItemsController } from './presentation/http/refund-items.controller';
 
 @Module({
-  imports: [AuthModule, AuditModule, DiscoveryModule],
+  imports: [AuthModule, AuditModule, BranchesModule, DiscoveryModule],
   controllers: [
     PaymentsController,
     QrPaymentsController,
