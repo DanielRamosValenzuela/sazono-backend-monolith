@@ -55,7 +55,11 @@ type PlatformAdminRecord = PlatformAdmin;
 type StaffUserRecord = Prisma.StaffUserGetPayload<{
   include: {
     restaurant: {
-      select: { status: true; _count: { select: { branches: true } } };
+      select: {
+        status: true;
+        slug: true;
+        _count: { select: { branches: true } };
+      };
     };
     branchRoles: {
       include: {
@@ -77,7 +81,11 @@ const DEFAULT_REFRESH_TOKEN_EXPIRES_IN = '30d' as StringValue;
 
 const STAFF_PROFILE_INCLUDE = {
   restaurant: {
-    select: { status: true, _count: { select: { branches: true } } },
+    select: {
+      status: true,
+      slug: true,
+      _count: { select: { branches: true } },
+    },
   },
   branchRoles: { include: { branch: true } },
 } as const;
@@ -833,6 +841,7 @@ export class AuthService {
       firstName: staffUser.firstName,
       lastName: staffUser.lastName,
       restaurantId: staffUser.restaurantId,
+      restaurantSlug: staffUser.restaurant.slug,
       hasPin: Boolean(staffUser.pinHash),
       isRestaurantOwner: isOwnerOfAllBranches(
         new Set(

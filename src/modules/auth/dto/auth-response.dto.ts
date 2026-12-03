@@ -42,6 +42,14 @@ export class AuthenticatedProfileDto {
   branchRoles!: StaffBranchRoleDto[];
 
   @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Solo perfiles staff: slug del restaurante, para armar el enlace de ingreso del equipo.',
+  })
+  restaurantSlug?: string | null;
+
+  @ApiPropertyOptional({
     description: 'Solo perfiles staff: indica si ya configuró un PIN.',
   })
   hasPin?: boolean;

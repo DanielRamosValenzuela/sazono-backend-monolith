@@ -176,6 +176,7 @@ describe('AuthService.login', () => {
         pinHash: null,
         restaurant: {
           status: RestaurantStatus.ACTIVE,
+          slug: 'mi-restaurante',
           _count: { branches: 1 },
         },
         branchRoles: [],
@@ -189,6 +190,7 @@ describe('AuthService.login', () => {
       restaurantSlug: 'mi-restaurante',
     });
 
+    expect(result.user.restaurantSlug).toBe('mi-restaurante');
     expect(result.accessToken).toBe('signed-jwt');
     expect(result.expiresIn).toBe('8h');
     expect(result.expiresAt).toBe('2026-07-14T09:00:00.000Z');
