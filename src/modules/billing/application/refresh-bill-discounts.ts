@@ -1,17 +1,31 @@
-import { BillItemStatus, Prisma } from '@prisma/client';
+import { BillItemStatus, Prisma, type BillDiscount } from '@prisma/client';
 import { computeDiscounts } from '../domain/discount-policy';
 
 const ZERO = new Prisma.Decimal(0);
 
+export type RefreshableBillItem = {
+  id: string;
+  totalPrice: Prisma.Decimal;
+  status: BillItemStatus;
+  discountAmount: Prisma.Decimal;
+};
+
+export type RefreshPreloaded = {
+  active: BillDiscount[];
+  items: RefreshableBillItem[];
+};
+
 export async function refreshBillDiscounts(
   tx: Prisma.TransactionClient,
   billId: string,
-  options: { resetWhenEmpty?: boolean } = {},
+  options: { resetWhenEmpty?: boolean; preloaded?: RefreshPreloaded } = {},
 ): Promise<Prisma.Decimal> {
-  const active = await tx.billDiscount.findMany({
-    where: { billId, voidedAt: null },
-    orderBy: { createdAt: 'asc' },
-  });
+  const active =
+    options.preloaded?.active ??
+    (await tx.billDiscount.findMany({
+      where: { billId, voidedAt: null },
+      orderBy: { createdAt: 'asc' },
+    }));
 
   if (active.length === 0) {
     if (options.resetWhenEmpty) {
@@ -24,10 +38,17 @@ export async function refreshBillDiscounts(
     return ZERO;
   }
 
-  const items = await tx.billItem.findMany({
-    where: { billId },
-    select: { id: true, totalPrice: true, status: true, discountAmount: true },
-  });
+  const items =
+    options.preloaded?.items ??
+    (await tx.billItem.findMany({
+      where: { billId },
+      select: {
+        id: true,
+        totalPrice: true,
+        status: true,
+        discountAmount: true,
+      },
+    }));
   const openItems = items.filter((item) => item.status === BillItemStatus.OPEN);
   const openIds = new Set(openItems.map((item) => item.id));
   const now = new Date();

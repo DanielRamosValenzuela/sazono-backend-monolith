@@ -58,15 +58,41 @@ export class ApprovalPinService {
     requestMeta: ApprovalRequestMeta,
     options: ApprovalVerifyOptions,
   ): Promise<string> {
-    const recentFailures = await this.prisma.auditLog.count({
-      where: {
-        actorStaffUserId: context.staffUserId,
-        action: { endsWith: '_APPROVAL_FAILED' },
-        createdAt: {
-          gte: new Date(Date.now() - APPROVAL_FAILURE_WINDOW_MS),
+    const [recentFailures, approverRole] = await Promise.all([
+      this.prisma.auditLog.count({
+        where: {
+          actorStaffUserId: context.staffUserId,
+          action: { endsWith: '_APPROVAL_FAILED' },
+          createdAt: {
+            gte: new Date(Date.now() - APPROVAL_FAILURE_WINDOW_MS),
+          },
         },
-      },
-    });
+      }),
+      this.prisma.staffUserBranchRole.findFirst({
+        where: {
+          branchId,
+          role: Role.ADMIN,
+          status: BranchRoleStatus.ACTIVE,
+          staffUserId: approverStaffUserId,
+          staffUser: {
+            status: StaffUserStatus.ACTIVE,
+            restaurantId: context.restaurantId,
+          },
+        },
+        include: {
+          staffUser: {
+            select: {
+              id: true,
+              pinHash: true,
+              pinFailedAttempts: true,
+              pinLockedUntil: true,
+              approvalPinFailedAttempts: true,
+              approvalPinLockedUntil: true,
+            },
+          },
+        },
+      }),
+    ]);
 
     if (recentFailures >= APPROVAL_FAILURE_LIMIT) {
       throw new ForbiddenException({
@@ -74,31 +100,6 @@ export class ApprovalPinService {
         code: `${options.codePrefix}_APPROVAL_BLOCKED`,
       });
     }
-
-    const approverRole = await this.prisma.staffUserBranchRole.findFirst({
-      where: {
-        branchId,
-        role: Role.ADMIN,
-        status: BranchRoleStatus.ACTIVE,
-        staffUserId: approverStaffUserId,
-        staffUser: {
-          status: StaffUserStatus.ACTIVE,
-          restaurantId: context.restaurantId,
-        },
-      },
-      include: {
-        staffUser: {
-          select: {
-            id: true,
-            pinHash: true,
-            pinFailedAttempts: true,
-            pinLockedUntil: true,
-            approvalPinFailedAttempts: true,
-            approvalPinLockedUntil: true,
-          },
-        },
-      },
-    });
 
     if (
       !approverRole ||

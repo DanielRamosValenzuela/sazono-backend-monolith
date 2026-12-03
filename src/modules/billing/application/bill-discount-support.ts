@@ -32,13 +32,17 @@ export type DiscountBillRecord = {
   refundedAmount: Prisma.Decimal;
 };
 
-export async function loadDiscountBill(
+export function findDiscountBill(
   client: Prisma.TransactionClient,
   branchId: string,
   billId: string,
-): Promise<DiscountBillRecord> {
-  const bill = await client.bill.findFirst({ where: { id: billId, branchId } });
+): Promise<DiscountBillRecord | null> {
+  return client.bill.findFirst({ where: { id: billId, branchId } });
+}
 
+export function requireDiscountBill(
+  bill: DiscountBillRecord | null,
+): DiscountBillRecord {
   if (!bill) {
     throw new NotFoundException({
       message: 'La cuenta indicada no existe en esta sucursal.',
@@ -47,6 +51,14 @@ export async function loadDiscountBill(
   }
 
   return bill;
+}
+
+export async function loadDiscountBill(
+  client: Prisma.TransactionClient,
+  branchId: string,
+  billId: string,
+): Promise<DiscountBillRecord> {
+  return requireDiscountBill(await findDiscountBill(client, branchId, billId));
 }
 
 export function assertBillAcceptsDiscountChanges(bill: DiscountBillRecord) {
@@ -67,11 +79,11 @@ export function assertBillAcceptsDiscountChanges(bill: DiscountBillRecord) {
   }
 }
 
-export async function assertNoPaymentInProgress(
+export function countPendingPaymentAttempts(
   client: Prisma.TransactionClient,
   billId: string,
-): Promise<void> {
-  const pending = await client.paymentAttempt.count({
+): Promise<number> {
+  return client.paymentAttempt.count({
     where: {
       billId,
       status: 'PENDING',
@@ -80,7 +92,9 @@ export async function assertNoPaymentInProgress(
       },
     },
   });
+}
 
+export function assertNoPendingPaymentAttempts(pending: number): void {
   if (pending > 0) {
     throw new ConflictException({
       message:
@@ -88,6 +102,15 @@ export async function assertNoPaymentInProgress(
       code: 'DISCOUNT_PAYMENT_IN_PROGRESS',
     });
   }
+}
+
+export async function assertNoPaymentInProgress(
+  client: Prisma.TransactionClient,
+  billId: string,
+): Promise<void> {
+  assertNoPendingPaymentAttempts(
+    await countPendingPaymentAttempts(client, billId),
+  );
 }
 
 export async function resolveActiveSplit(

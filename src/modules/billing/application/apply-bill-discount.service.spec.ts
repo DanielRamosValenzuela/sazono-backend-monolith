@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import {
+  BillItemStatus,
   BillStatus,
   DiscountReason,
   DiscountType,
@@ -98,9 +99,14 @@ function build(options: {
       update: billUpdate,
     },
     billItem: {
-      findMany: jest
-        .fn()
-        .mockResolvedValue([{ id: 'item-1', totalPrice: d(10000) }]),
+      findMany: jest.fn().mockResolvedValue([
+        {
+          id: 'item-1',
+          totalPrice: d(10000),
+          status: BillItemStatus.OPEN,
+          discountAmount: d(0),
+        },
+      ]),
     },
     billDiscount: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -196,7 +202,7 @@ describe('ApplyBillDiscountService', () => {
     );
   });
 
-  it('reads the items, discounts and settings one at a time inside the transaction and together outside it', async () => {
+  it('reads the bill, pending payments, items, discounts and settings one at a time inside the transaction and together outside it', async () => {
     const { service, tx, prisma } = build({});
     const state = { inTransaction: false, running: 0, max: { tx: 0, pool: 0 } };
     const track =
@@ -243,6 +249,71 @@ describe('ApplyBillDiscountService', () => {
 
     expect(state.max.pool).toBe(3);
     expect(state.max.tx).toBe(1);
+    expect(tx.branchSettings.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses the evaluated discounts and items to refresh the bill instead of reading them again', async () => {
+    const { service, tx } = build({ roles: [Role.ADMIN] });
+
+    await service.execute(AUTH, BRANCH, BILL, 'key-123456789', dto(), META);
+
+    expect(mockRefresh).toHaveBeenCalledWith(
+      expect.anything(),
+      BILL,
+      expect.objectContaining({
+        preloaded: {
+          active: [{ id: 'discount-1' }],
+          items: (await tx.billItem.findMany()) as unknown[],
+        },
+      }),
+    );
+  });
+
+  it('returns the stored result of a replayed key even when the bill no longer accepts discounts', async () => {
+    const first = build({});
+
+    await first.service.execute(
+      AUTH,
+      BRANCH,
+      BILL,
+      'key-123456789',
+      dto(),
+      META,
+    );
+
+    const stored = await first.tx.billDiscount.findUniqueOrThrow();
+    const fingerprintCall = first.discountCreate.mock.calls[0][0] as {
+      data: { requestFingerprint: string };
+    };
+    const { service, discountCreate } = build({
+      bill: { status: BillStatus.PAID },
+      existing: {
+        ...stored,
+        requestFingerprint: fingerprintCall.data.requestFingerprint,
+      },
+    });
+
+    const result = await service.execute(
+      AUTH,
+      BRANCH,
+      BILL,
+      'key-123456789',
+      dto(),
+      META,
+    );
+
+    expect(result.idempotentReplay).toBe(true);
+    expect(discountCreate).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing bill before any other rule', async () => {
+    const { service, tx } = build({});
+
+    tx.bill.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.execute(AUTH, BRANCH, BILL, 'key-123456789', dto(), META),
+    ).rejects.toMatchObject({ response: { code: 'BILL_NOT_FOUND' } });
   });
 
   it('asks for an admin PIN when a non admin goes over the percent threshold', async () => {

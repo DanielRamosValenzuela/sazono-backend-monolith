@@ -67,6 +67,7 @@ export class UpdateStationTicketStatusService {
       },
       include: {
         order: true,
+        stationTicketItems: { select: { orderItemId: true } },
       },
     });
 
@@ -199,19 +200,10 @@ export class UpdateStationTicketStatusService {
           },
         });
 
-        const ticketItems = await tx.stationTicketItem.findMany({
-          where: {
-            stationTicketId: ticket.id,
-          },
-          select: {
-            orderItemId: true,
-          },
-        });
-
         await tx.orderItem.updateMany({
           where: {
             id: {
-              in: ticketItems.map((item) => item.orderItemId),
+              in: ticket.stationTicketItems.map((item) => item.orderItemId),
             },
           },
           data: {
@@ -251,12 +243,17 @@ export class UpdateStationTicketStatusService {
       }
     });
 
-    const updatedTicket = await this.prisma.stationTicket.findUniqueOrThrow({
-      where: {
-        id: ticket.id,
-      },
-      include: STATION_TICKET_INCLUDE,
-    });
+    const [updatedTicket, states] = await Promise.all([
+      this.prisma.stationTicket.findUniqueOrThrow({
+        where: {
+          id: ticket.id,
+        },
+        include: STATION_TICKET_INCLUDE,
+      }),
+      loadTicketPrintStates(this.prisma, [
+        { id: ticket.id, preparationStationId: ticket.preparationStationId },
+      ]),
+    ]);
 
     if (
       !alreadyApplied &&
@@ -279,8 +276,6 @@ export class UpdateStationTicketStatusService {
 
       this.eventEmitter.emit(STATION_TICKET_READY_EVENT, event);
     }
-
-    const states = await loadTicketPrintStates(this.prisma, [updatedTicket]);
 
     return mapStationTicket(updatedTicket, states.get(updatedTicket.id));
   }

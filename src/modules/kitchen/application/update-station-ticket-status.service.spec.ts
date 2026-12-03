@@ -94,6 +94,7 @@ describe('UpdateStationTicketStatusService', () => {
   ) => {
     ticketFindUniqueMock.mockResolvedValue({
       id: 'ticket-1',
+      stationTicketItems: [{ orderItemId: 'order-item-1' }],
       orderId: 'order-1',
       branchId: 'branch-1',
       status: StationTicketStatus.IN_PROGRESS,
@@ -119,7 +120,6 @@ describe('UpdateStationTicketStatusService', () => {
           },
           stationTicketItem: {
             updateMany: jest.fn().mockResolvedValue({}),
-            findMany: jest.fn().mockResolvedValue([]),
           },
           orderItem: { updateMany: jest.fn().mockResolvedValue({}) },
           order: {
@@ -132,6 +132,7 @@ describe('UpdateStationTicketStatusService', () => {
   it('marks a ticket ready, syncs items and recomputes the order status', async () => {
     ticketFindUniqueMock.mockResolvedValue({
       id: 'ticket-1',
+      stationTicketItems: [{ orderItemId: 'order-item-1' }],
       orderId: 'order-1',
       branchId: 'branch-1',
       status: StationTicketStatus.IN_PROGRESS,
@@ -150,9 +151,6 @@ describe('UpdateStationTicketStatusService', () => {
 
     const ticketUpdateMock = jest.fn().mockResolvedValue({ count: 1 });
     const ticketItemsUpdateManyMock = jest.fn().mockResolvedValue({});
-    const ticketItemsFindManyMock = jest
-      .fn()
-      .mockResolvedValue([{ orderItemId: 'order-item-1' }]);
     const orderItemUpdateManyMock = jest.fn().mockResolvedValue({});
     const orderTicketsFindManyMock = jest
       .fn()
@@ -173,7 +171,6 @@ describe('UpdateStationTicketStatusService', () => {
           },
           stationTicketItem: {
             updateMany: ticketItemsUpdateManyMock,
-            findMany: ticketItemsFindManyMock,
           },
           orderItem: {
             updateMany: orderItemUpdateManyMock,
@@ -192,11 +189,10 @@ describe('UpdateStationTicketStatusService', () => {
 
     expect(result.status).toBe(StationTicketStatus.READY);
 
-    expect(orderItemUpdateManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { status: OrderItemStatus.READY },
-      }),
-    );
+    expect(orderItemUpdateManyMock).toHaveBeenCalledWith({
+      where: { id: { in: ['order-item-1'] } },
+      data: { status: OrderItemStatus.READY },
+    });
     expect(orderUpdateMock).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { status: OrderStatus.PARTIALLY_READY },
@@ -263,6 +259,7 @@ describe('UpdateStationTicketStatusService', () => {
   it('rejects invalid transitions', async () => {
     ticketFindUniqueMock.mockResolvedValue({
       id: 'ticket-1',
+      stationTicketItems: [{ orderItemId: 'order-item-1' }],
       orderId: 'order-1',
       branchId: 'branch-1',
       status: StationTicketStatus.READY,
@@ -289,6 +286,7 @@ describe('UpdateStationTicketStatusService', () => {
   it('only allows supervisors or admins to cancel a ticket', async () => {
     ticketFindUniqueMock.mockResolvedValue({
       id: 'ticket-1',
+      stationTicketItems: [{ orderItemId: 'order-item-1' }],
       orderId: 'order-1',
       branchId: 'branch-1',
       status: StationTicketStatus.PENDING,
@@ -320,6 +318,7 @@ describe('UpdateStationTicketStatusService', () => {
   ) => {
     ticketFindUniqueMock.mockResolvedValue({
       id: 'ticket-1',
+      stationTicketItems: [{ orderItemId: 'order-item-1' }],
       orderId: 'order-1',
       branchId: 'branch-1',
       status: from,
@@ -350,9 +349,6 @@ describe('UpdateStationTicketStatusService', () => {
           },
           stationTicketItem: {
             updateMany: jest.fn().mockResolvedValue({}),
-            findMany: jest
-              .fn()
-              .mockResolvedValue([{ orderItemId: 'order-item-1' }]),
           },
           orderItem: { updateMany: orderItemUpdateMany },
           order: { update: orderUpdate },
