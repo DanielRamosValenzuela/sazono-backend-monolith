@@ -4,16 +4,19 @@ import { CreateLeadService } from './create-lead.service';
 
 describe('CreateLeadService', () => {
   const leadCreateMock = jest.fn();
+  const leadFindFirstMock = jest.fn();
   const prisma = {
     lead: {
       create: leadCreateMock,
+      findFirst: leadFindFirstMock,
     },
   } as unknown as PrismaService;
 
   let service: CreateLeadService;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    leadFindFirstMock.mockResolvedValue(null);
     service = new CreateLeadService(prisma);
   });
 
@@ -79,5 +82,41 @@ describe('CreateLeadService', () => {
         message: null,
       }),
     });
+  });
+  it('discards bot submissions that fill the honeypot field without touching the database', async () => {
+    const result = await service.execute({
+      name: 'Bot',
+      email: 'bot@spam.test',
+      intent: LeadIntent.GENERAL_INQUIRY,
+      website: 'http://spam.test',
+    });
+
+    expect(leadCreateMock).not.toHaveBeenCalled();
+    expect(leadFindFirstMock).not.toHaveBeenCalled();
+    expect(result.status).toBe(LeadStatus.NEW);
+    expect(result.email).toBe('bot@spam.test');
+  });
+
+  it('acknowledges a repeated email and intent within 24 hours without inserting', async () => {
+    leadFindFirstMock.mockResolvedValue({ id: 'lead-old' });
+
+    const result = await service.execute({
+      name: 'Ana Diaz',
+      email: 'ANA@resto.cl',
+      intent: LeadIntent.DEMO_REQUEST,
+      message: 'otra vez',
+    });
+
+    expect(leadFindFirstMock).toHaveBeenCalledWith({
+      where: {
+        email: 'ana@resto.cl',
+        intent: LeadIntent.DEMO_REQUEST,
+        createdAt: { gte: expect.any(Date) },
+      },
+      select: { id: true },
+    });
+    expect(leadCreateMock).not.toHaveBeenCalled();
+    expect(result.leadId).toBe('lead-old');
+    expect(result.message).toBe('otra vez');
   });
 });

@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { CreateLeadService } from './application/create-lead.service';
 import { ListLeadsService } from './application/list-leads.service';
+import { UpdateLeadStatusService } from './application/update-lead-status.service';
 import { LeadsController } from './presentation/http/leads.controller';
 
 @Module({
@@ -12,6 +13,7 @@ import { LeadsController } from './presentation/http/leads.controller';
   providers: [
     CreateLeadService,
     ListLeadsService,
+    UpdateLeadStatusService,
     JwtAuthGuard,
     ProfileTypeGuard,
   ],

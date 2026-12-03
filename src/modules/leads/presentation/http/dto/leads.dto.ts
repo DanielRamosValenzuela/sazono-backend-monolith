@@ -1,12 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { LeadIntent, LeadStatus } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class CreateLeadDto {
@@ -43,6 +47,57 @@ export class CreateLeadDto {
   @IsString()
   @MaxLength(2000)
   message?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Campo trampa para bots: el formulario lo deja oculto y vacio. Si llega con texto, el lead se descarta en silencio.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  website?: string;
+}
+
+export class ListLeadsQueryDto {
+  @ApiPropertyOptional({ enum: LeadStatus, enumName: 'LeadStatus' })
+  @IsOptional()
+  @IsEnum(LeadStatus)
+  status?: LeadStatus;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  take?: number;
+
+  @ApiPropertyOptional({ minimum: 0, default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  skip?: number;
+}
+
+export class UpdateLeadStatusDto {
+  @ApiProperty({ enum: LeadStatus, enumName: 'LeadStatus' })
+  @IsEnum(LeadStatus)
+  status!: LeadStatus;
+}
+
+export class LeadSummaryResponseDto {
+  @ApiProperty()
+  NEW!: number;
+
+  @ApiProperty()
+  CONTACTED!: number;
+
+  @ApiProperty()
+  CLOSED!: number;
+
+  @ApiProperty()
+  total!: number;
 }
 
 export class LeadResponseDto {

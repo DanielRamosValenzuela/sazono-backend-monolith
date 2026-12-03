@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -8,7 +18,14 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import { CreateLeadService } from '../../application/create-lead.service';
 import { ListLeadsService } from '../../application/list-leads.service';
-import { CreateLeadDto, LeadResponseDto } from './dto/leads.dto';
+import { UpdateLeadStatusService } from '../../application/update-lead-status.service';
+import {
+  CreateLeadDto,
+  LeadResponseDto,
+  LeadSummaryResponseDto,
+  ListLeadsQueryDto,
+  UpdateLeadStatusDto,
+} from './dto/leads.dto';
 
 @ApiTags('leads')
 @Controller(buildVersionedControllerPath('leads'))
@@ -16,6 +33,7 @@ export class LeadsController {
   constructor(
     private readonly createLeadService: CreateLeadService,
     private readonly listLeadsService: ListLeadsService,
+    private readonly updateLeadStatusService: UpdateLeadStatusService,
   ) {}
 
   @Post()
@@ -33,9 +51,31 @@ export class LeadsController {
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Lista los leads capturados, mas recientes primero.',
+    summary:
+      'Lista los leads capturados, mas recientes primero. Admite status, take (maximo 200) y skip.',
   })
-  list(): Promise<LeadResponseDto[]> {
-    return this.listLeadsService.execute();
+  list(@Query() query: ListLeadsQueryDto): Promise<LeadResponseDto[]> {
+    return this.listLeadsService.execute(query);
+  }
+
+  @Get('summary')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cuenta los leads por estado.' })
+  summary(): Promise<LeadSummaryResponseDto> {
+    return this.listLeadsService.summary();
+  }
+
+  @Patch(':leadId')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cambia el estado de seguimiento de un lead.' })
+  updateStatus(
+    @Param('leadId', ParseUUIDPipe) leadId: string,
+    @Body() dto: UpdateLeadStatusDto,
+  ): Promise<LeadResponseDto> {
+    return this.updateLeadStatusService.execute(leadId, dto);
   }
 }
