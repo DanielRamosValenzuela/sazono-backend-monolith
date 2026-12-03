@@ -5,6 +5,7 @@ import { AuthModule } from '../auth/auth.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
 import { ChargePaymentService } from './application/charge-payment.service';
+import { CheckPaymentIntegrityService } from './application/check-payment-integrity.service';
 import { CompletePaymentAccountConnectionService } from './application/complete-payment-account-connection.service';
 import { ConfirmRedirectPaymentService } from './application/confirm-redirect-payment.service';
 import { ConnectTransbankAccountService } from './application/connect-transbank-account.service';
@@ -24,6 +25,7 @@ import { HandleMercadoPagoWebhookService } from './application/handle-mercado-pa
 import { ListBillPaymentsService } from './application/list-bill-payments.service';
 import { ListPaymentRefundsService } from './application/list-payment-refunds.service';
 import { PausePaymentAccountService } from './application/pause-payment-account.service';
+import { PurgePaymentWebhookEventsService } from './application/purge-payment-webhook-events.service';
 import { PayBillService } from './application/pay-bill.service';
 import { PayBillSplitParticipantService } from './application/pay-bill-split-participant.service';
 import { PayQrBillService } from './application/pay-qr-bill.service';
@@ -52,6 +54,7 @@ import { OfflinePaymentRecorderAdapter } from './infrastructure/offline-payment-
 import { PaymentGatewayRegistry } from './infrastructure/payment-gateway-registry.service';
 import { PaymentGatewayResolverService } from './infrastructure/payment-gateway-resolver.service';
 import { ReconcileMercadoPagoPaymentsScheduler } from './infrastructure/mercado-pago/reconcile-mercado-pago-payments.scheduler';
+import { PaymentsMaintenanceScheduler } from './infrastructure/payments-maintenance.scheduler';
 import { ReconcileGatewayRefundsScheduler } from './infrastructure/reconcile-gateway-refunds.scheduler';
 import { ReconcileTransbankPaymentsScheduler } from './infrastructure/transbank/reconcile-transbank-payments.scheduler';
 import { TransbankConfigService } from './infrastructure/transbank/transbank-config.service';
@@ -102,6 +105,9 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
     ReconcileGatewayRefundsService,
     ReconcileMercadoPagoRefundsService,
     ReconcileGatewayRefundsScheduler,
+    CheckPaymentIntegrityService,
+    PurgePaymentWebhookEventsService,
+    PaymentsMaintenanceScheduler,
     ListPaymentRefundsService,
     CreateBillSplitService,
     GetCurrentBillSplitService,
