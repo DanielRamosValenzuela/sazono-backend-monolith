@@ -8,12 +8,16 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { SupabaseService } from '../../../common/supabase/supabase.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  detectImageType,
+  IMAGE_TOO_LARGE_MESSAGE,
+  IMAGE_TYPE_MESSAGE,
+  MAX_IMAGE_FILE_SIZE_BYTES,
+} from './image-signature';
 import { mapMenuItemModifierGroups } from './menu-mapper';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
 const BUCKET_NAME = 'menu-media';
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 type UploadedFile = {
   buffer: Buffer;
@@ -38,14 +42,14 @@ export class UploadMenuItemImageService {
       throw new BadRequestException('Debes adjuntar un archivo de imagen.');
     }
 
-    if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-      throw new BadRequestException(
-        'Solo se aceptan imagenes JPEG, PNG o WEBP.',
-      );
+    if (file.size > MAX_IMAGE_FILE_SIZE_BYTES) {
+      throw new BadRequestException(IMAGE_TOO_LARGE_MESSAGE);
     }
 
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      throw new BadRequestException('La imagen no puede superar los 5MB.');
+    const contentType = detectImageType(file.buffer);
+
+    if (!contentType) {
+      throw new BadRequestException(IMAGE_TYPE_MESSAGE);
     }
 
     const item = await this.prisma.menuItem.findUnique({
@@ -83,7 +87,7 @@ export class UploadMenuItemImageService {
       await this.supabaseService.adminClient.storage
         .from(BUCKET_NAME)
         .upload(storagePath, file.buffer, {
-          contentType: file.mimetype,
+          contentType,
           upsert: true,
         });
 
@@ -107,7 +111,7 @@ export class UploadMenuItemImageService {
         data: {
           menuItemId,
           mediaType: 'IMAGE',
-          url: publicUrlData.publicUrl,
+          url: `${publicUrlData.publicUrl}?v=${Date.now()}`,
           sortOrder: 0,
         },
       }),
