@@ -88,6 +88,7 @@ describe('DuplicateMenuService', () => {
             itemType: 'DRINK',
             preparationStationId: 'station-1',
             isAvailable: false,
+            dietaryTags: ['EGG', 'VEGETARIAN'],
             sortOrder: 2,
             media: [
               {
@@ -207,6 +208,7 @@ describe('DuplicateMenuService', () => {
       itemType: 'DRINK',
       preparationStationId: 'station-1',
       isAvailable: false,
+      dietaryTags: ['EGG', 'VEGETARIAN'],
       sortOrder: 2,
     });
     expect(items[0].id).not.toBe('item-1');

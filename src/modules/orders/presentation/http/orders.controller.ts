@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Post,
   Query,
@@ -19,6 +20,7 @@ import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface'
 import { CancelOrderService } from '../../application/cancel-order.service';
 import { CreateWaiterOrderService } from '../../application/create-waiter-order.service';
 import { DeliverOrderService } from '../../application/deliver-order.service';
+import { parseOrderIdempotencyKey } from '../../application/order-idempotency';
 import { GetOrderDetailService } from '../../application/get-order-detail.service';
 import { ListBranchReadySummaryService } from '../../application/list-branch-ready-summary.service';
 import { ListSessionOrdersService } from '../../application/list-session-orders.service';
@@ -50,13 +52,18 @@ export class OrdersController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Crea una orden pospago de mesero, la carga a la cuenta y la enruta a las estaciones. Roles: admin, supervisor, mesero, cajero y cocina.',
+      'Crea una orden pospago de mesero, la carga a la cuenta y la enruta a las estaciones. Roles: admin, supervisor, mesero, cajero y cocina. El header Idempotency-Key es opcional: con la misma clave y el mismo pedido un reintento devuelve la orden ya creada; con la misma clave y otro pedido responde 409 IDEMPOTENCY_KEY_REUSED.',
   })
   createWaiterOrder(
     @CurrentAuthUser() authUser: JwtPayload,
     @Body() dto: CreateWaiterOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<OrderResponseDto> {
-    return this.createWaiterOrderService.execute(authUser, dto);
+    return this.createWaiterOrderService.execute(
+      authUser,
+      dto,
+      parseOrderIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Get()

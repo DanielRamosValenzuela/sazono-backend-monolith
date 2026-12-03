@@ -70,6 +70,7 @@ describe('CreateMenuItemService', () => {
       sku: null,
       itemType: 'DRINK',
       isAvailable: true,
+      dietaryTags: [],
       sortOrder: 0,
       preparationStation: {
         id: 'station-1',
@@ -104,6 +105,67 @@ describe('CreateMenuItemService', () => {
       data: { sortOrder: number };
     };
     expect(createArgs.data.sortOrder).toBe(0);
+    expect(createArgs.data).toMatchObject({ dietaryTags: [] });
+    expect(result.dietaryTags).toEqual([]);
+  });
+
+  it('persists and returns the dietary tags', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      branchId: 'branch-1',
+      restaurantId: 'restaurant-1',
+    });
+    stationFindUniqueMock.mockResolvedValue({
+      id: 'station-1',
+      branchId: 'branch-1',
+      status: PreparationStationStatus.ACTIVE,
+    });
+    itemAggregateMock.mockResolvedValue({ _max: { sortOrder: null } });
+    itemCreateMock.mockResolvedValue({
+      id: 'item-1',
+      menuCategoryId: 'category-1',
+      name: 'Ensalada',
+      description: null,
+      price: { toString: () => '5900' },
+      sku: null,
+      itemType: 'FOOD',
+      isAvailable: true,
+      dietaryTags: ['VEGAN', 'NUTS'],
+      sortOrder: 0,
+      preparationStation: {
+        id: 'station-1',
+        name: 'Cocina',
+        stationType: PreparationStationType.KITCHEN,
+        status: PreparationStationStatus.ACTIVE,
+      },
+    });
+
+    const result = await service.execute(
+      {
+        sub: 'auth-1',
+        profileType: LoginProfileType.STAFF,
+        profileId: 'staff-1',
+        restaurantId: 'restaurant-1',
+      },
+      'category-1',
+      {
+        name: 'Ensalada',
+        price: '5900',
+        itemType: 'FOOD',
+        preparationStationId: 'station-1',
+        dietaryTags: ['VEGAN', 'NUTS'],
+      },
+    );
+
+    const createArgs = itemCreateMock.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(createArgs.data.dietaryTags).toEqual(['VEGAN', 'NUTS']);
+    expect(result.dietaryTags).toEqual(['VEGAN', 'NUTS']);
   });
 
   it('appends new items after the highest existing sortOrder in the category', async () => {

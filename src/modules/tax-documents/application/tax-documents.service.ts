@@ -31,7 +31,12 @@ import {
   isOutsideDedupeWindow,
 } from '../domain/retry-policy';
 import { buildSnapshotEmitter, isTaxSnapshot } from '../domain/tax-snapshot';
-import { isRetryable, mapTaxDocument } from './tax-document-mapper';
+import {
+  TAX_DOCUMENT_BILL_LABEL_INCLUDE,
+  billLabelOf,
+  isRetryable,
+  mapTaxDocument,
+} from './tax-document-mapper';
 import {
   enqueueTaxDocument,
   findActiveTaxProviderAccount,
@@ -122,9 +127,13 @@ export class TaxDocumentsService {
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit ?? DEFAULT_LIST_LIMIT,
+      relationLoadStrategy: 'join',
+      include: TAX_DOCUMENT_BILL_LABEL_INCLUDE,
     });
 
-    return documents.map(mapTaxDocument);
+    return documents.map(({ bill, ...document }) =>
+      mapTaxDocument(document, billLabelOf(bill.tableSession)),
+    );
   }
 
   listForBill(

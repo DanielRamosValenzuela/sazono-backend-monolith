@@ -15,6 +15,7 @@ import type { BranchAccessService } from '../../../common/branch-access/branch-a
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { TaxDocumentProviderPort } from './ports/tax-document-provider.port';
+import { TAX_DOCUMENT_BILL_LABEL_INCLUDE } from './tax-document-mapper';
 import { TaxDocumentsService, nextReissueKey } from './tax-documents.service';
 import type { TaxProviderAccountService } from './tax-provider-account.service';
 
@@ -54,6 +55,13 @@ function row(overrides: Record<string, unknown> = {}) {
     receiverRut: null,
     receiverName: null,
     requestSnapshot: {},
+    bill: {
+      tableSession: {
+        isCounter: false,
+        ticketNumber: null,
+        table: { name: 'Mesa M01' },
+      },
+    },
     ...overrides,
   };
 }
@@ -150,7 +158,34 @@ describe('TaxDocumentsService.list', () => {
       where: { restaurantId: 'rest-1', branchId: 'br-1' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 50,
+      relationLoadStrategy: 'join',
+      include: TAX_DOCUMENT_BILL_LABEL_INCLUDE,
     });
+  });
+
+  it.each([
+    [
+      'the table name for a regular table',
+      { isCounter: false, ticketNumber: null, table: { name: 'Mesa M01' } },
+      'Mesa M01',
+    ],
+    [
+      'the ticket number for a counter session',
+      { isCounter: true, ticketNumber: 12, table: { name: 'Mesa virtual' } },
+      'Ticket #12',
+    ],
+    [
+      'a generic counter label without ticket number',
+      { isCounter: true, ticketNumber: null, table: { name: 'Mesa virtual' } },
+      'Mesa virtual',
+    ],
+    ['null without a table session', null, null],
+  ])('labels the bill with %s', async (_label, tableSession, expected) => {
+    const ctx = build(row({ bill: { tableSession } }));
+
+    const result = await ctx.service.list(authUser, 'br-1', {});
+
+    expect(result[0].billLabel).toBe(expected);
   });
 
   it('filters by type, folio and creation range and honours the page size', async () => {

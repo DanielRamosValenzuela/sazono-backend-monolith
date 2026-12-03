@@ -127,6 +127,7 @@ export class DuplicateMenuService {
               itemType: item.itemType,
               preparationStationId: item.preparationStationId,
               isAvailable: item.isAvailable,
+              dietaryTags: item.dietaryTags,
               sortOrder: item.sortOrder,
             })),
           });

@@ -232,6 +232,7 @@ type MenuDetailWithRelations = {
       sku: string | null;
       itemType: MenuItemType;
       isAvailable: boolean;
+      dietaryTags: string[];
       sortOrder: number;
       media: Array<{ url: string }>;
       preparationStation: {
@@ -314,6 +315,7 @@ export const mapMenuDetail = (
       sku: item.sku,
       itemType: item.itemType,
       isAvailable: item.isAvailable,
+      dietaryTags: item.dietaryTags,
       sortOrder: item.sortOrder,
       imageUrl: item.media[0]?.url ?? null,
       translations: translationsByEntity.get(item.id) ?? [],
@@ -348,6 +350,7 @@ type QrMenuSource = {
       price: { toString(): string };
       itemType: MenuItemType;
       isAvailable: boolean;
+      dietaryTags: string[];
       sortOrder: number;
       media: Array<{ url: string }>;
       modifierGroups: Array<{
@@ -416,6 +419,7 @@ export const mapQrMenu = (
           price: item.price.toString(),
           itemType: item.itemType,
           isAvailable: item.isAvailable,
+          dietaryTags: item.dietaryTags,
           sortOrder: item.sortOrder,
           imageUrl: item.media[0]?.url ?? null,
           modifierGroups: mapMenuItemModifierGroups(

@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
@@ -12,6 +12,10 @@ import {
   supportsGatewayRefund,
 } from '../domain/refund-mode';
 import type { PaymentRefundsResponseDto } from '../presentation/http/dto/refunds.dto';
+import {
+  cashierRefundDayTotal,
+  refundBusinessDayWindow,
+} from './cashier-refund-day-total';
 import {
   REFUND_INCLUDE,
   mapPaymentRefundState,
@@ -59,7 +63,12 @@ export class ListPaymentRefundsService {
             branch: {
               select: {
                 restaurant: { select: { timezone: true } },
-                settings: { select: { businessDayStartHour: true } },
+                settings: {
+                  select: {
+                    businessDayStartHour: true,
+                    cashierRefundLimit: true,
+                  },
+                },
               },
             },
           },
@@ -86,7 +95,11 @@ export class ListPaymentRefundsService {
       });
     }
 
-    const [settings, refunds] = await Promise.all([
+    const cashierLimit = isAdmin
+      ? null
+      : (payment.bill.branch.settings?.cashierRefundLimit ?? null);
+    const dayWindow = refundBusinessDayWindow(new Date(), timeZone, startHour);
+    const [settings, refunds, dayTotal] = await Promise.all([
       this.prisma.branchSettings.findUnique({ where: { branchId } }),
       this.prisma.refund.findMany({
         where: {
@@ -98,6 +111,14 @@ export class ListPaymentRefundsService {
         include: REFUND_INCLUDE,
         orderBy: [{ createdAt: 'asc' }],
       }),
+      canRefund && cashierLimit !== null
+        ? cashierRefundDayTotal(
+            this.prisma,
+            context.staffUserId,
+            branchId,
+            dayWindow,
+          )
+        : null,
     ]);
 
     const state = mapPaymentRefundState(payment);
@@ -128,6 +149,17 @@ export class ListPaymentRefundsService {
         cashierRefundLimit: settings?.cashierRefundLimit?.toString() ?? null,
         refundTipDefault: settings?.refundTipDefault ?? false,
       },
+      dailyLimit:
+        dayTotal && cashierLimit !== null
+          ? {
+              limit: cashierLimit.toString(),
+              used: dayTotal.toString(),
+              remaining: Prisma.Decimal.max(
+                cashierLimit.sub(dayTotal),
+                0,
+              ).toString(),
+            }
+          : null,
       eligibility: mode
         ? mode.allowed
           ? {

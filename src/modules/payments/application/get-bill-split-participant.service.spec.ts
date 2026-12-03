@@ -42,9 +42,13 @@ describe('GetBillSplitParticipantService', () => {
     billSplit: {
       bill: {
         status: BillStatus.PARTIALLY_PAID,
+        totalAmount: new Prisma.Decimal(35400),
         remainingAmount: new Prisma.Decimal(11800),
+        tableSession: { isCounter: false, table: { code: 'M01' } },
         branch: {
+          name: 'Providencia',
           restaurant: {
+            name: 'Bistro Sazono',
             currency: 'CLP',
             paymentAccounts,
           },
@@ -61,6 +65,11 @@ describe('GetBillSplitParticipantService', () => {
     status: BillSplitParticipantStatus.PENDING,
     currency: 'CLP',
     billStatus: BillStatus.PARTIALLY_PAID,
+    restaurantName: 'Bistro Sazono',
+    branchName: 'Providencia',
+    tableLabel: 'M01',
+    billTotal: '35400',
+    groupPaidAmount: '23600',
     payableAmount: '11800',
     outOfSync: false,
   };
@@ -81,6 +90,28 @@ describe('GetBillSplitParticipantService', () => {
     const result = await service.execute('participant-token-1');
 
     expect(result).toMatchObject({ payableAmount: '4000', outOfSync: true });
+  });
+
+  it('omits the table label for counter bills and never reports a negative group payment', async () => {
+    findUniqueMock.mockResolvedValue({
+      ...participant,
+      billSplit: {
+        bill: {
+          ...participant.billSplit.bill,
+          totalAmount: new Prisma.Decimal(1000),
+          remainingAmount: new Prisma.Decimal(1500),
+          tableSession: { isCounter: true, table: { code: 'MOSTRADOR' } },
+        },
+      },
+    });
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result).toMatchObject({
+      tableLabel: null,
+      billTotal: '1000',
+      groupPaidAmount: '0',
+    });
   });
 
   it('reports a cancelled participant with an unpaid share as not payable', async () => {

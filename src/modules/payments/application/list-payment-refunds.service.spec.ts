@@ -30,6 +30,10 @@ function build(
     paidAt: Date;
     staffUserId: string | null;
   }> = {},
+  options: {
+    limit?: Prisma.Decimal | null;
+    dayTotal?: Prisma.Decimal | null;
+  } = {},
 ) {
   const refundRow = {
     id: 'refund-1',
@@ -71,7 +75,16 @@ function build(
         staffUserId:
           payment.staffUserId === undefined ? 'staff-1' : payment.staffUserId,
         createdAt: new Date(),
-        bill: { branch: { restaurant: { timezone: 'America/Santiago' } } },
+        bill: {
+          branch: {
+            restaurant: { timezone: 'America/Santiago' },
+            settings: {
+              businessDayStartHour: 4,
+              cashierRefundLimit:
+                options.limit === undefined ? d(20000) : options.limit,
+            },
+          },
+        },
       }),
     },
     branchSettings: {
@@ -80,7 +93,12 @@ function build(
         refundTipDefault: true,
       }),
     },
-    refund: { findMany: jest.fn().mockResolvedValue([refundRow]) },
+    refund: {
+      findMany: jest.fn().mockResolvedValue([refundRow]),
+      aggregate: jest
+        .fn()
+        .mockResolvedValue({ _sum: { amount: options.dayTotal ?? null } }),
+    },
   };
   const ensureAccess = jest.fn().mockResolvedValue({
     staffUserId: 'staff-1',
@@ -140,6 +158,95 @@ describe('ListPaymentRefundsService', () => {
       netAmount: '2521',
       requestedBy: { name: 'Caro Cajera', role: 'CASHIER' },
     });
+  });
+
+  describe('dailyLimit', () => {
+    it('shows a cashier what the cashier limit still allows today', async () => {
+      const ctx = build([Role.CASHIER], {}, { dayTotal: d(12000) });
+
+      const result = await ctx.service.execute(
+        authUser,
+        'branch-1',
+        'payment-1',
+      );
+
+      expect(result.dailyLimit).toEqual({
+        limit: '20000',
+        used: '12000',
+        remaining: '8000',
+      });
+      expect(ctx.prisma.refund.aggregate).toHaveBeenCalledWith({
+        _sum: { amount: true },
+        where: expect.objectContaining({
+          branchId: 'branch-1',
+          status: RefundStatus.SUCCEEDED,
+          requestedByStaffUserId: 'staff-1',
+          approvedByStaffUserId: null,
+          completedAt: { gte: expect.any(Date), lt: expect.any(Date) },
+        }),
+      });
+    });
+
+    it('starts from the full limit when nothing was refunded today', async () => {
+      const ctx = build([Role.CASHIER]);
+
+      const result = await ctx.service.execute(
+        authUser,
+        'branch-1',
+        'payment-1',
+      );
+
+      expect(result.dailyLimit).toEqual({
+        limit: '20000',
+        used: '0',
+        remaining: '20000',
+      });
+    });
+
+    it('never reports a negative remainder', async () => {
+      const ctx = build([Role.CASHIER], {}, { dayTotal: d(25000) });
+
+      const result = await ctx.service.execute(
+        authUser,
+        'branch-1',
+        'payment-1',
+      );
+
+      expect(result.dailyLimit).toEqual({
+        limit: '20000',
+        used: '25000',
+        remaining: '0',
+      });
+    });
+
+    it('is null when the branch configured no cashier limit', async () => {
+      const ctx = build([Role.CASHIER], {}, { limit: null });
+
+      const result = await ctx.service.execute(
+        authUser,
+        'branch-1',
+        'payment-1',
+      );
+
+      expect(result.dailyLimit).toBeNull();
+      expect(ctx.prisma.refund.aggregate).not.toHaveBeenCalled();
+    });
+
+    it.each([[Role.ADMIN], [Role.SUPERVISOR]])(
+      'is null for %s, who are not bound by the cashier limit',
+      async (role) => {
+        const ctx = build([role]);
+
+        const result = await ctx.service.execute(
+          authUser,
+          'branch-1',
+          'payment-1',
+        );
+
+        expect(result.dailyLimit).toBeNull();
+        expect(ctx.prisma.refund.aggregate).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('never exposes provider raw data or the fingerprint', async () => {

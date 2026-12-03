@@ -103,6 +103,7 @@ export class RemoveMenuItemImageService {
       isAvailable: updated.isAvailable,
       sortOrder: updated.sortOrder,
       imageUrl: null,
+      dietaryTags: updated.dietaryTags,
       preparationStation: {
         preparationStationId: updated.preparationStation.id,
         name: updated.preparationStation.name,

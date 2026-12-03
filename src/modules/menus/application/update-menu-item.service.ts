@@ -132,6 +132,9 @@ export class UpdateMenuItemService {
         ...(dto.isAvailable !== undefined
           ? { isAvailable: dto.isAvailable }
           : {}),
+        ...(dto.dietaryTags !== undefined
+          ? { dietaryTags: dto.dietaryTags }
+          : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
       },
       include: {
@@ -161,6 +164,7 @@ export class UpdateMenuItemService {
       isAvailable: updated.isAvailable,
       sortOrder: updated.sortOrder,
       imageUrl: updated.media[0]?.url ?? null,
+      dietaryTags: updated.dietaryTags,
       preparationStation: {
         preparationStationId: updated.preparationStation.id,
         name: updated.preparationStation.name,

@@ -17,12 +17,7 @@ import { ApprovalPinService } from '../../../common/approval/approval-pin.servic
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import {
-  DEFAULT_BUSINESS_DAY_START_HOUR,
-  addDaysToDateKey,
-  businessDateKey,
-  zonedInstantAt,
-} from '../../../common/time/restaurant-time';
+import { DEFAULT_BUSINESS_DAY_START_HOUR } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import {
   computeRefundBreakdown,
@@ -35,6 +30,10 @@ import type {
   RefundResultResponseDto,
 } from '../presentation/http/dto/refunds.dto';
 import { computeLineRefundAmount } from '../domain/refund-items';
+import {
+  cashierRefundDayTotal,
+  refundBusinessDayWindow,
+} from './cashier-refund-day-total';
 import { enqueueCreditNoteForRefund } from '../../billing/application/create-pending-credit-note.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { findOpenCashSessionId } from './find-open-cash-session';
@@ -250,13 +249,7 @@ export class RefundPaymentService {
     let approvalInfo: { limit: string; requiredTotal: string } | null = null;
 
     const limit = isAdmin ? null : (settings?.cashierRefundLimit ?? null);
-    const todayKey = businessDateKey(now, timeZone, startHour);
-    const dayStart = zonedInstantAt(todayKey, startHour, timeZone);
-    const dayEnd = zonedInstantAt(
-      addDaysToDateKey(todayKey, 1),
-      startHour,
-      timeZone,
-    );
+    const dayWindow = refundBusinessDayWindow(now, timeZone, startHour);
 
     const needsApproval = async (
       cap: Prisma.Decimal,
@@ -283,12 +276,11 @@ export class RefundPaymentService {
     };
 
     if (limit !== null) {
-      const dayTotal = await this.cashierDayTotal(
+      const dayTotal = await cashierRefundDayTotal(
         this.prisma,
         context.staffUserId,
         branchId,
-        dayStart,
-        dayEnd,
+        dayWindow,
       );
       const requiredTotal = dayTotal.add(amount);
 
@@ -334,12 +326,11 @@ export class RefundPaymentService {
           await tx.$executeRaw(
             Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`refund-limit:${context.staffUserId}:${branchId}`}))`,
           );
-          const lockedDayTotal = await this.cashierDayTotal(
+          const lockedDayTotal = await cashierRefundDayTotal(
             tx,
             context.staffUserId,
             branchId,
-            dayStart,
-            dayEnd,
+            dayWindow,
           );
           const lockedRequiredTotal = lockedDayTotal.add(amount);
 
@@ -841,26 +832,5 @@ export class RefundPaymentService {
       billActiveOrders: activeOrders,
       idempotentReplay: true,
     };
-  }
-
-  private async cashierDayTotal(
-    client: Prisma.TransactionClient,
-    staffUserId: string,
-    branchId: string,
-    start: Date,
-    end: Date,
-  ): Promise<Prisma.Decimal> {
-    const result = await client.refund.aggregate({
-      _sum: { amount: true },
-      where: {
-        branchId,
-        status: RefundStatus.SUCCEEDED,
-        requestedByStaffUserId: staffUserId,
-        approvedByStaffUserId: null,
-        completedAt: { gte: start, lt: end },
-      },
-    });
-
-    return result._sum.amount ?? new Prisma.Decimal(0);
   }
 }
