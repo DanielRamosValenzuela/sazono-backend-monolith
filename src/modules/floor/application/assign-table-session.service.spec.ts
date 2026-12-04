@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import {
   BranchRoleStatus,
+  Prisma,
   Role,
   StaffUserStatus,
   TableSessionOpenedBySource,
@@ -63,6 +65,7 @@ describe('AssignTableSessionService', () => {
     openedAt: new Date('2026-07-21T12:00:00.000Z'),
     closeReason: null,
     closedAt: null,
+    assignedStaffUserId: null as string | null,
   };
 
   beforeEach(() => {
@@ -94,8 +97,52 @@ describe('AssignTableSessionService', () => {
       roles: [Role.WAITER],
     };
 
-    it('lets a waiter take it and records who lost it', async () => {
+    it('refuses a waiter taking a table that another active waiter attends', async () => {
       ensureAccessMock.mockResolvedValue(waiterContext);
+      staffUserBranchRoleFindFirstMock.mockResolvedValue({
+        staffUserId: 'staff-9',
+      });
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-9',
+      });
+
+      const error = await service
+        .execute(authUser, 'session-1', {})
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'TABLE_ASSIGNED_TO_OTHER_STAFF',
+        assignedStaffUserId: 'staff-9',
+      });
+      expect(updateSessionMock).not.toHaveBeenCalled();
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a cashier too, since only admins and supervisors reassign', async () => {
+      ensureAccessMock.mockResolvedValue({
+        ...waiterContext,
+        roles: [Role.CASHIER],
+      });
+      staffUserBranchRoleFindFirstMock.mockResolvedValue({
+        staffUserId: 'staff-9',
+      });
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-9',
+      });
+
+      await expect(
+        service.execute(authUser, 'session-1', {}),
+      ).rejects.toMatchObject({
+        response: { code: 'TABLE_ASSIGNED_TO_OTHER_STAFF' },
+      });
+    });
+
+    it('lets a waiter take a table whose holder is no longer an active floor member and records who lost it', async () => {
+      ensureAccessMock.mockResolvedValue(waiterContext);
+      staffUserBranchRoleFindFirstMock.mockResolvedValue(null);
       findUniqueSessionMock.mockResolvedValue({
         ...existingSession,
         assignedStaffUserId: 'staff-9',
@@ -119,6 +166,42 @@ describe('AssignTableSessionService', () => {
           after: { assignedStaffUserId: 'staff-1' },
         },
       );
+    });
+
+    it('lets a supervisor and an admin take the table explicitly', async () => {
+      findUniqueSessionMock.mockResolvedValue({
+        ...existingSession,
+        assignedStaffUserId: 'staff-9',
+      });
+
+      for (const role of [Role.SUPERVISOR, Role.ADMIN]) {
+        ensureAccessMock.mockResolvedValue({ ...waiterContext, roles: [role] });
+        await service.execute(authUser, 'session-1', {});
+      }
+
+      expect(staffUserBranchRoleFindFirstMock).not.toHaveBeenCalled();
+      expect(updateSessionMock).toHaveBeenCalledTimes(2);
+      expect(auditRecordMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers 409 when the assignment changed between the read and the write', async () => {
+      ensureAccessMock.mockResolvedValue(waiterContext);
+      updateSessionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('not found', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+
+      const error = await service
+        .execute(authUser, 'session-1', {})
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'TABLE_ASSIGNMENT_CHANGED',
+      });
+      expect(auditRecordMock).not.toHaveBeenCalled();
     });
 
     it('records nothing for an unassigned table or when re-taking your own', async () => {
@@ -173,7 +256,7 @@ describe('AssignTableSessionService', () => {
     const result = await service.execute(authUser, 'session-1', {});
 
     expect(updateSessionMock).toHaveBeenCalledWith({
-      where: { id: 'session-1' },
+      where: { id: 'session-1', assignedStaffUserId: null },
       data: { assignedStaffUserId: 'staff-1' },
     });
     expect(result.assignedStaffUserId).toBe('staff-1');
@@ -189,7 +272,9 @@ describe('AssignTableSessionService', () => {
 
     await expect(
       service.execute(authUser, 'session-1', { staffUserId: 'staff-2' }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toMatchObject({
+      response: { code: 'TABLE_ASSIGN_SELF_ONLY' },
+    });
     expect(updateSessionMock).not.toHaveBeenCalled();
   });
 
