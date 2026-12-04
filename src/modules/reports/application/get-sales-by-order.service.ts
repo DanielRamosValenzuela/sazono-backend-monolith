@@ -174,11 +174,14 @@ function emptyMethodSums(): Record<MethodKey, Prisma.Decimal> {
 
 function toMethodAmounts(
   sums: Record<MethodKey, Prisma.Decimal>,
+  sparse = false,
 ): MethodAmount[] {
-  return METHOD_KEYS.map((method) => ({
-    method,
-    amount: money(sums[method]),
-  }));
+  return METHOD_KEYS.filter((method) => !sparse || !sums[method].isZero()).map(
+    (method) => ({
+      method,
+      amount: money(sums[method]),
+    }),
+  );
 }
 
 function methodKeyOf(method: string | null): MethodKey {
@@ -291,7 +294,7 @@ export function buildSalesByOrderRow(
     net: money(total.sub(refunded)),
     ...vatStrings(total.sub(refunded)),
     refundStatus,
-    methods: toMethodAmounts(sums),
+    methods: toMethodAmounts(sums, true),
   };
 }
 
@@ -437,7 +440,9 @@ function salesRowToCsv(row: SalesByOrderRow, timeZone: string): CsvCell[] {
     Number(row.exemptAmount),
     Number(row.vatAmount),
     row.billNumber,
-    ...row.methods.map((entry) => Number(entry.amount)),
+    ...METHOD_KEYS.map((method) =>
+      Number(row.methods.find((entry) => entry.method === method)?.amount ?? 0),
+    ),
   ];
 }
 
