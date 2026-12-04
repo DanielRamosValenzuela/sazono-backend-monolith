@@ -896,4 +896,301 @@ describe('ConfirmRedirectPaymentService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('return info (failureCode and context)', () => {
+    const attemptBill = {
+      branch: {
+        name: 'Providencia',
+        restaurantId: 'restaurant-1',
+        restaurant: { name: 'Belifest', currency: 'CLP' },
+      },
+      tableSession: { isCounter: false, table: { code: 'M01' } },
+    };
+    const baseAttempt = {
+      id: 'attempt-9',
+      orderId: null,
+      billId: 'bill-1',
+      billSplitParticipantId: null,
+      amount: new Prisma.Decimal(11800),
+      tipAmount: new Prisma.Decimal(0),
+      provider: 'TRANSBANK',
+      providerReference: 'tbk-token-9',
+      status: PaymentAttemptStatus.PENDING,
+      failureReason: null,
+      bill: attemptBill,
+    };
+
+    function mockFailTransaction() {
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            order: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+            billSplitParticipant: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+    }
+
+    it('reports TIMEOUT with PAYMENT_TIMEOUT, no context and no queries when there are no tokens', async () => {
+      const result = await service.execute({});
+
+      expect(result).toEqual({
+        status: 'TIMEOUT',
+        payment: null,
+        failureReason:
+          'La sesion de pago expiro antes de que el cliente completara el pago.',
+        failureCode: 'PAYMENT_TIMEOUT',
+        context: null,
+      });
+      expect(attemptFindFirstMock).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+    });
+
+    it('reports an unknown token_ws as REJECTED with PAYMENT_NOT_FOUND and no context', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'unknown' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_NOT_FOUND');
+      expect(result.context).toBeNull();
+    });
+
+    it('reports an unknown TBK_TOKEN as ABORTED with PAYMENT_ABORTED and no context', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tbkToken: 'unknown' });
+
+      expect(result.status).toBe('ABORTED');
+      expect(result.failureCode).toBe('PAYMENT_ABORTED');
+      expect(result.context).toBeNull();
+    });
+
+    it('loads the bill context in the same statement as the attempt', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(attemptFindFirstMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relationLoadStrategy: 'join',
+          include: {
+            bill: {
+              select: {
+                branch: {
+                  select: {
+                    name: true,
+                    restaurantId: true,
+                    restaurant: { select: { name: true, currency: true } },
+                  },
+                },
+                tableSession: {
+                  select: {
+                    isCounter: true,
+                    table: { select: { code: true } },
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    it('reports ABORTED with the place of the bill when TBK_TOKEN matches an attempt', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      mockFailTransaction();
+
+      const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+      expect(result.status).toBe('ABORTED');
+      expect(result.failureCode).toBe('PAYMENT_ABORTED');
+      expect(result.context).toEqual({
+        kind: 'BILL',
+        restaurantName: 'Belifest',
+        branchName: 'Providencia',
+        tableLabel: 'M01',
+      });
+    });
+
+    it('returns a null tableLabel for the virtual counter table', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        bill: {
+          ...attemptBill,
+          tableSession: { isCounter: true, table: { code: 'MOSTRADOR' } },
+        },
+      });
+      mockFailTransaction();
+
+      const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+      expect(result.context?.tableLabel).toBeNull();
+    });
+
+    it.each([
+      ['ORDER', { orderId: 'order-9', billSplitParticipantId: null }],
+      ['SPLIT_PARTICIPANT', { orderId: null, billSplitParticipantId: 'p-1' }],
+      ['BILL', { orderId: null, billSplitParticipantId: null }],
+    ])(
+      'reports kind %s according to the attempt owner',
+      async (kind, owner) => {
+        attemptFindFirstMock.mockResolvedValue({ ...baseAttempt, ...owner });
+        mockFailTransaction();
+
+        const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+        expect(result.context?.kind).toBe(kind);
+      },
+    );
+
+    it('reports a provider rejection with an arbitrary reason as PAYMENT_REJECTED', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'REJECTED',
+        providerReference: 'tbk-token-9',
+        failureReason: 'Fondos insuficientes',
+      });
+      mockFailTransaction();
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureReason).toBe('Fondos insuficientes');
+      expect(result.failureCode).toBe('PAYMENT_REJECTED');
+      expect(result.context?.restaurantName).toBe('Belifest');
+    });
+
+    it('reports an approval without billId as PAYMENT_APPROVED_UNRECONCILED', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        billId: null,
+        bill: null,
+      });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_APPROVED_UNRECONCILED');
+      expect(result.context).toBeNull();
+    });
+
+    it('reports a missing adapter as GATEWAY_UNAVAILABLE', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      registryGetMock.mockReturnValue(undefined);
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('GATEWAY_UNAVAILABLE');
+    });
+
+    it('does not query the bill again on the approval path and adds the context to the APPROVED result', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        billSplitParticipantId: 'participant-1',
+      });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            billSplitParticipant: {
+              findUnique: jest.fn().mockResolvedValue({
+                id: 'participant-1',
+                billSplitId: 'split-1',
+                allocatedAmount: new Prisma.Decimal(11800),
+                paidAmount: new Prisma.Decimal(0),
+                status: BillSplitParticipantStatus.PENDING,
+              }),
+              update: jest.fn().mockResolvedValue({}),
+              findMany: jest
+                .fn()
+                .mockResolvedValue([
+                  { status: BillSplitParticipantStatus.PAID },
+                ]),
+            },
+            billSplit: { updateMany: jest.fn().mockResolvedValue({}) },
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            payment: {
+              create: jest.fn().mockResolvedValue({
+                id: 'payment-9',
+                billId: 'bill-1',
+                amount: new Prisma.Decimal(11800),
+                currency: 'CLP',
+                provider: 'TRANSBANK',
+                providerReference: 'tbk-token-9',
+                status: PaymentStatus.PAID,
+                paidAt: new Date('2026-07-27T12:00:00.000Z'),
+              }),
+            },
+            bill: {
+              findUniqueOrThrow: jest.fn().mockResolvedValue({
+                id: 'bill-1',
+                tableSessionId: 'session-1',
+                status: BillStatus.PARTIALLY_PAID,
+                subtotalAmount: new Prisma.Decimal(23600),
+                discountAmount: new Prisma.Decimal(0),
+                tipAmount: new Prisma.Decimal(0),
+                taxAmount: new Prisma.Decimal(0),
+                totalAmount: new Prisma.Decimal(23600),
+                remainingAmount: new Prisma.Decimal(11800),
+              }),
+              update: jest.fn().mockResolvedValue({}),
+            },
+            tableSession: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+            $executeRaw: jest.fn().mockResolvedValue(0),
+            orderItem: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(result.failureCode).toBeUndefined();
+      expect(result.context).toEqual({
+        kind: 'SPLIT_PARTICIPANT',
+        restaurantName: 'Belifest',
+        branchName: 'Providencia',
+        tableLabel: 'M01',
+      });
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+      expect(resolveAvailableMock).toHaveBeenCalledWith('restaurant-1');
+    });
+  });
 });
