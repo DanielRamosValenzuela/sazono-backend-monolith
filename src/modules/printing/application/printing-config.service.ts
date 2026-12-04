@@ -28,6 +28,10 @@ export class PrintingConfigService {
     return this.config.get<number>('PRINTING_WORKER_INTERVAL_MS') ?? 2000;
   }
 
+  get idleIntervalMs(): number {
+    return this.config.get<number>('PRINTING_IDLE_INTERVAL_MS') ?? 10000;
+  }
+
   get reconcileIntervalMs(): number {
     return this.config.get<number>('PRINTING_RECONCILE_INTERVAL_MS') ?? 60000;
   }
@@ -85,7 +89,7 @@ export class PrintingConfigService {
   }
 
   get devicePollFallbackMs(): number {
-    return this.config.get<number>('PRINTING_DEVICE_POLL_FALLBACK_MS') ?? 10000;
+    return this.config.get<number>('PRINTING_DEVICE_POLL_FALLBACK_MS') ?? 20000;
   }
 
   get wakePushEnabled(): boolean {

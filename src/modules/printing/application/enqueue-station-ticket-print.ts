@@ -12,6 +12,7 @@ import {
   type StationTicketSnapshot,
 } from '../domain/receipt-builder';
 import { formatModifierLines } from '../../orders/domain/modifier-lines';
+import { printActivity } from '../domain/print-activity';
 
 const logger = new Logger('PrintingHooks');
 
@@ -302,6 +303,7 @@ export async function enqueueStationTicketPrintsAfterCommit(
     await client.$transaction((tx) =>
       enqueueStationTicketPrintsUnsafe(tx, stationTicketIds),
     );
+    printActivity.emit('kick');
   } catch (error) {
     logger.warn(
       `Encolar comanda falló y se omitió sin afectar el pedido: ${

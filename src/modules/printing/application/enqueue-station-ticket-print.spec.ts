@@ -6,6 +6,7 @@ import {
   enqueueStationTicketPrintsAfterCommit,
   enqueueStationTicketPrintsUnsafe,
 } from './enqueue-station-ticket-print';
+import { printActivity } from '../domain/print-activity';
 import { voidStationTicketPrint } from './void-station-ticket-print';
 
 type Fake = Record<string, any>;
@@ -433,6 +434,44 @@ describe('enqueueStationTicketPrintsAfterCommit', () => {
       enqueueStationTicketPrintsAfterCommit(client as never, ['st-1']),
     ).resolves.toBeUndefined();
   });
+
+  describe('print activity signal', () => {
+    const seen = jest.fn();
+    let off: () => void;
+
+    beforeEach(() => {
+      seen.mockClear();
+      off = printActivity.on(seen);
+    });
+
+    afterEach(() => {
+      off();
+    });
+
+    it('emits one kick after the transaction succeeds', async () => {
+      const built = makeTx({ ticket: ticketRow(), printers: [printer('p-1')] });
+      const client = {
+        $transaction: jest.fn((cb: (tx: unknown) => Promise<unknown>) =>
+          cb(built.tx),
+        ),
+      };
+
+      await enqueueStationTicketPrintsAfterCommit(client as never, ['st-1']);
+
+      expect(seen.mock.calls).toEqual([['kick']]);
+    });
+
+    it('emits nothing when the transaction fails or there are no tickets', async () => {
+      const client = {
+        $transaction: jest.fn().mockRejectedValue(new Error('boom')),
+      };
+
+      await enqueueStationTicketPrintsAfterCommit(client as never, ['st-1']);
+      await enqueueStationTicketPrintsAfterCommit(client as never, []);
+
+      expect(seen).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('voidStationTicketPrint', () => {
@@ -496,6 +535,55 @@ describe('voidStationTicketPrint', () => {
     expect(created[0].kind).toBe('VOID');
     expect(created[0].document.banners).toContain('Motivo: Error de mesero');
     expect(created[0].document.banners).toContain('Anulado por: PEREZ, ANA');
+  });
+
+  describe('print activity signal', () => {
+    const seen = jest.fn();
+    let off: () => void;
+
+    beforeEach(() => {
+      seen.mockClear();
+      off = printActivity.on(seen);
+    });
+
+    afterEach(() => {
+      off();
+    });
+
+    it('emits hold and not kick when void slips are queued', async () => {
+      const { tx, fake } = makeTx({});
+
+      fake.printJob.findMany.mockResolvedValue([job('c', 'PRINTED')]);
+
+      await voidStationTicketPrint(
+        tx,
+        { stationTicketId: 'st-1' },
+        { reason: null, actorStaffUserId: null },
+      );
+
+      expect(seen.mock.calls).toEqual([['hold']]);
+    });
+
+    it('emits nothing when only pending jobs are cancelled or there are no jobs', async () => {
+      const onlyPending = makeTx({});
+
+      onlyPending.fake.printJob.findMany.mockResolvedValue([
+        job('a', 'PENDING'),
+      ]);
+
+      await voidStationTicketPrint(
+        onlyPending.tx,
+        { stationTicketId: 'st-1' },
+        { reason: null, actorStaffUserId: null },
+      );
+      await voidStationTicketPrint(
+        makeTx({}).tx,
+        { stationTicketId: 'st-1' },
+        { reason: null, actorStaffUserId: null },
+      );
+
+      expect(seen).not.toHaveBeenCalled();
+    });
   });
 
   it('reads the comanda jobs of all the cancelled orders in one query and opens no savepoint when there is none', async () => {

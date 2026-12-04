@@ -18,6 +18,10 @@ export class CardTerminalsConfigService {
     return this.config.get<number>('CARD_TERMINAL_WORKER_INTERVAL_MS') ?? 4000;
   }
 
+  get idleIntervalMs(): number {
+    return this.config.get<number>('CARD_TERMINAL_IDLE_INTERVAL_MS') ?? 20000;
+  }
+
   get chargeTimeoutMs(): number {
     return (
       (this.config.get<number>('CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS') ?? 120) *

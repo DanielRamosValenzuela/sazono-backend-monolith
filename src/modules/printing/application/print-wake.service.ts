@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrintJobStatus, PrinterTransport, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { PushNotificationService } from '../../notifications/application/push-notification.service';
+import { printActivity } from '../domain/print-activity';
 import { PrintingConfigService } from './printing-config.service';
 
 const DEVICE_TRANSPORTS: PrinterTransport[] = [
@@ -30,27 +31,38 @@ export class PrintWakeService {
   }
 
   notifyBranch(branchId: string): void {
-    this.emitter.emit(branchId);
-    void this.sendPush(branchId);
+    this.wakeBranch(branchId);
+    printActivity.emit('kick');
   }
 
   waitFor(
     branchId: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return new Promise((resolve) => {
-      const finish = () => {
+      const finish = (notified: boolean) => {
         clearTimeout(timer);
-        this.emitter.off(branchId, finish);
-        signal?.removeEventListener('abort', finish);
-        resolve();
+        this.emitter.off(branchId, onNotify);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(notified);
       };
-      const timer = setTimeout(finish, Math.max(timeoutMs, 0));
+      const onNotify = () => finish(true);
+      const onAbort = () => finish(false);
+      const timer = setTimeout(onAbort, Math.max(timeoutMs, 0));
 
-      this.emitter.once(branchId, finish);
-      signal?.addEventListener('abort', finish, { once: true });
+      this.emitter.once(branchId, onNotify);
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      if (signal?.aborted) {
+        onAbort();
+      }
     });
+  }
+
+  private wakeBranch(branchId: string): void {
+    this.emitter.emit(branchId);
+    void this.sendPush(branchId);
   }
 
   async scan(now = new Date()): Promise<number> {
@@ -81,7 +93,7 @@ export class PrintWakeService {
     }
 
     for (const branchId of branches) {
-      this.notifyBranch(branchId);
+      this.wakeBranch(branchId);
     }
 
     return branches.size;

@@ -54,7 +54,9 @@ Reglas: cabecera y numero en 2x2 solo si caben en `columns/2`; si no, tamano nor
 
 ## 6. Transportes del servidor y worker
 
-`PrintWorkerService.runOnce()` (cada `PRINTING_WORKER_INTERVAL_MS`, lote `PRINTING_WORKER_BATCH_SIZE`, apagado con `NODE_ENV=test` o `PRINTING_WORKER_ENABLED=false`):
+`PrintWorkerService.runOnce()` (lote `PRINTING_WORKER_BATCH_SIZE`, apagado con `NODE_ENV=test` o `PRINTING_WORKER_ENABLED=false`):
+
+El ritmo lo marca `PrintingScheduler` con un bucle adaptativo (`src/common/scheduling/adaptive-loop.ts`). En reposo consulta cada `PRINTING_IDLE_INTERVAL_MS` (10 s); si el ciclo encontro trabajo, o hubo actividad de impresion en los ultimos 60 s (comanda nueva, reimpresion, reintento, prueba o anulacion con boleta de anulacion), pasa al ritmo ocupado `PRINTING_WORKER_INTERVAL_MS` (2 s) y vuelve al reposo cuando termina esa ventana. La actividad se emite en memoria (`printActivity`): `kick` adelanta el siguiente ciclo a unos 25 ms (comanda encolada tras el commit, `PrintWakeService.notifyBranch`) y `hold` solo acerca el siguiente ciclo al ritmo ocupado (anulacion). Con varias instancias del backend la senal es local a cada instancia, asi que una comanda creada en otra instancia espera como maximo `PRINTING_IDLE_INTERVAL_MS`. Para restaurar el ritmo anterior fija `PRINTING_IDLE_INTERVAL_MS=2000` y `PRINTING_DEVICE_POLL_FALLBACK_MS=10000`.
 
 El worker reclama un lote pequeno (`PRINTING_WORKER_BATCH_SIZE`, 10), lo agrupa por impresora y procesa hasta 4 impresoras en paralelo; los trabajos de una misma impresora van en serie. Antes de cada envio renueva el lease (30 s), asi una impresora TCP caida (3 s de timeout por trabajo) no retrasa a las demas ni deja vencer los leases del resto del lote.
 
@@ -71,7 +73,8 @@ El worker reclama un lote pequeno (`PRINTING_WORKER_BATCH_SIZE`, 10), lo agrupa 
 | Variable | Default |
 |---|---|
 | `PRINTING_WORKER_ENABLED` | true |
-| `PRINTING_WORKER_INTERVAL_MS` | 2000 |
+| `PRINTING_WORKER_INTERVAL_MS` | 2000 (ritmo ocupado) |
+| `PRINTING_IDLE_INTERVAL_MS` | 10000 (1000-60000; ritmo en reposo del worker y del detector de comandas) |
 | `PRINTING_RECONCILE_INTERVAL_MS` | 60000 |
 | `PRINTING_WORKER_BATCH_SIZE` | 10 |
 | `PRINTING_MAX_ATTEMPTS` | 6 |
@@ -269,7 +272,7 @@ Comportamiento del cliente web y Android (sazono-ui):
 - Al menos una vez, no exactamente una: si un dispositivo imprime y muere antes del `ack`, otro puede reimprimir. El primer `ack` gana; uno tardio devuelve `DUPLICATE` y suma `duplicateAcks`. Un `ack` tardio sobre un trabajo que el lease devolvio a `PENDING` se acepta.
 - `fail` solo lo acepta el dispositivo que tiene el reclamo; `retryable=false` o intentos agotados dejan el trabajo en `FAILED` (alerta a ADMIN y SUPERVISOR) y se recupera con `POST /jobs/:id/retry` o reimprimiendo.
 - Si el `StationTicket` ya esta `READY` o `CANCELLED` al reclamar, la comanda original no se entrega (`CANCELLED`, `TICKET_NOT_PENDING`); las reimpresiones, los reintentos manuales y las hojas `VOID` y `TEST` siempre se entregan.
-- Long-poll: espera hasta `wait` segundos. Reclama una vez al entrar y vuelve a reclamar solo cuando llega la senal en memoria de la sucursal (la senal se emite al detectar trabajos nuevos, al reimprimir, reintentar o imprimir una prueba) o, como respaldo, cada `PRINTING_DEVICE_POLL_FALLBACK_MS` (10 s). La suscripcion a la senal se hace antes de cada reclamo, asi que un aviso que llega durante el reclamo no se pierde. Si el cliente corta la conexion la espera termina y se libera el oyente; si la corta justo despues de reclamar, los trabajos se liberan (`release`) en vez de esperar al vencimiento del lease. Con varias instancias del backend el scheduler de cada una detecta los trabajos (cada 2 s) y despierta a sus propios dispositivos. Una comanda nueva llega al dispositivo en unos 2 s (intervalo del scheduler), igual que antes, con unas 3 consultas por ciclo de 25 s en vez de 16.
+- Long-poll: espera hasta `wait` segundos. Reclama una vez al entrar y vuelve a reclamar solo cuando llega la senal en memoria de la sucursal (la senal se emite al detectar trabajos nuevos, al reimprimir, reintentar o imprimir una prueba) o, como respaldo, cada `PRINTING_DEVICE_POLL_FALLBACK_MS` (20 s). Si la espera termina por plazo (`wait`) sin senal no se hace un reclamo final: responde la lista vacia y el dispositivo vuelve a pedir. La suscripcion a la senal se hace antes de cada reclamo, asi que un aviso que llega durante el reclamo no se pierde. Si el cliente corta la conexion la espera termina y se libera el oyente; si la corta justo despues de reclamar, los trabajos se liberan (`release`) en vez de esperar al vencimiento del lease. Con varias instancias del backend el scheduler de cada una detecta los trabajos y despierta a sus propios dispositivos. En la instancia que crea la comanda llega al dispositivo en unos 25 ms tras el commit; en otra instancia tarda como maximo `PRINTING_IDLE_INTERVAL_MS` en reposo (2 s si hay actividad reciente en esa instancia). La autenticacion del dispositivo resuelve token y sucursal en una sola consulta (`relationLoadStrategy: 'join'`).
 - Worker del servidor: el reclamo de impresoras SIMULATED/TCP solo corre cuando existe alguna impresora activa de esos transportes (consulta cacheada 15 s por instancia); sin ellas el scheduler solo hace el escaneo de despertar. Una impresora SIMULATED recien creada se atiende en 17 s como maximo.
 - Despertar por FCM: el scheduler detecta trabajos nuevos (o reintentos que vencen) de impresoras de dispositivo y envia un mensaje de datos de alta prioridad, sin `notification`, a los tokens FCM de los usuarios KITCHEN y BAR de la sucursal (maximo uno cada 3 s por sucursal). No toca los canales ni sonidos de los avisos visibles existentes (`sazono_alerts`, `sazono_silent`). Si el push no llega, el long-poll lo encuentra igual.
 
@@ -283,7 +286,7 @@ Comportamiento del cliente web y Android (sazono-ui):
 |---|---|---|
 | `PRINTING_PAIRING_TTL_MINUTES` | 10 (1-60) | Vigencia del codigo de emparejamiento |
 | `PRINTING_LONGPOLL_MAX_SECONDS` | 25 (1-55) | Espera maxima de `GET /print/device/jobs/next` |
-| `PRINTING_DEVICE_POLL_FALLBACK_MS` | 10000 (500-60000) | Reintento de respaldo del long-poll si no llega la senal |
+| `PRINTING_DEVICE_POLL_FALLBACK_MS` | 20000 (500-60000) | Reintento de respaldo del long-poll si no llega la senal (antes 10000) |
 | `PRINTING_WAKE_PUSH_ENABLED` | true | Push FCM de datos que despierta a los dispositivos |
 
 ## 12.1 Limitaciones conocidas
