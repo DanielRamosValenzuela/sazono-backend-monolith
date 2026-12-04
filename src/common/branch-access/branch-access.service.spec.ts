@@ -16,8 +16,9 @@ import {
 
 describe('BranchAccessService', () => {
   const findFirstMock = jest.fn();
+  const findManyMock = jest.fn();
   const prisma = {
-    staffUser: { findFirst: findFirstMock },
+    staffUser: { findFirst: findFirstMock, findMany: findManyMock },
   } as unknown as PrismaService;
 
   const authUser = {
@@ -149,6 +150,25 @@ describe('BranchAccessService', () => {
     findFirstMock.mockResolvedValue(null);
     await service.invalidateStaff('staff-1');
 
+    await expect(
+      service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('drops the cached access of every staff member of the restaurant with invalidateRestaurant', async () => {
+    findFirstMock.mockResolvedValueOnce(
+      staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+    );
+    await service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
+
+    findManyMock.mockResolvedValue([{ id: 'staff-1' }, { id: 'staff-2' }]);
+    findFirstMock.mockResolvedValue(null);
+    await service.invalidateRestaurant('restaurant-1');
+
+    expect(findManyMock).toHaveBeenCalledWith({
+      where: { restaurantId: 'restaurant-1' },
+      select: { id: true },
+    });
     await expect(
       service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
     ).rejects.toBeInstanceOf(ForbiddenException);

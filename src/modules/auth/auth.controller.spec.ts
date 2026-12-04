@@ -7,7 +7,7 @@ import { AuthController } from './auth.controller';
 describe('AuthController throttling', () => {
   it.each([
     ['login', 10],
-    ['refresh', 10],
+    ['refresh', 30],
     ['loginWithPin', 10],
     ['changePassword', 5],
     ['setPin', 5],

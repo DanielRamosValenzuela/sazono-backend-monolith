@@ -198,7 +198,7 @@ export class CreateBranchService {
       return createdBranch;
     });
 
-    await this.branchAccessService.invalidateStaff(staffUser.id);
+    await this.branchAccessService.invalidateRestaurant(staffUser.restaurantId);
 
     return {
       branchId: branch.id,

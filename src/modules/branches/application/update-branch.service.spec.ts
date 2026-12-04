@@ -59,15 +59,11 @@ describe('UpdateBranchService', () => {
     [TransactionCallback]
   >();
   const getStaffContextMock = jest.fn<Promise<StaffContext>, [JwtPayload]>();
-  const staffUserFindManyMock = jest.fn<Promise<{ id: string }[]>, [unknown]>();
-  const invalidateStaffMock = jest.fn<Promise<void>, [string]>();
+  const invalidateRestaurantMock = jest.fn<Promise<void>, [string]>();
 
   const prisma = {
     branch: {
       findFirst: branchFindFirstMock,
-    },
-    staffUser: {
-      findMany: staffUserFindManyMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -75,7 +71,7 @@ describe('UpdateBranchService', () => {
     Object.create(BranchAccessService.prototype) as BranchAccessService,
     {
       getStaffContext: getStaffContextMock,
-      invalidateStaff: invalidateStaffMock,
+      invalidateRestaurant: invalidateRestaurantMock,
     },
   );
 
@@ -120,8 +116,7 @@ describe('UpdateBranchService', () => {
     tipReadOneMock.mockResolvedValue(null);
     tipEnsureWritableMock.mockResolvedValue(undefined);
     tipWriteMock.mockResolvedValue(undefined);
-    staffUserFindManyMock.mockResolvedValue([]);
-    invalidateStaffMock.mockResolvedValue(undefined);
+    invalidateRestaurantMock.mockResolvedValue(undefined);
     service = new UpdateBranchService(
       prisma,
       branchAccessService,
@@ -265,13 +260,9 @@ describe('UpdateBranchService', () => {
     });
   });
 
-  it('drops the cached access of every staff member when the branch status changes', async () => {
+  it('drops the cached access of the restaurant staff when the branch status changes', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
     branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
-    staffUserFindManyMock.mockResolvedValue([
-      { id: 'staff-1' },
-      { id: 'staff-2' },
-    ]);
     const branchResult = {
       id: 'branch-1',
       restaurantId: 'restaurant-1',
@@ -294,13 +285,8 @@ describe('UpdateBranchService', () => {
       status: BranchStatus.INACTIVE,
     });
 
-    expect(staffUserFindManyMock).toHaveBeenCalledWith({
-      where: { restaurantId: 'restaurant-1' },
-      select: { id: true },
-    });
-    expect(invalidateStaffMock).toHaveBeenCalledTimes(2);
-    expect(invalidateStaffMock).toHaveBeenCalledWith('staff-1');
-    expect(invalidateStaffMock).toHaveBeenCalledWith('staff-2');
+    expect(invalidateRestaurantMock).toHaveBeenCalledTimes(1);
+    expect(invalidateRestaurantMock).toHaveBeenCalledWith('restaurant-1');
   });
 
   it('keeps the cached access when only the name changes', async () => {
@@ -325,8 +311,7 @@ describe('UpdateBranchService', () => {
 
     await service.execute(authUser, 'branch-1', { name: 'Nueva' });
 
-    expect(staffUserFindManyMock).not.toHaveBeenCalled();
-    expect(invalidateStaffMock).not.toHaveBeenCalled();
+    expect(invalidateRestaurantMock).not.toHaveBeenCalled();
   });
 
   it('only upserts settings when no branch fields are sent', async () => {
