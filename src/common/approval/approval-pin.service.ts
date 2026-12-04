@@ -7,6 +7,15 @@ import { PrismaService } from '../prisma/prisma.service';
 const APPROVAL_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const APPROVAL_FAILURE_LIMIT = 5;
 
+function secondsUntilWindowEnds(oldestCounted: Date, now: number): number {
+  return Math.max(
+    1,
+    Math.ceil(
+      (oldestCounted.getTime() + APPROVAL_FAILURE_WINDOW_MS - now) / 1000,
+    ),
+  );
+}
+
 export type ApprovalRequestMeta = {
   ip: string | null;
   userAgent: string | null;
@@ -101,15 +110,7 @@ export class ApprovalPinService {
       throw new ForbiddenException({
         message: options.blockedMessage,
         code: `${options.codePrefix}_APPROVAL_BLOCKED`,
-        retryAfterSeconds: Math.max(
-          1,
-          Math.ceil(
-            (oldestCounted.createdAt.getTime() +
-              APPROVAL_FAILURE_WINDOW_MS -
-              now) /
-              1000,
-          ),
-        ),
+        retryAfterSeconds: secondsUntilWindowEnds(oldestCounted.createdAt, now),
       });
     }
 
@@ -125,28 +126,27 @@ export class ApprovalPinService {
       });
     }
 
-    const result = await this.authService.verifyStaffPin(
+    const verification = await this.authService.verifyStaffPin(
       approverRole.staffUser,
       approverPin,
       'APPROVAL',
     );
 
-    if (result === 'OK') {
+    if (verification.outcome === 'OK') {
       return approverRole.staffUser.id;
     }
 
-    if (result === 'LOCKED') {
-      const lockedUntil = approverRole.staffUser.approvalPinLockedUntil;
+    if (verification.outcome === 'LOCKED') {
       throw new ForbiddenException({
         message:
           'PIN bloqueado temporalmente por demasiados intentos fallidos.',
         code: `${options.codePrefix}_PIN_LOCKED`,
-        ...(lockedUntil && lockedUntil.getTime() > now
-          ? {
-              retryAfterSeconds: Math.ceil(
-                (lockedUntil.getTime() - now) / 1000,
-              ),
-            }
+        attemptsRemaining: 0,
+        ...(verification.retryAfterSeconds === undefined
+          ? {}
+          : { retryAfterSeconds: verification.retryAfterSeconds }),
+        ...(verification.lockedUntil
+          ? { lockedUntil: verification.lockedUntil.toISOString() }
           : {}),
       });
     }
@@ -159,14 +159,35 @@ export class ApprovalPinService {
       action: options.failureAction,
       entityType: 'StaffUser',
       entityId: approverRole.staffUser.id,
-      after: { ...options.entityContext, reason: result },
+      after: { ...options.entityContext, reason: verification.outcome },
       ip: requestMeta.ip,
       userAgent: requestMeta.userAgent,
     });
 
+    const failuresInWindow = recentFailures.length + 1;
+    const attemptsRemaining = Math.max(
+      0,
+      Math.min(
+        APPROVAL_FAILURE_LIMIT - failuresInWindow,
+        verification.attemptsRemaining ?? APPROVAL_FAILURE_LIMIT,
+      ),
+    );
+    const requesterBlocked = failuresInWindow >= APPROVAL_FAILURE_LIMIT;
+    const retryAfterSeconds =
+      attemptsRemaining > 0
+        ? undefined
+        : requesterBlocked
+          ? secondsUntilWindowEnds(
+              recentFailures[recentFailures.length - 1].createdAt,
+              now,
+            )
+          : verification.retryAfterSeconds;
+
     throw new ForbiddenException({
-      message: 'PIN invalido.',
+      message: 'PIN inválido.',
       code: `${options.codePrefix}_PIN_INVALID`,
+      attemptsRemaining,
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
     });
   }
 }

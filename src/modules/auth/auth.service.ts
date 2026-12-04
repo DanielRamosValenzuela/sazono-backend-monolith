@@ -99,6 +99,17 @@ const PIN_MAX_FAILED_ATTEMPTS = 5;
 const PIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 export const APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS = 20;
 
+export type PinOutcome = 'OK' | 'INVALID' | 'LOCKED';
+
+export type PinVerification = {
+  outcome: PinOutcome;
+  attemptsRemaining?: number;
+  lockedUntil?: Date;
+  retryAfterSeconds?: number;
+};
+
+type PinReservation = { attempts: number; lockedUntil: Date | null };
+
 function pinLockRetryAfterSeconds(lockedUntil: Date | null): number {
   const remainingMs = lockedUntil
     ? lockedUntil.getTime() - Date.now()
@@ -373,23 +384,31 @@ export class AuthService {
 
     const pinResult = await this.verifyStaffPin(staffUser, dto.pin, 'LOGIN');
 
-    if (pinResult === 'LOCKED') {
+    if (pinResult.outcome === 'LOCKED' || pinResult.lockedUntil) {
       throw new UnauthorizedException({
         statusCode: 401,
         code: 'PIN_LOCKED',
         error: 'Unauthorized',
         message:
           'PIN bloqueado temporalmente por demasiados intentos fallidos. Inténtalo más tarde o entra con tu contraseña.',
-        retryAfterSeconds: pinLockRetryAfterSeconds(staffUser.pinLockedUntil),
+        attemptsRemaining: 0,
+        retryAfterSeconds:
+          pinResult.retryAfterSeconds ?? pinLockRetryAfterSeconds(null),
+        ...(pinResult.lockedUntil
+          ? { lockedUntil: pinResult.lockedUntil.toISOString() }
+          : {}),
       });
     }
 
-    if (pinResult === 'INVALID') {
+    if (pinResult.outcome === 'INVALID') {
       throw new UnauthorizedException({
         statusCode: 401,
         code: 'PIN_INVALID',
         error: 'Unauthorized',
         message: 'PIN inválido.',
+        ...(pinResult.attemptsRemaining === undefined
+          ? {}
+          : { attemptsRemaining: pinResult.attemptsRemaining }),
       });
     }
 
@@ -440,9 +459,9 @@ export class AuthService {
     staffUser: StaffPinSubject,
     pin: string,
     scope: PinScope,
-  ): Promise<'OK' | 'INVALID' | 'LOCKED'> {
+  ): Promise<PinVerification> {
     if (!staffUser.pinHash) {
-      return 'INVALID';
+      return { outcome: 'INVALID' };
     }
 
     const lockedUntil =
@@ -451,17 +470,45 @@ export class AuthService {
         : staffUser.approvalPinLockedUntil;
 
     if (lockedUntil && lockedUntil > new Date()) {
-      return 'LOCKED';
+      return {
+        outcome: 'LOCKED',
+        lockedUntil,
+        retryAfterSeconds: pinLockRetryAfterSeconds(lockedUntil),
+      };
     }
 
-    if (!(await this.reservePinAttempt(staffUser.id, scope))) {
-      return 'LOCKED';
+    const reservation = await this.reservePinAttempt(staffUser.id, scope);
+
+    if (!reservation) {
+      return {
+        outcome: 'LOCKED',
+        retryAfterSeconds: pinLockRetryAfterSeconds(null),
+      };
     }
 
     const isValidPin = await bcrypt.compare(pin, staffUser.pinHash);
 
     if (!isValidPin) {
-      return 'INVALID';
+      const tripped =
+        reservation.lockedUntil && reservation.lockedUntil > new Date()
+          ? reservation.lockedUntil
+          : null;
+      const maxAttempts =
+        scope === 'LOGIN'
+          ? PIN_MAX_FAILED_ATTEMPTS
+          : APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS;
+
+      return tripped
+        ? {
+            outcome: 'INVALID',
+            attemptsRemaining: 0,
+            lockedUntil: tripped,
+            retryAfterSeconds: pinLockRetryAfterSeconds(tripped),
+          }
+        : {
+            outcome: 'INVALID',
+            attemptsRemaining: Math.max(0, maxAttempts - reservation.attempts),
+          };
     }
 
     await this.prisma.staffUser.update({
@@ -472,13 +519,13 @@ export class AuthService {
           : { approvalPinFailedAttempts: 0, approvalPinLockedUntil: null },
     });
 
-    return 'OK';
+    return { outcome: 'OK' };
   }
 
   private async reservePinAttempt(
     staffUserId: string,
     scope: PinScope,
-  ): Promise<boolean> {
+  ): Promise<PinReservation | null> {
     const attempts = Prisma.raw(
       scope === 'LOGIN'
         ? 'pin_failed_attempts'
@@ -493,16 +540,21 @@ export class AuthService {
         ? PIN_MAX_FAILED_ATTEMPTS
         : APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS;
 
-    const reserved = await this.prisma.$executeRaw(Prisma.sql`
+    const rows = await this.prisma.$queryRaw<
+      { attempts: number; locked_until: Date | null }[]
+    >(Prisma.sql`
       UPDATE staff_users SET
         ${attempts} = CASE WHEN ${attempts} + 1 >= ${maxAttempts}::int THEN 0 ELSE ${attempts} + 1 END,
         ${lockedUntil} = CASE WHEN ${attempts} + 1 >= ${maxAttempts}::int THEN now() + (${PIN_LOCKOUT_DURATION_MS}::int * interval '1 millisecond') ELSE ${lockedUntil} END,
         updated_at = now()
       WHERE id = ${staffUserId}::uuid
         AND (${lockedUntil} IS NULL OR ${lockedUntil} <= now())
+      RETURNING ${attempts} AS attempts, ${lockedUntil} AS locked_until
     `);
 
-    return reserved > 0;
+    return rows.length > 0
+      ? { attempts: rows[0].attempts, lockedUntil: rows[0].locked_until }
+      : null;
   }
 
   private async verifyCurrentPassword(
