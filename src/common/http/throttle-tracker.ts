@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 
+import { JwtService } from '@nestjs/jwt';
+
 type TrackedRequest = {
   ip?: string;
   headers?: Record<string, string | string[] | undefined>;
 };
 
 const DEVICE_AUTHORIZATION = /^Device\s+(\S{20,200})$/;
+const BEARER_AUTHORIZATION = /^Bearer\s+(\S{20,4096})$/i;
 const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
 const IPV6_GROUPS = 8;
 const IPV6_PREFIX_GROUPS = 4;
@@ -51,4 +54,40 @@ export function throttleTracker(req: TrackedRequest): string {
   }
 
   return req.ip ? ipBucket(req.ip) : 'unknown';
+}
+
+function verifiedProfileId(
+  jwtService: JwtService,
+  authorization: string | string[] | undefined,
+): string | undefined {
+  const token =
+    typeof authorization === 'string'
+      ? BEARER_AUTHORIZATION.exec(authorization.trim())?.[1]
+      : undefined;
+
+  if (!token) {
+    return undefined;
+  }
+
+  try {
+    const payload = jwtService.verify<{ profileId?: unknown; type?: unknown }>(
+      token,
+    );
+
+    return typeof payload.profileId === 'string' && payload.type === undefined
+      ? payload.profileId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createThrottleTracker(accessTokenSecret: string) {
+  const jwtService = new JwtService({ secret: accessTokenSecret });
+
+  return (req: TrackedRequest): string => {
+    const profileId = verifiedProfileId(jwtService, req.headers?.authorization);
+
+    return profileId ? `user:${profileId}` : throttleTracker(req);
+  };
 }

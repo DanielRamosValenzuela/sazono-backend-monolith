@@ -1,15 +1,15 @@
 import 'dotenv/config';
 
-import type { Server } from 'node:http';
-
 import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { API_V1_PREFIX } from './common/http/api-version';
 import { forwardedClientIpMiddleware } from './common/http/forwarded-client-ip';
+import { invalidJsonErrorHandler } from './common/http/invalid-json';
 import {
   gzipJsonResponses,
   noStoreResponses,
@@ -23,7 +23,7 @@ const KEEP_ALIVE_TIMEOUT_MS = 65_000;
 async function bootstrap() {
   startTelemetry();
 
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bufferLogs: true,
   });
 
@@ -76,6 +76,8 @@ async function bootstrap() {
 
   app.use(gzipJsonResponses);
   app.use(`/${apiPrefix}/${API_V1_PREFIX}/reports`, noStoreResponses);
+  app.useBodyParser('json');
+  app.use(invalidJsonErrorHandler);
 
   app.setGlobalPrefix(apiPrefix, {
     exclude: [{ path: '', method: RequestMethod.GET }],
@@ -113,7 +115,7 @@ async function bootstrap() {
 
   await app.listen(port);
 
-  const httpServer = app.getHttpServer() as Server;
+  const httpServer = app.getHttpServer();
   httpServer.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
   httpServer.headersTimeout = KEEP_ALIVE_TIMEOUT_MS + 1000;
 

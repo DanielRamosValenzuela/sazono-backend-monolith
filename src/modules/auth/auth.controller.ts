@@ -30,6 +30,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Renueva el access token a partir de un refresh token valido.',
   })

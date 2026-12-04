@@ -1,5 +1,5 @@
 import type { ArgumentsHost } from '@nestjs/common';
-import { ConflictException, Logger } from '@nestjs/common';
+import { ConflictException, HttpException, Logger } from '@nestjs/common';
 import type { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { AllExceptionsFilter } from './all-exceptions.filter';
@@ -73,6 +73,29 @@ describe('AllExceptionsFilter', () => {
     expect(status).toBe(500);
     expect(body).toMatchObject({ code: 'INTERNAL_ERROR', requestId: 'req-1' });
     expect(JSON.stringify(body)).not.toContain('password');
+  });
+
+  it('sets Retry-After from the retryAfterSeconds of a locked login', () => {
+    const { adapter, host, filter } = setup();
+
+    filter.catch(
+      new HttpException(
+        { code: 'LOGIN_LOCKED', message: 'Bloqueado.', retryAfterSeconds: 840 },
+        429,
+      ),
+      host,
+    );
+
+    expect(adapter.setHeader).toHaveBeenCalledWith(
+      expect.anything(),
+      'Retry-After',
+      '840',
+    );
+    expect(adapter.reply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: 'LOGIN_LOCKED', retryAfterSeconds: 840 }),
+      429,
+    );
   });
 
   it('sets Retry-After for pool saturation', () => {

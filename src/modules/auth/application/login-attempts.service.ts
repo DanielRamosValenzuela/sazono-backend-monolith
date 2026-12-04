@@ -6,6 +6,8 @@ export const LOGIN_MAX_FAILED_ATTEMPTS = 5;
 export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 export const LOGIN_LOCKED_CODE = 'LOGIN_LOCKED';
 
+type LoginFailures = { attempts: number; lockedUntil: number };
+
 const loginAttemptsKey = (email: string) =>
   `login-fail:${email.trim().toLowerCase()}`;
 
@@ -15,32 +17,45 @@ export class LoginAttemptsService {
 
   async reserve(email: string): Promise<void> {
     const key = loginAttemptsKey(email);
-    const attempts = (await this.cache.get<number>(key)) ?? 0;
+    const failures = await this.cache.get<LoginFailures>(key);
+    const attempts = failures?.attempts ?? 0;
 
-    if (attempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
+    if (failures && attempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
       throw new HttpException(
         {
           message:
             'Demasiados intentos fallidos. Intenta de nuevo en unos minutos.',
           code: LOGIN_LOCKED_CODE,
+          retryAfterSeconds: Math.max(
+            1,
+            Math.ceil((failures.lockedUntil - Date.now()) / 1000),
+          ),
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    await this.cache.set(key, attempts + 1, LOGIN_LOCKOUT_MS);
+    await this.storeAttempts(key, attempts + 1);
   }
 
   async release(email: string): Promise<void> {
     const key = loginAttemptsKey(email);
-    const attempts = (await this.cache.get<number>(key)) ?? 0;
+    const attempts = (await this.cache.get<LoginFailures>(key))?.attempts ?? 0;
 
     if (attempts > 1) {
-      await this.cache.set(key, attempts - 1, LOGIN_LOCKOUT_MS);
+      await this.storeAttempts(key, attempts - 1);
       return;
     }
 
     await this.cache.delete(key);
+  }
+
+  private storeAttempts(key: string, attempts: number): Promise<void> {
+    return this.cache.set<LoginFailures>(
+      key,
+      { attempts, lockedUntil: Date.now() + LOGIN_LOCKOUT_MS },
+      LOGIN_LOCKOUT_MS,
+    );
   }
 
   clear(email: string): Promise<void> {

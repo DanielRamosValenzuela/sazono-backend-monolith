@@ -41,6 +41,28 @@ describe('LoginAttemptsService', () => {
     });
   });
 
+  it('tells how long the lock lasts through retryAfterSeconds', async () => {
+    await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+
+    const locked = (await service
+      .reserve('ana@resto.cl')
+      .catch((caught: unknown) => caught)) as HttpException;
+
+    expect(locked.getResponse()).toMatchObject({
+      retryAfterSeconds: LOGIN_LOCKOUT_MS / 1000,
+    });
+
+    jest.advanceTimersByTime(10 * 60 * 1000 + 500);
+
+    const later = (await service
+      .reserve('ana@resto.cl')
+      .catch((caught: unknown) => caught)) as HttpException;
+
+    expect(later.getResponse()).toMatchObject({
+      retryAfterSeconds: 5 * 60,
+    });
+  });
+
   it('counts accounts independently and ignores e-mail case and spaces', async () => {
     await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
 

@@ -11,6 +11,8 @@ export type ErrorResponse = {
   log?: 'warn' | 'error';
 };
 
+export const PAYLOAD_TOO_LARGE_CODE = 'PAYLOAD_TOO_LARGE';
+
 const STATUS_ERROR_CODES: Record<number, string> = {
   400: 'BAD_REQUEST',
   401: 'UNAUTHORIZED',
@@ -19,7 +21,7 @@ const STATUS_ERROR_CODES: Record<number, string> = {
   405: 'METHOD_NOT_ALLOWED',
   409: 'CONFLICT',
   410: 'GONE',
-  413: 'PAYLOAD_TOO_LARGE',
+  413: PAYLOAD_TOO_LARGE_CODE,
   415: 'UNSUPPORTED_MEDIA_TYPE',
   422: 'UNPROCESSABLE_ENTITY',
   429: 'RATE_LIMITED',
@@ -105,9 +107,18 @@ function fromHttpException(
       : status === BAD_REQUEST_STATUS && Array.isArray(base.message)
         ? 'VALIDATION_FAILED'
         : codeForStatus(status);
+  const bodyRetryAfterSeconds =
+    typeof base.retryAfterSeconds === 'number' &&
+    Number.isFinite(base.retryAfterSeconds) &&
+    base.retryAfterSeconds > 0
+      ? Math.ceil(base.retryAfterSeconds)
+      : undefined;
 
   return {
     status,
+    ...(bodyRetryAfterSeconds === undefined
+      ? {}
+      : { retryAfterSeconds: bodyRetryAfterSeconds }),
     body: {
       ...errorBody(status, code, exception.message),
       ...base,
@@ -253,7 +264,7 @@ export function buildErrorResponse(
       status,
       body: errorBody(
         status,
-        'PAYLOAD_TOO_LARGE',
+        PAYLOAD_TOO_LARGE_CODE,
         'El contenido enviado es demasiado grande.',
       ),
     };
