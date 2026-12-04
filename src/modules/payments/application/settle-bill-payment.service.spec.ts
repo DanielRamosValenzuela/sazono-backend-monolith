@@ -72,6 +72,8 @@ const CLEAR_GUARDS = {
   activeChargeStatus: null,
   paymentInReview: false,
   idempotentPaymentExists: false,
+  participant: null,
+  inFlightAttempt: false,
 };
 
 describe('SettleBillPaymentService', () => {
@@ -498,9 +500,9 @@ describe('SettleBillPaymentService', () => {
 
     it('reports an in-review attempt before an active terminal charge', async () => {
       jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
         activeChargeStatus: TerminalChargeStatus.SENT,
         paymentInReview: true,
-        idempotentPaymentExists: false,
       });
       buildTx();
 
@@ -744,14 +746,24 @@ describe('SettleBillPaymentService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a new charge while a Mercado Pago attempt for the same bill is still in review', async () => {
-      attemptFindFirstMock.mockResolvedValue({ id: 'attempt-0' });
+    it('asks the reservation to refuse a new charge while a Mercado Pago attempt for the same bill is in review', async () => {
+      jest.mocked(reservePaymentAttempt).mockRejectedValueOnce(
+        new ConflictException({
+          message: 'Tu pago anterior sigue en revision.',
+          code: 'PAYMENT_IN_REVIEW',
+        }),
+      );
 
       await expect(
         service.execute(PaymentChannel.QR_ONLINE, openBill, d(10000), d(0)),
-      ).rejects.toThrow(/en revision/);
+      ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_REVIEW' } });
 
+      expect(reservePaymentAttempt).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ checkPaymentInReview: true }),
+      );
       expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(attemptFindFirstMock).not.toHaveBeenCalled();
     });
 
     it('forwards the checkout payload to the charge service for QR_ONLINE', async () => {
@@ -900,7 +912,12 @@ describe('SettleBillPaymentService', () => {
       expect(readPaymentGuards).toHaveBeenCalledWith(
         expect.anything(),
         'bill-1',
-        { provider: 'MANUAL', providerReference: REFERENCE },
+        {
+          idempotentPayment: {
+            provider: 'MANUAL',
+            providerReference: REFERENCE,
+          },
+        },
       );
       expect(paymentFindUniqueMock).not.toHaveBeenCalled();
     });
@@ -930,6 +947,7 @@ describe('SettleBillPaymentService', () => {
 
     it('replays before the in-review and terminal charge guards', async () => {
       jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
         activeChargeStatus: TerminalChargeStatus.SENT,
         paymentInReview: true,
         idempotentPaymentExists: true,
@@ -1056,7 +1074,7 @@ describe('SettleBillPaymentService', () => {
       expect(readPaymentGuards).toHaveBeenCalledWith(
         expect.anything(),
         'bill-1',
-        null,
+        { idempotentPayment: undefined },
       );
     });
   });

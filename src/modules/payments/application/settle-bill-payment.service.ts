@@ -39,10 +39,7 @@ import {
   OFFLINE_PAYMENT_RECORDER,
   type OfflinePaymentRecorderPort,
 } from './ports/offline-payment-recorder.port';
-import {
-  assertNoPaymentInReview,
-  holdPendingCharge,
-} from './hold-pending-charge';
+import { holdPendingCharge } from './hold-pending-charge';
 import {
   describeFailure,
   mapPaymentTransactionError,
@@ -201,8 +198,6 @@ export class SettleBillPaymentService {
       return this.settleOffline(bill, amount, tipDelta, collector);
     }
 
-    await assertNoPaymentInReview(this.prisma, bill.id);
-
     const paidAmount = amount.add(tipDelta);
 
     const attempt = await reservePaymentAttempt(this.prisma, {
@@ -211,6 +206,7 @@ export class SettleBillPaymentService {
       tipAmount: tipDelta,
       provider: this.offlinePaymentRecorder.providerName,
       principalAmount: amount,
+      checkPaymentInReview: true,
     });
 
     let charge: ChargePaymentResult | undefined;
@@ -384,13 +380,11 @@ export class SettleBillPaymentService {
       const result = await this.prisma.$transaction(async (tx) => {
         const lockedBill = await lockAndReadBill(tx, bill.id);
 
-        const guards = await readPaymentGuards(
-          tx,
-          bill.id,
-          idempotencyLookup
+        const guards = await readPaymentGuards(tx, bill.id, {
+          idempotentPayment: idempotencyLookup
             ? { provider, providerReference: providerReference as string }
-            : null,
-        );
+            : undefined,
+        });
 
         if (idempotencyLookup && guards.idempotentPaymentExists) {
           const booked = await findIdempotentPayment(tx, idempotencyLookup);

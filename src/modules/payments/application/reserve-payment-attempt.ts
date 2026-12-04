@@ -7,9 +7,15 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
+import {
+  assertNoActiveCharge,
+  type GuardedParticipant,
+  type PaymentGuards,
+  readPaymentGuards,
+} from './read-payment-guards';
 import { mapPaymentTransactionError } from './release-failed-attempt';
+import { PAYMENT_IN_REVIEW_BODY } from './require-settled-charge';
 
 export const PAYMENT_DUPLICATE_WINDOW_MS = 30 * 1000;
 
@@ -26,6 +32,7 @@ export type ReservePaymentAttemptInput = {
   orderId?: string;
   principalAmount?: Prisma.Decimal;
   participant?: { id: string; paidAmount: Prisma.Decimal };
+  checkPaymentInReview?: boolean;
 };
 
 type BillBalance = {
@@ -44,13 +51,31 @@ export async function reservePaymentAttempt(
           ? await lockAndReadBill(tx, input.billId)
           : await lockOnly(tx, input.billId);
 
-      await assertNoActiveTerminalCharge(tx, input.billId);
+      const guards = await readPaymentGuards(tx, input.billId, {
+        participantId: input.participant?.id,
+        inFlight:
+          input.orderId || input.participant
+            ? {
+                orderId: input.orderId,
+                participantId: input.orderId
+                  ? undefined
+                  : input.participant?.id,
+                since: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS),
+              }
+            : undefined,
+      });
 
-      if (bill) {
-        await assertAmountFitsBill(tx, input, bill);
+      if (input.checkPaymentInReview && guards.paymentInReview) {
+        throw new ConflictException(PAYMENT_IN_REVIEW_BODY);
       }
 
-      await assertNoDuplicateInFlight(tx, input);
+      assertNoActiveCharge(guards);
+
+      if (bill) {
+        assertAmountFitsBill(input, bill, guards.participant);
+      }
+
+      assertNoDuplicateInFlight(guards);
 
       return tx.paymentAttempt.create({
         data: {
@@ -101,18 +126,13 @@ export function assertPrincipalFitsBill(
   }
 }
 
-async function assertAmountFitsBill(
-  tx: Prisma.TransactionClient,
+function assertAmountFitsBill(
   input: ReservePaymentAttemptInput,
   bill: BillBalance,
-): Promise<void> {
+  participant: GuardedParticipant | null,
+): void {
   if (input.participant) {
     assertBillAcceptsPayments(bill);
-
-    const participant = await tx.billSplitParticipant.findUnique({
-      where: { id: input.participant.id },
-      select: { status: true, allocatedAmount: true, paidAmount: true },
-    });
 
     if (
       !participant ||
@@ -143,27 +163,8 @@ async function assertAmountFitsBill(
   assertPrincipalFitsBill(bill, input.principalAmount as Prisma.Decimal);
 }
 
-async function assertNoDuplicateInFlight(
-  tx: Prisma.TransactionClient,
-  input: ReservePaymentAttemptInput,
-): Promise<void> {
-  if (!input.orderId && !input.participant) {
-    return;
-  }
-
-  const inFlight = await tx.paymentAttempt.findFirst({
-    where: {
-      status: PaymentAttemptStatus.PENDING,
-      providerReference: null,
-      createdAt: { gte: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS) },
-      ...(input.orderId
-        ? { orderId: input.orderId }
-        : { billSplitParticipantId: input.participant?.id }),
-    },
-    select: { id: true },
-  });
-
-  if (inFlight) {
+function assertNoDuplicateInFlight(guards: PaymentGuards): void {
+  if (guards.inFlightAttempt) {
     throw new ConflictException({
       message:
         'Ya hay un pago en curso para esta cuenta. Espera unos segundos antes de reintentar.',
