@@ -171,4 +171,21 @@ describe('GetBranchAttentionService', () => {
       items: [],
     });
   });
+
+  it('loadCached skips the access check, shares the cache and shares the in-flight load', async () => {
+    const [first, second] = await Promise.all([
+      service.loadCached('branch-9', 'restaurant-1'),
+      service.loadCached('branch-9', 'restaurant-1'),
+    ]);
+
+    await service.loadCached('branch-9', 'restaurant-1');
+
+    expect(first).toBe(second);
+    expect(ensureAccess).not.toHaveBeenCalled();
+    expect(printersOffline).toHaveBeenCalledTimes(1);
+    expect(paymentAccountErrors).toHaveBeenCalledWith(
+      'restaurant-1',
+      expect.any(Date),
+    );
+  });
 });

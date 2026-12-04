@@ -37,14 +37,19 @@ export class GetBranchAttentionService {
       [Role.ADMIN, Role.SUPERVISOR],
     );
 
-    const items = await cached(
+    return { items: await this.loadCached(branchId, context.restaurantId) };
+  }
+
+  loadCached(
+    branchId: string,
+    restaurantId: string,
+  ): Promise<AttentionItemDto[]> {
+    return cached(
       this.cache,
       attentionCacheKey(branchId),
       ATTENTION_CACHE_TTL_MS,
-      () => this.load(branchId, context.restaurantId),
+      () => this.load(branchId, restaurantId),
     );
-
-    return { items };
   }
 
   private async load(

@@ -55,6 +55,9 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `IMAGE_TYPE_UNSUPPORTED`        | 400    | subir imagen de item u opción de modificador cuyo contenido no es JPEG, PNG ni WEBP (se revisa la firma del archivo, no el nombre; GIF no se acepta) (doc 10)                           |                     |
 | `IMAGE_INVALID`                 | 400    | las mismas rutas con una imagen dañada o incompleta que `sharp` no puede decodificar (doc 10)                                                                                           |                     |
 | `IMAGE_DIMENSIONS_TOO_LARGE`    | 400    | las mismas rutas con una imagen de más de 40 millones de píxeles (doc 10)                                                                                                               |                     |
+| `CONSOLIDATED_ADMIN_REQUIRED`   | 403    | `GET /analytics/restaurant/summary` y `/status` sin rol ADMIN en ninguna sucursal activa (vista consolidada) | |
+| `CONSOLIDATED_BRANCH_FORBIDDEN` | 403    | las mismas rutas con `branchIds` de una sucursal donde no eres ADMIN, de otro restaurante o inexistente (misma respuesta para los tres casos) | |
+| `CONSOLIDATED_TOO_MANY_BRANCHES` | 400   | las mismas rutas con más de 20 sucursales pedidas o elegibles; campo extra `max` (20) | `max` |
 
 ## Reglas para errores nuevos
 
