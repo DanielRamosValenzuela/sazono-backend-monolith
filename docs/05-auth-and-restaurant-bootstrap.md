@@ -127,6 +127,8 @@ Este caso de uso hace lo siguiente:
 
 El `slug` y el `branchQuota` son editables despues via `PATCH /api/v1/restaurants/:id` (solo `platform_admin`).
 
+`PATCH /restaurants/:id` corre siempre dentro de una transacción: si cambia el `branchQuota` primero toma el candado `FOR NO KEY UPDATE` del restaurante (y comprueba el cupo), luego lee la fila (404 `El restaurante no existe.` si no está), actualiza y escribe `RESTAURANT_UPDATED` con `restaurantId` = el restaurante modificado, `branchId` nulo, `actorStaffUserId` nulo, `actorPlatformAdminId` = el operador (`authUser.profileId`) y `actorRole` nulo. `before`/`after` llevan solo las claves que cambiaron entre `name`, `legalName`, `taxId` (ya normalizado), `businessActivity`, `legalAddress`, `legalCommune`, `legalCity`, `economicActivityCode`, `slug`, `branchQuota`, `defaultLanguage`, `timezone`, `currency` y `status`; sin cambios reales no hay fila. Si la auditoría falla se revierte el cambio; el 409 por slug repetido se captura fuera de la transacción. El dueño ve estas filas como «Equipo Sazono» en el registro de actividad (doc 07), sin identidad del operador. Un restaurante `INACTIVE` no deja leer el registro hasta que se reactive (el login queda bloqueado): la fila queda guardada.
+
 ## Estado transitorio permitido
 
 El primer admin del restaurante nace como `staff_user` activo, pero todavia sin rol por sucursal.
@@ -136,6 +138,8 @@ Eso es intencional por el flujo de negocio:
 1. Sazono crea restaurante, primer admin y define su cupo de sucursales (`branchQuota`)
 2. el restaurante crea sus propias sucursales por autoservicio, hasta el cupo asignado
 3. cada sucursal que crea, el creador queda como `ADMIN` de ella
+
+`POST /branches` escribe `BRANCH_CREATED` dentro de la misma transacción (con el restaurante ya bloqueado): `entityType` `Branch`, `entityId` la sucursal nueva, `actorRole` `ADMIN` y `after` con `name`, `address`, `qrOrderingEnabled`, `qrPaymentMode` y `requireOpenCashSession`. Va con `branchId` nulo, igual que `BRANCH_STATUS_CHANGED`: una sucursal `INACTIVE` responde 403 `BRANCH_INACTIVE` en `GET /branches/:branchId/audit-logs`, así que una fila ligada a ella nunca se podría leer; con `branchId` nulo el dueño la ve desde cualquier otra sucursal activa (un restaurante con una sola sucursal que se desactiva queda sin lectura hasta reactivarla). `PATCH /branches/:id` escribe `BRANCH_UPDATED` (`name`, `address` y las banderas `qrOrderingEnabled`, `qrPaymentMode`, `splitBillEnabled`, `partialDeliveryEnabled`, `autoDeliverAfterMinutes`, `tableAssignmentEnabled`, `businessDayStartHour`, con `branchId` de la sucursal y solo las claves que cambiaron; `null` como valor anterior si la sucursal no tenía fila de ajustes) y `BRANCH_STATUS_CHANGED` (`before { status }`, `after { status, name }`) en la misma transacción; las cuatro acciones `BRANCH_*_SETTINGS_CHANGED` existentes no cambian. Una sola lectura de `branch_settings` antes del `upsert` reemplaza las tres lecturas condicionales anteriores (caja, descuentos y reembolsos).
 
 ## Cupo de sucursales (`branchQuota`)
 

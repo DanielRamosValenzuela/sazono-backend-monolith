@@ -12,10 +12,12 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
+import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
 import { BootstrapRestaurantService } from '../../application/bootstrap-restaurant.service';
 import { GetPlatformMetricsService } from '../../application/get-platform-metrics.service';
 import { GetRestaurantBySlugService } from '../../application/get-restaurant-by-slug.service';
@@ -121,10 +123,15 @@ export class RestaurantsController {
     summary: 'Actualiza parcialmente los datos de un restaurante cliente.',
   })
   updateRestaurant(
+    @CurrentAuthUser() authUser: JwtPayload,
     @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
     @Body() dto: UpdateRestaurantDto,
   ): Promise<RestaurantSummaryResponseDto> {
-    return this.updateRestaurantService.execute(restaurantId, dto);
+    return this.updateRestaurantService.execute(
+      restaurantId,
+      dto,
+      authUser.profileId,
+    );
   }
 
   @Post('bootstrap')

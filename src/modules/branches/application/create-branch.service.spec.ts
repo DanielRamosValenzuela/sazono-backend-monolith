@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Role, StaffUserStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CreateBranchService } from './create-branch.service';
@@ -130,11 +131,18 @@ describe('CreateBranchService', () => {
     invalidateRestaurant: invalidateRestaurantMock,
   } as unknown as BranchAccessService;
 
+  const auditRecordMock = jest.fn().mockResolvedValue(undefined);
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: CreateBranchService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CreateBranchService(prisma, branchAccessService);
+    service = new CreateBranchService(
+      prisma,
+      branchAccessService,
+      auditService,
+    );
   });
 
   const authUser = (profileId: string) => ({
@@ -184,6 +192,90 @@ describe('CreateBranchService', () => {
       },
     });
     expect(invalidateRestaurantMock).toHaveBeenCalledWith('restaurant-1');
+  });
+
+  it('audits BRANCH_CREATED inside the transaction without a branch id and without diner data', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-1',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [],
+    });
+    mockTransaction({
+      quota: 5,
+      createdBranch: {
+        id: 'branch-1',
+        restaurantId: 'restaurant-1',
+        name: 'Providencia',
+        address: 'Av. Providencia 1234',
+        settings: {
+          qrOrderingEnabled: false,
+          qrPaymentMode: 'prepaid_order',
+          splitBillEnabled: true,
+          partialDeliveryEnabled: true,
+          requireOpenCashSession: false,
+        },
+      } as BranchCreationResult,
+    });
+
+    await service.execute(authUser('staff-1'), {
+      name: 'Providencia',
+      address: 'Av. Providencia 1234',
+    });
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    const [client, input] = auditRecordMock.mock.calls[0] as [
+      { staffUserBranchRole: unknown },
+      Record<string, unknown>,
+    ];
+    expect(client).toHaveProperty('staffUserBranchRole');
+    expect(input).toEqual({
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: Role.ADMIN,
+      action: 'BRANCH_CREATED',
+      entityType: 'Branch',
+      entityId: 'branch-1',
+      after: {
+        name: 'Providencia',
+        address: 'Av. Providencia 1234',
+        qrOrderingEnabled: false,
+        qrPaymentMode: 'prepaid_order',
+        requireOpenCashSession: false,
+      },
+    });
+  });
+
+  it('rejects the creation when the audit write fails and does not drop the cache', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-1',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [],
+    });
+    mockTransaction({ quota: 5 });
+    auditRecordMock.mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(
+      service.execute(authUser('staff-1'), { name: 'Providencia' }),
+    ).rejects.toThrow('audit down');
+    expect(invalidateRestaurantMock).not.toHaveBeenCalled();
+  });
+
+  it('does not audit a creation that the quota refuses', async () => {
+    staffUserFindFirstMock.mockResolvedValue({
+      id: 'staff-1',
+      restaurantId: 'restaurant-1',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+    });
+    mockTransaction({ quota: 1, branches: [{ admin: true }] });
+
+    await expect(
+      service.execute(authUser('staff-1'), { name: 'Otra' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   it('locks the restaurant row before counting and creating', async () => {

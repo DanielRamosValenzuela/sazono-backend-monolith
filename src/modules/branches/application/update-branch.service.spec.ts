@@ -50,8 +50,15 @@ type TransactionCallback = (
 ) => Promise<BranchWithSettingsResult>;
 
 describe('UpdateBranchService', () => {
+  const existingBranch = (overrides: Record<string, unknown> = {}) => ({
+    id: 'branch-1',
+    name: 'Providencia',
+    address: 'Av. Providencia 1234' as string | null,
+    status: BranchStatus.ACTIVE,
+    ...overrides,
+  });
   const branchFindFirstMock = jest.fn<
-    Promise<{ id: string } | null>,
+    Promise<ReturnType<typeof existingBranch> | null>,
     [unknown]
   >();
   const transactionMock = jest.fn<
@@ -151,7 +158,7 @@ describe('UpdateBranchService', () => {
       memberBranchIds: new Set(['branch-2']),
       adminBranchIds: new Set(['branch-2']),
     });
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
 
     await expect(
       service.execute(authUser, 'branch-1', { name: 'Nueva' }),
@@ -161,7 +168,7 @@ describe('UpdateBranchService', () => {
 
   it('updates branch fields and merges settings partially', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
 
     const branchUpdateMock = jest
       .fn<Promise<{ id: string }>, [unknown]>()
@@ -193,6 +200,7 @@ describe('UpdateBranchService', () => {
         },
         branchSettings: {
           upsert: settingsUpsertMock,
+          findUnique: jest.fn().mockResolvedValue(null),
         },
       }),
     );
@@ -262,7 +270,7 @@ describe('UpdateBranchService', () => {
 
   it('drops the cached access of the restaurant staff when the branch status changes', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
     const branchResult = {
       id: 'branch-1',
       restaurantId: 'restaurant-1',
@@ -291,7 +299,7 @@ describe('UpdateBranchService', () => {
 
   it('keeps the cached access when only the name changes', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
     transactionMock.mockImplementation((callback) =>
       callback({
         branch: {
@@ -316,7 +324,7 @@ describe('UpdateBranchService', () => {
 
   it('only upserts settings when no branch fields are sent', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
 
     const branchUpdateMock = jest
       .fn<Promise<{ id: string }>, [unknown]>()
@@ -348,6 +356,7 @@ describe('UpdateBranchService', () => {
         },
         branchSettings: {
           upsert: settingsUpsertMock,
+          findUnique: jest.fn().mockResolvedValue(null),
         },
       }),
     );
@@ -383,7 +392,7 @@ describe('UpdateBranchService', () => {
 
   it('stores the cashier refund limit and the tip default', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
 
     const settingsUpsertMock = jest
       .fn<Promise<unknown>, [unknown]>()
@@ -456,7 +465,7 @@ describe('UpdateBranchService', () => {
 
   it('clears the cashier refund limit with null', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
     const settingsUpsertMock = jest.fn().mockResolvedValue({
       cashierRefundLimit: null,
       refundTipDefault: false,
@@ -505,7 +514,7 @@ describe('UpdateBranchService', () => {
 
   it('stores businessDayStartHour and returns it', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
     const settingsUpsertMock = jest
       .fn()
       .mockResolvedValue({ businessDayStartHour: 6 });
@@ -523,7 +532,10 @@ describe('UpdateBranchService', () => {
             settings: { businessDayStartHour: 6 },
           }),
         },
-        branchSettings: { upsert: settingsUpsertMock },
+        branchSettings: {
+          upsert: settingsUpsertMock,
+          findUnique: jest.fn().mockResolvedValue({ businessDayStartHour: 4 }),
+        },
       }),
     );
 
@@ -542,7 +554,7 @@ describe('UpdateBranchService', () => {
 
   it('stores requireOpenCashSession, audits it and returns it', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
     const settingsUpsertMock = jest
       .fn()
       .mockResolvedValue({ requireOpenCashSession: true });
@@ -598,7 +610,7 @@ describe('UpdateBranchService', () => {
 
   it('does not audit when the refund settings keep their value', async () => {
     getStaffContextMock.mockResolvedValue(adminContext);
-    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    branchFindFirstMock.mockResolvedValue(existingBranch());
 
     transactionMock.mockImplementation((callback) =>
       callback({
@@ -657,7 +669,10 @@ describe('UpdateBranchService', () => {
           update: jest.fn().mockResolvedValue({ id: 'branch-1' }),
           findUniqueOrThrow: jest.fn().mockResolvedValue(savedBranch),
         },
-        branchSettings: { upsert: settingsUpsertMock },
+        branchSettings: {
+          upsert: settingsUpsertMock,
+          findUnique: jest.fn().mockResolvedValue(null),
+        },
       };
       transactionMock.mockImplementation((callback) => callback(tx));
       return tx;
@@ -665,7 +680,7 @@ describe('UpdateBranchService', () => {
 
     it('stores the tip settings, audits them and returns them in the response', async () => {
       getStaffContextMock.mockResolvedValue(adminContext);
-      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      branchFindFirstMock.mockResolvedValue(existingBranch());
       const tx = stubTransaction();
       tipReadOneMock
         .mockResolvedValueOnce({ tipDefaultPercent: 0, tipPresets: [0, 5, 10] })
@@ -699,7 +714,7 @@ describe('UpdateBranchService', () => {
 
     it('refuses to change the tip settings while the columns are missing', async () => {
       getStaffContextMock.mockResolvedValue(adminContext);
-      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      branchFindFirstMock.mockResolvedValue(existingBranch());
       tipEnsureWritableMock.mockRejectedValue(
         new ServiceUnavailableException({ code: 'TIP_CONFIG_UNAVAILABLE' }),
       );
@@ -714,7 +729,7 @@ describe('UpdateBranchService', () => {
 
     it('does not touch the tip columns when the patch has no tip field', async () => {
       getStaffContextMock.mockResolvedValue(adminContext);
-      branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+      branchFindFirstMock.mockResolvedValue(existingBranch());
       stubTransaction();
 
       await service.execute(authUser, 'branch-1', {
@@ -723,6 +738,225 @@ describe('UpdateBranchService', () => {
 
       expect(tipEnsureWritableMock).not.toHaveBeenCalled();
       expect(tipWriteMock).not.toHaveBeenCalled();
+    });
+  });
+  describe('audit events', () => {
+    const savedBranch = {
+      id: 'branch-1',
+      restaurantId: 'restaurant-1',
+      name: 'Providencia',
+      address: 'Av. Providencia 1234',
+      status: BranchStatus.ACTIVE,
+      settings: null,
+    };
+    const settingsBeforeRow = {
+      qrOrderingEnabled: true,
+      qrPaymentMode: 'prepaid_order',
+      splitBillEnabled: true,
+      partialDeliveryEnabled: true,
+      autoDeliverAfterMinutes: null,
+      tableAssignmentEnabled: false,
+      businessDayStartHour: 4,
+      requireOpenCashSession: false,
+      discountApprovalPercent: null,
+      discountApprovalAmount: null,
+      cashierRefundLimit: null,
+      refundTipDefault: false,
+    };
+
+    function stubTransaction(
+      before: Record<string, unknown> | null,
+      saved: Record<string, unknown> = {},
+    ) {
+      const findUniqueMock = jest.fn().mockResolvedValue(before);
+      const tx = {
+        branch: {
+          update: jest.fn().mockResolvedValue({ id: 'branch-1' }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue(savedBranch),
+        },
+        branchSettings: {
+          upsert: jest.fn().mockResolvedValue({ ...(before ?? {}), ...saved }),
+          findUnique: findUniqueMock,
+        },
+      };
+      transactionMock.mockImplementation((callback) => callback(tx));
+      return { tx, findUniqueMock };
+    }
+
+    const recordsOf = (action: string) =>
+      auditRecordMock.mock.calls.filter(
+        (call) => (call as [unknown, { action: string }])[1].action === action,
+      ) as [unknown, Record<string, unknown>][];
+
+    beforeEach(() => {
+      getStaffContextMock.mockResolvedValue(adminContext);
+      branchFindFirstMock.mockResolvedValue(existingBranch());
+    });
+
+    it('audits a name change with only the changed key and the branch id', async () => {
+      const { tx } = stubTransaction(null);
+
+      await service.execute(authUser, 'branch-1', { name: 'AUD Sucursal' });
+
+      const rows = recordsOf('BRANCH_UPDATED');
+      expect(rows).toHaveLength(1);
+      expect(rows[0][0]).toBe(tx);
+      expect(rows[0][1]).toEqual({
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        actorStaffUserId: 'staff-1',
+        actorRole: Role.ADMIN,
+        action: 'BRANCH_UPDATED',
+        entityType: 'Branch',
+        entityId: 'branch-1',
+        before: { name: 'Providencia' },
+        after: { name: 'AUD Sucursal' },
+      });
+      expect(tx.branchSettings.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the sent values equal the stored ones', async () => {
+      stubTransaction(settingsBeforeRow);
+
+      await service.execute(authUser, 'branch-1', {
+        name: 'Providencia',
+        address: 'Av. Providencia 1234',
+        settings: { qrPaymentMode: 'prepaid_order', businessDayStartHour: 4 },
+      });
+
+      expect(recordsOf('BRANCH_UPDATED')).toHaveLength(0);
+      expect(recordsOf('BRANCH_STATUS_CHANGED')).toHaveLength(0);
+    });
+
+    it('groups several service flags in one row, including null against a number', async () => {
+      stubTransaction(settingsBeforeRow, {
+        qrPaymentMode: 'postpaid_bill',
+        autoDeliverAfterMinutes: 30,
+      });
+
+      await service.execute(authUser, 'branch-1', {
+        settings: {
+          qrPaymentMode: 'postpaid_bill',
+          autoDeliverAfterMinutes: 30,
+        },
+      });
+
+      const rows = recordsOf('BRANCH_UPDATED');
+      expect(rows).toHaveLength(1);
+      expect(rows[0][1]).toMatchObject({
+        branchId: 'branch-1',
+        before: {
+          qrPaymentMode: 'prepaid_order',
+          autoDeliverAfterMinutes: null,
+        },
+        after: { qrPaymentMode: 'postpaid_bill', autoDeliverAfterMinutes: 30 },
+      });
+    });
+
+    it('records null as the previous value when the settings row did not exist', async () => {
+      stubTransaction(null, { tableAssignmentEnabled: true });
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { tableAssignmentEnabled: true },
+      });
+
+      expect(recordsOf('BRANCH_UPDATED')[0][1]).toMatchObject({
+        before: { tableAssignmentEnabled: null },
+        after: { tableAssignmentEnabled: true },
+      });
+    });
+
+    it('audits a status change without a branch id so other branches can read it', async () => {
+      stubTransaction(null);
+
+      await service.execute(authUser, 'branch-1', {
+        status: BranchStatus.INACTIVE,
+      });
+
+      expect(recordsOf('BRANCH_UPDATED')).toHaveLength(0);
+      const rows = recordsOf('BRANCH_STATUS_CHANGED');
+      expect(rows).toHaveLength(1);
+      expect(rows[0][1]).toEqual({
+        restaurantId: 'restaurant-1',
+        branchId: null,
+        actorStaffUserId: 'staff-1',
+        actorRole: Role.ADMIN,
+        action: 'BRANCH_STATUS_CHANGED',
+        entityType: 'Branch',
+        entityId: 'branch-1',
+        before: { status: BranchStatus.ACTIVE },
+        after: { status: BranchStatus.INACTIVE, name: 'Providencia' },
+      });
+    });
+
+    it('does not audit a status that was not changed', async () => {
+      stubTransaction(null);
+
+      await service.execute(authUser, 'branch-1', {
+        status: BranchStatus.ACTIVE,
+      });
+
+      expect(recordsOf('BRANCH_STATUS_CHANGED')).toHaveLength(0);
+    });
+
+    it('does not read the settings for a tip-only patch and writes no branch row', async () => {
+      const { findUniqueMock } = stubTransaction(null);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { tipDefaultPercent: 10 },
+      });
+
+      expect(findUniqueMock).not.toHaveBeenCalled();
+      expect(recordsOf('BRANCH_UPDATED')).toHaveLength(0);
+      expect(recordsOf('BRANCH_TIP_SETTINGS_CHANGED')).toHaveLength(1);
+    });
+
+    it('reads the previous settings once when cash, discount, refund and service fields change together', async () => {
+      const { findUniqueMock } = stubTransaction(settingsBeforeRow, {
+        requireOpenCashSession: true,
+        discountApprovalPercent: new Prisma.Decimal(20),
+        cashierRefundLimit: new Prisma.Decimal(5000),
+        splitBillEnabled: false,
+        businessDayStartHour: 6,
+      });
+
+      await service.execute(authUser, 'branch-1', {
+        settings: {
+          requireOpenCashSession: true,
+          discountApprovalPercent: 20,
+          cashierRefundLimit: 5000,
+          splitBillEnabled: false,
+          businessDayStartHour: 6,
+        },
+      });
+
+      expect(findUniqueMock).toHaveBeenCalledTimes(1);
+      expect(findUniqueMock).toHaveBeenCalledWith({
+        where: { branchId: 'branch-1' },
+        select: expect.objectContaining({
+          qrPaymentMode: true,
+          requireOpenCashSession: true,
+          cashierRefundLimit: true,
+          discountApprovalAmount: true,
+        }) as unknown,
+      });
+      expect(recordsOf('BRANCH_CASH_SETTINGS_CHANGED')).toHaveLength(1);
+      expect(recordsOf('BRANCH_DISCOUNT_SETTINGS_CHANGED')).toHaveLength(1);
+      expect(recordsOf('BRANCH_REFUND_SETTINGS_CHANGED')).toHaveLength(1);
+      expect(recordsOf('BRANCH_UPDATED')[0][1]).toMatchObject({
+        before: { splitBillEnabled: true, businessDayStartHour: 4 },
+        after: { splitBillEnabled: false, businessDayStartHour: 6 },
+      });
+    });
+
+    it('rejects the whole update when the audit write fails', async () => {
+      stubTransaction(null);
+      auditRecordMock.mockRejectedValueOnce(new Error('audit down'));
+
+      await expect(
+        service.execute(authUser, 'branch-1', { name: 'Otra' }),
+      ).rejects.toThrow('audit down');
+      expect(invalidateFloorSettingsMock).not.toHaveBeenCalled();
     });
   });
 });

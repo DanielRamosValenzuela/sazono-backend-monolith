@@ -1,22 +1,31 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { ListAuditLogsQueryDto } from '../presentation/http/dto/audit-logs.dto';
 import { ListAuditLogsService } from './list-audit-logs.service';
 
 describe('ListAuditLogsService', () => {
   const ensureAccessMock = jest.fn();
+  const getStaffContextMock = jest.fn();
   const auditLogFindManyMock = jest.fn();
   const staffUserFindManyMock = jest.fn();
+  const billFindManyMock = jest.fn();
   const findTimezoneMock = jest.fn();
   const service = new ListAuditLogsService(
     {
       auditLog: { findMany: auditLogFindManyMock },
       staffUser: { findMany: staffUserFindManyMock },
+      bill: { findMany: billFindManyMock },
     } as unknown as PrismaService,
-    { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
+    {
+      ensureAccess: ensureAccessMock,
+      getStaffContext: getStaffContextMock,
+    } as unknown as BranchAccessService,
     { find: findTimezoneMock } as unknown as BranchTimezoneService,
   );
   const authUser = {} as JwtPayload;
@@ -48,6 +57,12 @@ describe('ListAuditLogsService', () => {
       branchId,
       roles: [Role.ADMIN],
     });
+    getStaffContextMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      isRestaurantOwner: true,
+    });
+    billFindManyMock.mockResolvedValue([]);
     staffUserFindManyMock.mockResolvedValue([
       { id: 'staff-1', firstName: 'Ana', lastName: 'Diaz' },
     ]);
@@ -153,8 +168,57 @@ describe('ListAuditLogsService', () => {
     it('rejects a date that does not exist', async () => {
       await expect(
         service.execute(authUser, branchId, { from: '2026-02-30' }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({
+        response: { code: 'AUDIT_DATE_INVALID' },
+      });
       expect(auditLogFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it.each(['2026-W10', '2026-060', '20261204'])(
+      'rejects the ISO form %s that is not a real instant instead of failing with a 500',
+      async (value) => {
+        await expect(
+          service.execute(authUser, branchId, { from: value }),
+        ).rejects.toMatchObject({
+          response: { code: 'AUDIT_DATE_INVALID' },
+        });
+        await expect(
+          service.execute(authUser, branchId, { to: value }),
+        ).rejects.toMatchObject({
+          response: { code: 'AUDIT_DATE_INVALID' },
+        });
+        expect(auditLogFindManyMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects a start after the end without querying', async () => {
+      await expect(
+        service.execute(authUser, branchId, {
+          from: '2026-12-04',
+          to: '2026-12-01',
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'AUDIT_RANGE_INVALID',
+          message: 'La fecha inicial no puede ser posterior a la final.',
+        },
+      });
+      await expect(
+        service.execute(authUser, branchId, {
+          from: '2026-12-04T10:00:00.000Z',
+          to: '2026-12-04T09:00:00.000Z',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'AUDIT_RANGE_INVALID' } });
+      expect(auditLogFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it('accepts the same instant as both bounds', async () => {
+      await service.execute(authUser, branchId, {
+        from: '2026-12-04T10:00:00.000Z',
+        to: '2026-12-04T10:00:00.000Z',
+      });
+
+      expect(auditLogFindManyMock).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -174,11 +238,14 @@ describe('ListAuditLogsService', () => {
       actorStaffUserId: 'staff-1',
       actorName: 'Ana Diaz',
       actorRole: Role.ADMIN,
+      actorKind: 'STAFF',
       reason: 'Cliente se fue',
       before: { status: 'ROUTED' },
       after: { status: 'CANCELLED' },
+      bill: null,
     });
     expect(result.items[1].actorName).toBeNull();
+    expect(result.items[1].actorKind).toBe('SYSTEM');
     expect(JSON.stringify(result)).not.toContain('10.0.0.1');
     expect(staffUserFindManyMock).toHaveBeenCalledTimes(1);
   });
@@ -223,7 +290,7 @@ describe('ListAuditLogsService', () => {
   it('rejects a malformed cursor', async () => {
     await expect(
       service.execute(authUser, branchId, { cursor: 'not-a-cursor' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ response: { code: 'AUDIT_CURSOR_INVALID' } });
 
     const forged = Buffer.from('2026-12-01T00:00:00.000Z|abc').toString(
       'base64url',
@@ -232,5 +299,310 @@ describe('ListAuditLogsService', () => {
       service.execute(authUser, branchId, { cursor: forged }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(auditLogFindManyMock).not.toHaveBeenCalled();
+  });
+
+  describe('row scope', () => {
+    const andOf = () =>
+      (
+        auditLogFindManyMock.mock.calls[0] as [
+          { where: { AND: unknown[]; restaurantId: string } },
+        ]
+      )[0].where;
+
+    beforeEach(() => auditLogFindManyMock.mockResolvedValue([]));
+
+    it('lets the restaurant owner read the restaurant-level rows', async () => {
+      await service.execute(authUser, branchId, {});
+
+      expect(andOf().AND[0]).toEqual({
+        OR: [{ branchId }, { branchId: null }],
+      });
+      expect(getStaffContextMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('limits an admin of one branch to the branch rows and the rows they wrote', async () => {
+      getStaffContextMock.mockResolvedValue({
+        staffUserId: 'staff-1',
+        restaurantId: 'restaurant-1',
+        isRestaurantOwner: false,
+      });
+
+      await service.execute(authUser, branchId, {});
+
+      expect(andOf().AND[0]).toEqual({
+        OR: [{ branchId }, { branchId: null, actorStaffUserId: 'staff-1' }],
+      });
+    });
+
+    it('always uses the restaurant of the session', async () => {
+      await service.execute(authUser, branchId, {});
+
+      expect(andOf().restaurantId).toBe('restaurant-1');
+    });
+  });
+
+  describe('source filter', () => {
+    beforeEach(() => auditLogFindManyMock.mockResolvedValue([]));
+
+    it.each([
+      ['STAFF', { actorStaffUserId: { not: null } }],
+      ['PLATFORM', { actorPlatformAdminId: { not: null } }],
+      ['SYSTEM', { actorStaffUserId: null, actorPlatformAdminId: null }],
+    ] as const)('adds the %s clause', async (source, clause) => {
+      await service.execute(authUser, branchId, { source });
+
+      const where = (
+        auditLogFindManyMock.mock.calls[0] as [{ where: { AND: unknown[] } }]
+      )[0].where;
+      expect(where.AND).toEqual([
+        { OR: [{ branchId }, { branchId: null }] },
+        clause,
+      ]);
+    });
+
+    it('rejects an unknown source in the DTO validation', async () => {
+      const dto = plainToInstance(ListAuditLogsQueryDto, { source: 'FOO' });
+
+      const errors = await validate(dto, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      });
+
+      expect(errors.map((error) => error.property)).toEqual(['source']);
+      expect(
+        await validate(
+          plainToInstance(ListAuditLogsQueryDto, { source: 'SYSTEM' }),
+        ),
+      ).toHaveLength(0);
+    });
+  });
+
+  describe('row mapping', () => {
+    const customRow = (overrides: Record<string, unknown>) => ({
+      ...row(1),
+      ...overrides,
+    });
+
+    it('redacts secrets in before, after and reason and never leaks ip or user agent', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          before: { password: 'x', nested: { token: 'y' } },
+          after: { list: [{ pin: '1234', ok: 1 }] },
+          reason: 'r'.repeat(1500),
+        }),
+      ]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item.before).toEqual({
+        password: '[oculto]',
+        nested: { token: '[oculto]' },
+      });
+      expect(item.after).toEqual({ list: [{ pin: '[oculto]', ok: 1 }] });
+      expect(item.reason).toHaveLength(1000);
+      expect(JSON.stringify(item)).not.toContain('10.0.0.1');
+      expect(JSON.stringify(item)).not.toContain('jest');
+    });
+
+    it('shows platform rows without operator identity, reason or internal notes', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-1',
+          actorRole: Role.ADMIN,
+          action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+          reason: 'Nota interna: cliente moroso',
+          before: { status: 'OPEN', notes: 'privado' },
+          after: {
+            status: 'PAID',
+            notes: 'privado',
+            period: '2026-11',
+            feeAmount: '1200',
+          },
+        }),
+      ]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item).toMatchObject({
+        actorKind: 'PLATFORM',
+        actorStaffUserId: null,
+        actorName: null,
+        actorRole: null,
+        reason: null,
+        before: { status: 'OPEN' },
+        after: { status: 'PAID', period: '2026-11', feeAmount: '1200' },
+      });
+      expect(JSON.stringify(item)).not.toContain('privado');
+      expect(JSON.stringify(item)).not.toContain('platform-1');
+      expect(staffUserFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it('marks rows without actors as SYSTEM and unknown staff actors with a null name', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({ actorStaffUserId: null, actorRole: null }),
+        customRow({
+          id: '00000000-0000-4000-8000-000000000002',
+          actorStaffUserId: 'ghost',
+        }),
+      ]);
+
+      const items = (await service.execute(authUser, branchId, {})).items;
+
+      expect(items[0]).toMatchObject({
+        actorKind: 'SYSTEM',
+        actorStaffUserId: null,
+        actorName: null,
+        actorRole: null,
+      });
+      expect(items[1]).toMatchObject({
+        actorKind: 'STAFF',
+        actorStaffUserId: 'ghost',
+        actorName: null,
+      });
+    });
+
+    it('keeps null before and after as null', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({ before: null, after: null, reason: null }),
+      ]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item).toMatchObject({ before: null, after: null, reason: null });
+    });
+  });
+
+  describe('bill labels', () => {
+    const billA = '11111111-1111-4111-8111-111111111111';
+    const billB = '22222222-2222-4222-8222-222222222222';
+    const billC = '33333333-3333-4333-8333-333333333333';
+    const withBill = (index: number, extra: Record<string, unknown>) => ({
+      ...row(index),
+      ...extra,
+    });
+
+    it('resolves the bill from before, after and Bill entities with one query scoped to the branch', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        withBill(1, { before: { billId: billA }, after: null }),
+        withBill(2, { before: null, after: { billId: billB } }),
+        withBill(3, {
+          entityType: 'Bill',
+          entityId: billC,
+          before: null,
+          after: { status: 'ABANDONED' },
+        }),
+        withBill(4, { before: { billId: billA }, after: null }),
+      ]);
+      billFindManyMock.mockResolvedValue([
+        {
+          id: billA,
+          number: 515,
+          tableSession: {
+            isCounter: false,
+            ticketNumber: null,
+            table: { name: 'Mesa 4' },
+          },
+        },
+        {
+          id: billB,
+          number: 12,
+          tableSession: {
+            isCounter: true,
+            ticketNumber: 12,
+            table: { name: 'Mostrador' },
+          },
+        },
+        {
+          id: billC,
+          number: null,
+          tableSession: { isCounter: false, ticketNumber: null, table: null },
+        },
+      ]);
+
+      const items = (await service.execute(authUser, branchId, {})).items;
+
+      expect(billFindManyMock).toHaveBeenCalledTimes(1);
+      const args = (
+        billFindManyMock.mock.calls[0] as [
+          { where: { id: { in: string[] }; branchId: string } },
+        ]
+      )[0];
+      expect(args.where).toEqual({
+        id: { in: [billA, billB, billC] },
+        branchId,
+      });
+      expect(args).toMatchObject({ relationLoadStrategy: 'join' });
+      expect(items[0].bill).toEqual({
+        number: 515,
+        tableName: 'Mesa 4',
+        isCounter: false,
+        ticketNumber: null,
+      });
+      expect(items[1].bill).toEqual({
+        number: 12,
+        tableName: null,
+        isCounter: true,
+        ticketNumber: 12,
+      });
+      expect(items[2].bill).toEqual({
+        number: null,
+        tableName: null,
+        isCounter: false,
+        ticketNumber: null,
+      });
+      expect(items[3].bill).toEqual(items[0].bill);
+    });
+
+    it('returns null for a bill of another branch', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        withBill(1, { before: { billId: billA } }),
+      ]);
+      billFindManyMock.mockResolvedValue([]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item.bill).toBeNull();
+    });
+
+    it('does not query bills when the page references none', async () => {
+      auditLogFindManyMock.mockResolvedValue([row(1), row(2)]);
+
+      await service.execute(authUser, branchId, {});
+
+      expect(billFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it('ignores ids that are not UUIDs and payloads that are not objects', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        withBill(1, { before: { billId: 'bill-1' }, after: { billId: 42 } }),
+        withBill(2, { before: [{ billId: billA }], after: 'texto' }),
+        withBill(3, { entityType: 'Bill', entityId: 'not-a-uuid' }),
+        withBill(4, { before: null, after: null }),
+      ]);
+
+      const items = (await service.execute(authUser, branchId, {})).items;
+
+      expect(billFindManyMock).not.toHaveBeenCalled();
+      expect(items.map((item) => item.bill)).toEqual([null, null, null, null]);
+    });
+
+    it('runs at most the log, staff and bill queries for a page', async () => {
+      auditLogFindManyMock.mockResolvedValue(
+        Array.from({ length: 30 }, (_, index) =>
+          withBill(index + 1, {
+            id: `00000000-0000-4000-8000-0000000000${String(index + 10)}`,
+            before: { billId: billA },
+          }),
+        ),
+      );
+      billFindManyMock.mockResolvedValue([]);
+
+      await service.execute(authUser, branchId, { limit: 30 });
+
+      expect(auditLogFindManyMock).toHaveBeenCalledTimes(1);
+      expect(staffUserFindManyMock).toHaveBeenCalledTimes(1);
+      expect(billFindManyMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

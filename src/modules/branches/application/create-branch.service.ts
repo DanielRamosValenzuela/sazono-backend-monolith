@@ -12,6 +12,7 @@ import {
   Role,
   StaffUserStatus,
 } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import {
   BranchAccessService,
   RESTAURANT_INACTIVE_CODE,
@@ -40,6 +41,7 @@ export class CreateBranchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -197,6 +199,25 @@ export class CreateBranchService {
           branchId: createdBranch.id,
           role: Role.ADMIN,
           status: BranchRoleStatus.ACTIVE,
+        },
+      });
+
+      await this.auditService.record(tx, {
+        restaurantId: staffUser.restaurantId,
+        branchId: null,
+        actorStaffUserId: staffUser.id,
+        actorRole: Role.ADMIN,
+        action: 'BRANCH_CREATED',
+        entityType: 'Branch',
+        entityId: createdBranch.id,
+        after: {
+          name: createdBranch.name,
+          address: createdBranch.address,
+          qrOrderingEnabled: isQrOrderingEnabled(createdBranch.settings),
+          qrPaymentMode:
+            createdBranch.settings?.qrPaymentMode ?? 'prepaid_order',
+          requireOpenCashSession:
+            createdBranch.settings?.requireOpenCashSession ?? true,
         },
       });
 

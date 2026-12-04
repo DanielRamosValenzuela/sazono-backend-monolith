@@ -129,7 +129,7 @@ function build() {
     codePrefix: 'DISCOUNT' | 'REFUND' = 'DISCOUNT',
   ) => (await attemptFull(actor, pin, codePrefix)).code;
 
-  return { attempt, attemptFull, audit, state, record };
+  return { attempt, attemptFull, audit, state, record, service };
 }
 
 describe('ApprovalPinService global approver lock', () => {
@@ -161,6 +161,35 @@ describe('ApprovalPinService global approver lock', () => {
     await ctx.attempt('cashier-last', '0000');
     expect(ctx.state.lockedUntil).not.toBeNull();
     expect(await ctx.attempt('cashier-ok', '1234')).toBe('DISCOUNT_PIN_LOCKED');
+  });
+
+  it('writes the failure row fail-closed and propagates a failed audit write', async () => {
+    const ctx = build();
+
+    expect(await ctx.attempt('cashier-a', '0000')).toBe('DISCOUNT_PIN_INVALID');
+    expect(ctx.record).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ action: 'DISCOUNT_APPROVAL_FAILED' }),
+      { failClosed: true },
+    );
+
+    ctx.record.mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(
+      ctx.service.verify(
+        { staffUserId: 'cashier-a', restaurantId: 'rest-1' },
+        'branch-1',
+        'admin-1',
+        '0000',
+        { ip: null, userAgent: null },
+        {
+          failureAction: 'DISCOUNT_APPROVAL_FAILED',
+          codePrefix: 'DISCOUNT',
+          entityContext: {},
+          blockedMessage: 'blocked',
+        },
+      ),
+    ).rejects.toThrow('audit down');
   });
 
   it('writes no failure row for attempts refused by a locked approver', async () => {

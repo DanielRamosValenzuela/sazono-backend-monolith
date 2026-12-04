@@ -20,6 +20,33 @@ import type {
   UpdateBranchDto,
 } from '../presentation/http/dto/branch.dto';
 
+const SERVICE_SETTINGS_KEYS = [
+  'qrOrderingEnabled',
+  'qrPaymentMode',
+  'splitBillEnabled',
+  'partialDeliveryEnabled',
+  'autoDeliverAfterMinutes',
+  'tableAssignmentEnabled',
+  'businessDayStartHour',
+] as const;
+
+const SETTINGS_BEFORE_SELECT = {
+  qrOrderingEnabled: true,
+  qrPaymentMode: true,
+  splitBillEnabled: true,
+  partialDeliveryEnabled: true,
+  autoDeliverAfterMinutes: true,
+  tableAssignmentEnabled: true,
+  businessDayStartHour: true,
+  requireOpenCashSession: true,
+  discountApprovalPercent: true,
+  discountApprovalAmount: true,
+  cashierRefundLimit: true,
+  refundTipDefault: true,
+} satisfies Prisma.BranchSettingsSelect;
+
+type AuditScalar = string | number | boolean | null;
+
 @Injectable()
 export class UpdateBranchService {
   constructor(
@@ -57,6 +84,9 @@ export class UpdateBranchService {
       },
       select: {
         id: true,
+        name: true,
+        address: true,
+        status: true,
       },
     });
 
@@ -108,6 +138,27 @@ export class UpdateBranchService {
           },
           data,
         });
+      }
+
+      const changedBefore: Record<string, AuditScalar> = {};
+      const changedAfter: Record<string, AuditScalar> = {};
+      const trackChange = (
+        key: string,
+        previous: AuditScalar,
+        next: AuditScalar,
+      ) => {
+        if (previous !== next) {
+          changedBefore[key] = previous;
+          changedAfter[key] = next;
+        }
+      };
+
+      if (dto.name !== undefined) {
+        trackChange('name', branch.name, dto.name);
+      }
+
+      if (dto.address !== undefined) {
+        trackChange('address', branch.address, dto.address);
       }
 
       if (dto.settings !== undefined) {
@@ -170,35 +221,25 @@ export class UpdateBranchService {
 
         const cashSettingsTouched =
           dto.settings.requireOpenCashSession !== undefined;
-        const cashSettingsBefore = cashSettingsTouched
-          ? await tx.branchSettings.findUnique({
-              where: { branchId },
-              select: { requireOpenCashSession: true },
-            })
-          : null;
-
         const discountSettingsTouched =
           dto.settings.discountApprovalPercent !== undefined ||
           dto.settings.discountApprovalAmount !== undefined;
-        const discountSettingsBefore = discountSettingsTouched
-          ? await tx.branchSettings.findUnique({
-              where: { branchId },
-              select: {
-                discountApprovalPercent: true,
-                discountApprovalAmount: true,
-              },
-            })
-          : null;
-
         const refundSettingsTouched =
           dto.settings.cashierRefundLimit !== undefined ||
           dto.settings.refundTipDefault !== undefined;
-        const refundSettingsBefore = refundSettingsTouched
-          ? await tx.branchSettings.findUnique({
-              where: { branchId },
-              select: { cashierRefundLimit: true, refundTipDefault: true },
-            })
-          : null;
+        const serviceSettingsTouched = SERVICE_SETTINGS_KEYS.some(
+          (key) => dto.settings?.[key] !== undefined,
+        );
+        const settingsBefore =
+          cashSettingsTouched ||
+          discountSettingsTouched ||
+          refundSettingsTouched ||
+          serviceSettingsTouched
+            ? await tx.branchSettings.findUnique({
+                where: { branchId },
+                select: SETTINGS_BEFORE_SELECT,
+              })
+            : null;
 
         const savedSettings = await tx.branchSettings.upsert({
           where: {
@@ -261,7 +302,7 @@ export class UpdateBranchService {
         if (cashSettingsTouched) {
           const before = {
             requireOpenCashSession:
-              cashSettingsBefore?.requireOpenCashSession ?? false,
+              settingsBefore?.requireOpenCashSession ?? false,
           };
           const after = {
             requireOpenCashSession: savedSettings.requireOpenCashSession,
@@ -294,7 +335,7 @@ export class UpdateBranchService {
             discountApprovalAmount:
               value?.discountApprovalAmount?.toString() ?? null,
           });
-          const before = toDiscountJson(discountSettingsBefore);
+          const before = toDiscountJson(settingsBefore);
           const after = toDiscountJson(savedSettings);
 
           if (JSON.stringify(before) !== JSON.stringify(after)) {
@@ -322,7 +363,7 @@ export class UpdateBranchService {
             cashierRefundLimit: value?.cashierRefundLimit?.toString() ?? null,
             refundTipDefault: value?.refundTipDefault ?? false,
           });
-          const before = toJson(refundSettingsBefore);
+          const before = toJson(settingsBefore);
           const after = toJson(savedSettings);
 
           if (JSON.stringify(before) !== JSON.stringify(after)) {
@@ -339,6 +380,44 @@ export class UpdateBranchService {
             });
           }
         }
+
+        for (const key of SERVICE_SETTINGS_KEYS) {
+          if (dto.settings[key] !== undefined) {
+            trackChange(
+              key,
+              settingsBefore?.[key] ?? null,
+              savedSettings[key] ?? null,
+            );
+          }
+        }
+      }
+
+      if (Object.keys(changedAfter).length > 0) {
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'BRANCH_UPDATED',
+          entityType: 'Branch',
+          entityId: branchId,
+          before: changedBefore,
+          after: changedAfter,
+        });
+      }
+
+      if (dto.status !== undefined && dto.status !== branch.status) {
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId: null,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'BRANCH_STATUS_CHANGED',
+          entityType: 'Branch',
+          entityId: branchId,
+          before: { status: branch.status },
+          after: { status: dto.status, name: dto.name ?? branch.name },
+        });
       }
 
       return tx.branch.findUniqueOrThrow({

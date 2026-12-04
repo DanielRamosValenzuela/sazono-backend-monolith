@@ -14,6 +14,7 @@ import { LoginProfileType } from '../../auth/dto/login.dto';
 
 type TransactionClient = {
   $executeRaw: jest.Mock;
+  menuItem: { findMany: jest.Mock };
   menu: {
     updateMany: jest.Mock<Promise<unknown>, [unknown]>;
   };
@@ -26,6 +27,7 @@ describe('PublishMenuService', () => {
   const findUniqueMock = jest.fn();
   const findUniqueOrThrowMock = jest.fn();
   const transactionMock = jest.fn();
+  const findPreviousItemsMock = jest.fn();
   const prisma = {
     menu: {
       findUnique: findUniqueMock,
@@ -46,10 +48,23 @@ describe('PublishMenuService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    findPreviousItemsMock.mockResolvedValue([]);
     service = new PublishMenuService(prisma, branchAccessService, auditService);
   });
 
   it('publishes a draft menu and marks it as default for the branch', async () => {
+    findPreviousItemsMock.mockResolvedValue([
+      {
+        name: 'Lomo saltado',
+        price: new Prisma.Decimal('10900.00'),
+        menuCategory: { name: 'Fondos' },
+      },
+      {
+        name: 'Flan',
+        price: new Prisma.Decimal('3000.00'),
+        menuCategory: { name: 'Postres' },
+      },
+    ]);
     findUniqueMock.mockResolvedValue({
       id: 'menu-1',
       branchId: 'branch-1',
@@ -145,6 +160,7 @@ describe('PublishMenuService', () => {
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
+          menuItem: { findMany: findPreviousItemsMock },
           menu: {
             updateMany: updateManyMock,
           },
@@ -192,7 +208,34 @@ describe('PublishMenuService', () => {
       entityType: 'Menu',
       entityId: 'menu-1',
       before: { status: MenuStatus.DRAFT, name: 'Carta principal' },
-      after: { status: MenuStatus.PUBLISHED, version: 1 },
+      after: {
+        status: MenuStatus.PUBLISHED,
+        version: 1,
+        priceChangesCount: 1,
+        priceChanges: [
+          { name: 'Fondos / Lomo saltado', from: '10900', to: '11900' },
+        ],
+        itemsAdded: 0,
+        itemsRemoved: 1,
+      },
+    });
+    expect(findPreviousItemsMock).toHaveBeenCalledTimes(1);
+    expect(findPreviousItemsMock).toHaveBeenCalledWith({
+      where: {
+        menuCategory: {
+          menu: {
+            branchId: 'branch-1',
+            status: MenuStatus.PUBLISHED,
+            id: { not: 'menu-1' },
+          },
+        },
+      },
+      select: {
+        name: true,
+        price: true,
+        menuCategory: { select: { name: true } },
+      },
+      relationLoadStrategy: 'join',
     });
   });
 
@@ -260,6 +303,7 @@ describe('PublishMenuService', () => {
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
+          menuItem: { findMany: findPreviousItemsMock },
           menu: {
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           },
@@ -371,6 +415,7 @@ describe('PublishMenuService', () => {
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
+          menuItem: { findMany: findPreviousItemsMock },
           menu: {
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           },
@@ -493,6 +538,12 @@ describe('PublishMenuService', () => {
               calls.push('lock');
               return Promise.resolve(1);
             }),
+            menuItem: {
+              findMany: jest.fn().mockImplementation(() => {
+                calls.push('previousItems');
+                return Promise.resolve([]);
+              }),
+            },
             menu: {
               updateMany: updateManyMock,
             },
@@ -502,7 +553,12 @@ describe('PublishMenuService', () => {
 
       await service.execute(authUser, 'menu-1');
 
-      expect(calls).toEqual(['lock', 'updateMany', 'updateMany']);
+      expect(calls).toEqual([
+        'lock',
+        'previousItems',
+        'updateMany',
+        'updateMany',
+      ]);
     });
 
     it('answers 409 when the draft was published by someone else meanwhile', async () => {
@@ -511,6 +567,7 @@ describe('PublishMenuService', () => {
         (callback: (transactionClient: unknown) => Promise<unknown>) =>
           callback({
             $executeRaw: jest.fn().mockResolvedValue(1),
+            menuItem: { findMany: findPreviousItemsMock },
             menu: {
               updateMany: jest
                 .fn()
