@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import {
+  BranchStatus,
   PlatformAdminStatus,
   Prisma,
   RestaurantStatus,
@@ -84,7 +85,9 @@ const STAFF_PROFILE_INCLUDE = {
     select: {
       status: true,
       slug: true,
-      _count: { select: { branches: true } },
+      _count: {
+        select: { branches: { where: { status: BranchStatus.ACTIVE } } },
+      },
     },
   },
   branchRoles: { include: { branch: true } },
@@ -843,18 +846,7 @@ export class AuthService {
       restaurantId: staffUser.restaurantId,
       restaurantSlug: staffUser.restaurant.slug,
       hasPin: Boolean(staffUser.pinHash),
-      isRestaurantOwner: isOwnerOfAllBranches(
-        new Set(
-          staffUser.branchRoles
-            .filter(
-              (branchRole) =>
-                branchRole.status === 'ACTIVE' &&
-                branchRole.role === Role.ADMIN,
-            )
-            .map((branchRole) => branchRole.branchId),
-        ).size,
-        staffUser.restaurant._count.branches,
-      ),
+      isRestaurantOwner: this.isRestaurantOwner(staffUser),
       branchRoles: staffUser.branchRoles
         .filter((branchRole) => branchRole.status === 'ACTIVE')
         .map((branchRole) => ({
@@ -864,6 +856,25 @@ export class AuthService {
           branchStatus: branchRole.branch.status,
         })),
     };
+  }
+
+  private isRestaurantOwner(staffUser: StaffUserRecord): boolean {
+    const adminBranches = new Map(
+      staffUser.branchRoles
+        .filter(
+          (branchRole) =>
+            branchRole.status === 'ACTIVE' && branchRole.role === Role.ADMIN,
+        )
+        .map((branchRole) => [branchRole.branchId, branchRole.branch.status]),
+    );
+
+    return isOwnerOfAllBranches({
+      adminBranches: adminBranches.size,
+      activeAdminBranches: [...adminBranches.values()].filter(
+        (status) => status === BranchStatus.ACTIVE,
+      ).length,
+      activeBranches: staffUser.restaurant._count.branches,
+    });
   }
 
   private resolveStaffProfile(

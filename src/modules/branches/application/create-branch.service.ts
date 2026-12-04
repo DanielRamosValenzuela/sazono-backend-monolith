@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   BranchRoleStatus,
+  BranchStatus,
   Prisma,
   RestaurantStatus,
   Role,
@@ -83,12 +84,6 @@ export class CreateBranchService {
       );
     }
 
-    const adminBranchCount = new Set(
-      staffUser.branchRoles
-        .filter((branchRole) => branchRole.role === Role.ADMIN)
-        .map((branchRole) => branchRole.branchId),
-    ).size;
-
     const branch = await this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<
         { branch_quota: number; status: RestaurantStatus }[]
@@ -107,19 +102,44 @@ export class CreateBranchService {
         });
       }
 
-      const branchCount = await tx.branch.count({
+      const branches = await tx.branch.findMany({
         where: { restaurantId: staffUser.restaurantId },
+        select: {
+          status: true,
+          staffUserRoles: {
+            where: {
+              staffUserId: staffUser.id,
+              role: Role.ADMIN,
+              status: BranchRoleStatus.ACTIVE,
+            },
+            select: { id: true },
+            take: 1,
+          },
+        },
+        relationLoadStrategy: 'join',
       });
+      const branchCount = branches.length;
+      const adminBranches = branches.filter(
+        (branch) => branch.staffUserRoles.length > 0,
+      );
 
-      if (!hasAdminRole && branchCount > 0) {
+      if (adminBranches.length === 0 && branchCount > 0) {
         throw new ForbiddenException(
           'Solo un admin de sucursal puede crear nuevas sucursales.',
         );
       }
 
       if (
-        hasAdminRole &&
-        !isOwnerOfAllBranches(adminBranchCount, branchCount)
+        adminBranches.length > 0 &&
+        !isOwnerOfAllBranches({
+          adminBranches: adminBranches.length,
+          activeAdminBranches: adminBranches.filter(
+            (branch) => branch.status === BranchStatus.ACTIVE,
+          ).length,
+          activeBranches: branches.filter(
+            (branch) => branch.status === BranchStatus.ACTIVE,
+          ).length,
+        })
       ) {
         throw new ForbiddenException({
           message:

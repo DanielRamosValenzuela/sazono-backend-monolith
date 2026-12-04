@@ -209,6 +209,7 @@ describe('AuthService.login', () => {
     const profileWith = (
       roles: Array<{ branchId: string; role: string }>,
       branchCount: number,
+      inactiveBranchIds: string[] = [],
     ) => {
       signInWithPasswordMock.mockResolvedValue({
         authUserId: 'auth-1',
@@ -231,7 +232,12 @@ describe('AuthService.login', () => {
           branchRoles: roles.map((branchRole) => ({
             ...branchRole,
             status: 'ACTIVE',
-            branch: { name: branchRole.branchId, status: 'ACTIVE' },
+            branch: {
+              name: branchRole.branchId,
+              status: inactiveBranchIds.includes(branchRole.branchId)
+                ? 'INACTIVE'
+                : 'ACTIVE',
+            },
           })),
         },
       ]);
@@ -271,6 +277,38 @@ describe('AuthService.login', () => {
 
     it('is false for staff without roles', async () => {
       const result = await profileWith([], 0);
+
+      expect(result.user.isRestaurantOwner).toBe(false);
+    });
+
+    it('ignores INACTIVE branches where the user has no role', async () => {
+      const result = await profileWith([{ branchId: 'b1', role: 'ADMIN' }], 1);
+
+      expect(result.user.isRestaurantOwner).toBe(true);
+    });
+
+    it('ignores INACTIVE branches the user administers', async () => {
+      const result = await profileWith(
+        [
+          { branchId: 'b1', role: 'ADMIN' },
+          { branchId: 'b2', role: 'ADMIN' },
+        ],
+        1,
+        ['b2'],
+      );
+
+      expect(result.user.isRestaurantOwner).toBe(true);
+    });
+
+    it('is false when an ACTIVE branch is not administered', async () => {
+      const result = await profileWith(
+        [
+          { branchId: 'b1', role: 'ADMIN' },
+          { branchId: 'b2', role: 'ADMIN' },
+        ],
+        2,
+        ['b2'],
+      );
 
       expect(result.user.isRestaurantOwner).toBe(false);
     });

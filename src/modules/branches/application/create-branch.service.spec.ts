@@ -25,13 +25,26 @@ type BranchCreationResult = {
   };
 };
 
+type BranchRow = {
+  status: 'ACTIVE' | 'INACTIVE';
+  staffUserRoles: Array<{ id: string }>;
+};
+
+type BranchSpec = { status?: 'ACTIVE' | 'INACTIVE'; admin: boolean };
+
+const toRows = (branches: BranchSpec[]): BranchRow[] =>
+  branches.map((branch) => ({
+    status: branch.status ?? 'ACTIVE',
+    staffUserRoles: branch.admin ? [{ id: 'role' }] : [],
+  }));
+
 type TransactionClient = {
   $queryRaw: jest.Mock<
     Promise<Array<{ branch_quota: number; status: string }>>,
     [unknown]
   >;
   branch: {
-    count: jest.Mock<Promise<number>, [unknown]>;
+    findMany: jest.Mock<Promise<BranchRow[]>, [unknown]>;
     create: jest.Mock<Promise<BranchCreationResult>, [unknown]>;
   };
   staffUserBranchRole: {
@@ -62,7 +75,7 @@ describe('CreateBranchService', () => {
 
   function mockTransaction(options: {
     quota?: number;
-    branchCount?: number;
+    branches?: BranchSpec[];
     lockRows?: Array<{ branch_quota: number; status: string }>;
     createdBranch?: BranchCreationResult;
   }) {
@@ -73,9 +86,9 @@ describe('CreateBranchService', () => {
           { branch_quota: options.quota ?? 5, status: 'ACTIVE' },
         ],
       );
-    const countMock = jest
-      .fn<Promise<number>, [unknown]>()
-      .mockResolvedValue(options.branchCount ?? 0);
+    const findManyMock = jest
+      .fn<Promise<BranchRow[]>, [unknown]>()
+      .mockResolvedValue(toRows(options.branches ?? []));
     const createBranchMock = jest
       .fn<Promise<BranchCreationResult>, [unknown]>()
       .mockResolvedValue(
@@ -99,14 +112,14 @@ describe('CreateBranchService', () => {
     transactionMock.mockImplementation((callback) =>
       callback({
         $queryRaw: queryRawMock,
-        branch: { count: countMock, create: createBranchMock },
+        branch: { findMany: findManyMock, create: createBranchMock },
         staffUserBranchRole: { create: createBranchRoleMock },
       }),
     );
 
     return {
       queryRawMock,
-      countMock,
+      findManyMock,
       createBranchMock,
       createBranchRoleMock,
     };
@@ -140,7 +153,6 @@ describe('CreateBranchService', () => {
     });
     const { createBranchMock, createBranchRoleMock } = mockTransaction({
       quota: 5,
-      branchCount: 0,
       createdBranch: {
         id: 'branch-1',
         restaurantId: 'restaurant-1',
@@ -181,16 +193,16 @@ describe('CreateBranchService', () => {
       status: StaffUserStatus.ACTIVE,
       branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
     });
-    const { queryRawMock, countMock, createBranchMock } = mockTransaction({
+    const { queryRawMock, findManyMock, createBranchMock } = mockTransaction({
       quota: 2,
-      branchCount: 1,
+      branches: [{ admin: true }],
     });
 
     await service.execute(authUser('staff-7'), { name: 'Vitacura' });
 
     const lockOrder = queryRawMock.mock.invocationCallOrder[0];
-    expect(lockOrder).toBeLessThan(countMock.mock.invocationCallOrder[0]);
-    expect(countMock.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(lockOrder).toBeLessThan(findManyMock.mock.invocationCallOrder[0]);
+    expect(findManyMock.mock.invocationCallOrder[0]).toBeLessThan(
       createBranchMock.mock.invocationCallOrder[0],
     );
   });
@@ -208,10 +220,7 @@ describe('CreateBranchService', () => {
         status: StaffUserStatus.ACTIVE,
         branchRoles: [],
       });
-      const { createBranchMock } = mockTransaction({
-        quota: 5,
-        branchCount: 0,
-      });
+      const { createBranchMock } = mockTransaction({ quota: 5 });
 
       await service.execute(authUser('staff-1'), {
         name: 'Providencia',
@@ -258,7 +267,7 @@ describe('CreateBranchService', () => {
     });
     const { createBranchMock, createBranchRoleMock } = mockTransaction({
       quota: 1,
-      branchCount: 1,
+      branches: [{ admin: true }],
     });
 
     await expect(
@@ -281,7 +290,7 @@ describe('CreateBranchService', () => {
     });
     const { createBranchMock } = mockTransaction({
       quota: 5,
-      branchCount: 1,
+      branches: [{ admin: false }],
     });
 
     await expect(
@@ -302,7 +311,7 @@ describe('CreateBranchService', () => {
     });
     const { createBranchMock } = mockTransaction({
       quota: 5,
-      branchCount: 2,
+      branches: [{ admin: true }, { admin: false }],
     });
 
     const attempt = service.execute(authUser('staff-5'), { name: 'Vitacura' });
@@ -327,7 +336,7 @@ describe('CreateBranchService', () => {
     });
     mockTransaction({
       quota: 5,
-      branchCount: 2,
+      branches: [{ admin: true }, { admin: true }],
       createdBranch: {
         id: 'branch-3',
         restaurantId: 'restaurant-1',
@@ -351,12 +360,14 @@ describe('CreateBranchService', () => {
       status: StaffUserStatus.ACTIVE,
       branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
     });
-    const { countMock, createBranchMock } = mockTransaction({ lockRows: [] });
+    const { findManyMock, createBranchMock } = mockTransaction({
+      lockRows: [],
+    });
 
     await expect(
       service.execute(authUser('staff-8'), { name: 'Vitacura' }),
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect(countMock).not.toHaveBeenCalled();
+    expect(findManyMock).not.toHaveBeenCalled();
     expect(createBranchMock).not.toHaveBeenCalled();
   });
 
@@ -367,7 +378,7 @@ describe('CreateBranchService', () => {
       status: StaffUserStatus.ACTIVE,
       branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
     });
-    const { countMock, createBranchMock } = mockTransaction({
+    const { findManyMock, createBranchMock } = mockTransaction({
       lockRows: [{ branch_quota: 5, status: 'INACTIVE' }],
     });
 
@@ -377,59 +388,193 @@ describe('CreateBranchService', () => {
       status: 401,
       response: { code: 'RESTAURANT_INACTIVE' },
     });
-    expect(countMock).not.toHaveBeenCalled();
+    expect(findManyMock).not.toHaveBeenCalled();
     expect(createBranchMock).not.toHaveBeenCalled();
   });
 
-  it('lets only one of two concurrent creates through when a single slot is left', async () => {
-    staffUserFindFirstMock.mockResolvedValue({
+  describe('inactive branches and concurrent creates', () => {
+    const staffRow = (
+      branchRoles: Array<{ branchId: string; role: Role }>,
+    ) => ({
       id: 'staff-9',
       restaurantId: 'restaurant-1',
       status: StaffUserStatus.ACTIVE,
-      branchRoles: [{ branchId: 'branch-1', role: Role.ADMIN }],
+      branchRoles,
     });
-    let branches = 1;
-    let gate: Promise<void> = Promise.resolve();
-    transactionMock.mockImplementation((callback) => {
-      const run = gate.then(() =>
-        callback({
-          $queryRaw: jest
-            .fn()
-            .mockResolvedValue([{ branch_quota: 2, status: 'ACTIVE' }]),
-          branch: {
-            count: jest
+
+    function statefulRestaurant(
+      quota: number,
+      initial: Array<{ status: 'ACTIVE' | 'INACTIVE'; admin: boolean }>,
+    ) {
+      const branches = [...initial];
+      let gate: Promise<void> = Promise.resolve();
+
+      transactionMock.mockImplementation((callback) => {
+        const run = gate.then(() =>
+          callback({
+            $queryRaw: jest
               .fn()
-              .mockImplementation(() => Promise.resolve(branches)),
-            create: jest.fn().mockImplementation(() => {
-              branches += 1;
-              return Promise.resolve({
-                id: `branch-${branches}`,
-                restaurantId: 'restaurant-1',
-                name: 'Nueva',
-                address: null,
-                settings: null,
-              });
-            }),
-          },
-          staffUserBranchRole: {
-            create: jest.fn().mockResolvedValue({ id: 'role' }),
-          },
-        }),
+              .mockResolvedValue([{ branch_quota: quota, status: 'ACTIVE' }]),
+            branch: {
+              findMany: jest
+                .fn()
+                .mockImplementation(() => Promise.resolve(toRows(branches))),
+              create: jest.fn().mockImplementation(() => {
+                branches.push({ status: 'ACTIVE', admin: false });
+
+                return Promise.resolve({
+                  id: `branch-${branches.length}`,
+                  restaurantId: 'restaurant-1',
+                  name: 'Nueva',
+                  address: null,
+                  settings: null,
+                });
+              }),
+            },
+            staffUserBranchRole: {
+              create: jest.fn().mockImplementation(() => {
+                branches[branches.length - 1].admin = true;
+
+                return Promise.resolve({ id: 'role' });
+              }),
+            },
+          }),
+        );
+        gate = run.then(
+          () => undefined,
+          () => undefined,
+        );
+
+        return run;
+      });
+
+      return branches;
+    }
+
+    it('lets only one of two concurrent creates through when a single slot is left', async () => {
+      staffUserFindFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
       );
-      gate = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      return run;
+      const branches = statefulRestaurant(2, [
+        { status: 'ACTIVE', admin: true },
+      ]);
+
+      const results = await Promise.allSettled([
+        service.execute(authUser('staff-9'), { name: 'Uno' }),
+        service.execute(authUser('staff-9'), { name: 'Dos' }),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      expect(branches).toHaveLength(2);
     });
 
-    const results = await Promise.allSettled([
-      service.execute(authUser('staff-9'), { name: 'Uno' }),
-      service.execute(authUser('staff-9'), { name: 'Dos' }),
-    ]);
+    it('creates every parallel branch the quota allows and refuses the rest only with the quota error', async () => {
+      staffUserFindFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+      const branches = statefulRestaurant(3, [
+        { status: 'ACTIVE', admin: true },
+      ]);
 
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
-    expect(branches).toBe(2);
+      const results = await Promise.allSettled(
+        ['Uno', 'Dos', 'Tres', 'Cuatro'].map((name) =>
+          service.execute(authUser('staff-9'), { name }),
+        ),
+      );
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      );
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+      expect(rejected).toHaveLength(2);
+
+      for (const failure of rejected) {
+        expect(failure.reason).toMatchObject({
+          message: expect.stringContaining('limite de sucursales') as unknown,
+        });
+        expect(failure.reason).not.toMatchObject({
+          response: { code: 'RESTAURANT_OWNER_REQUIRED' },
+        });
+      }
+
+      expect(branches).toHaveLength(3);
+    });
+
+    it('does not refuse parallel creates of the first branch of a restaurant with a stale empty role list', async () => {
+      staffUserFindFirstMock.mockResolvedValue(staffRow([]));
+      const branches = statefulRestaurant(2, []);
+
+      const results = await Promise.allSettled([
+        service.execute(authUser('staff-9'), { name: 'Uno' }),
+        service.execute(authUser('staff-9'), { name: 'Dos' }),
+        service.execute(authUser('staff-9'), { name: 'Tres' }),
+      ]);
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      );
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0].reason).toMatchObject({
+        message: expect.stringContaining('limite de sucursales') as unknown,
+      });
+      expect(branches).toHaveLength(2);
+    });
+
+    it('ignores INACTIVE branches where the admin has no role when checking ownership', async () => {
+      staffUserFindFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+      const branches = statefulRestaurant(5, [
+        { status: 'ACTIVE', admin: true },
+        { status: 'INACTIVE', admin: false },
+        { status: 'INACTIVE', admin: false },
+      ]);
+
+      const result = await service.execute(authUser('staff-9'), {
+        name: 'Nueva',
+      });
+
+      expect(result.assignedRole).toBe(Role.ADMIN);
+      expect(branches).toHaveLength(4);
+    });
+
+    it('ignores INACTIVE branches the admin administers', async () => {
+      staffUserFindFirstMock.mockResolvedValue(
+        staffRow([
+          { branchId: 'branch-1', role: Role.ADMIN },
+          { branchId: 'branch-2', role: Role.ADMIN },
+        ]),
+      );
+      statefulRestaurant(5, [
+        { status: 'ACTIVE', admin: true },
+        { status: 'INACTIVE', admin: true },
+      ]);
+
+      await expect(
+        service.execute(authUser('staff-9'), { name: 'Nueva' }),
+      ).resolves.toMatchObject({ assignedRole: Role.ADMIN });
+    });
+
+    it('still refuses an admin who misses an ACTIVE branch even when other branches are INACTIVE', async () => {
+      staffUserFindFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+      const branches = statefulRestaurant(5, [
+        { status: 'ACTIVE', admin: true },
+        { status: 'ACTIVE', admin: false },
+        { status: 'INACTIVE', admin: false },
+      ]);
+
+      await expect(
+        service.execute(authUser('staff-9'), { name: 'Nueva' }),
+      ).rejects.toMatchObject({
+        response: { code: 'RESTAURANT_OWNER_REQUIRED' },
+      });
+      expect(branches).toHaveLength(3);
+    });
   });
 });
