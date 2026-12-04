@@ -227,6 +227,82 @@ describe('enqueueStationTicketPrint', () => {
     expect(fake.printJob.createMany.mock.calls[0][0].skipDuplicates).toBe(true);
   });
 
+  it('freezes allergens and the allergy banner into the document', async () => {
+    const { tx, fake, created } = makeTx({
+      ticket: ticketRow({
+        order: {
+          ...ticketRow().order,
+          notes: 'Alergia al maní',
+        },
+        stationTicketItems: [
+          {
+            quantity: 1,
+            orderItem: {
+              nameSnapshot: 'Pizza',
+              notes: null,
+              modifiers: [],
+              menuItem: { dietaryTags: ['GLUTEN', 'VEGAN', 'LACTOSE'] },
+            },
+          },
+          {
+            quantity: 1,
+            orderItem: {
+              nameSnapshot: 'Agua',
+              notes: null,
+              modifiers: [],
+              menuItem: null,
+            },
+          },
+        ],
+      }),
+      printers: [printer('p-1')],
+    });
+
+    await enqueueStationTicketPrintsUnsafe(tx, ['st-1']);
+
+    const args = fake.stationTicket.findMany.mock.calls[0][0];
+
+    expect(args.relationLoadStrategy).toBe('join');
+    expect(
+      args.include.stationTicketItems.include.orderItem.include.menuItem,
+    ).toEqual({ select: { dietaryTags: true } });
+    expect(created[0].document.banners).toEqual(['** ALERGIA **']);
+    expect(created[0].document.lines[0].allergens).toEqual([
+      'gluten',
+      'lactosa',
+    ]);
+    expect('allergens' in created[0].document.lines[1]).toBe(false);
+  });
+
+  it('adds the allergy banner from a line note only and omits it otherwise', async () => {
+    const lineNote = makeTx({
+      ticket: ticketRow({
+        stationTicketItems: [
+          {
+            quantity: 1,
+            orderItem: {
+              nameSnapshot: 'Pizza',
+              notes: 'tengo celiaquía',
+              modifiers: [],
+            },
+          },
+        ],
+      }),
+      printers: [printer('p-1')],
+    });
+    const plain = makeTx({
+      ticket: ticketRow(),
+      printers: [printer('p-1')],
+    });
+
+    await enqueueStationTicketPrintsUnsafe(lineNote.tx, ['st-1']);
+    await enqueueStationTicketPrintsUnsafe(plain.tx, ['st-1']);
+
+    expect(lineNote.created[0].document.banners).toEqual(['** ALERGIA **']);
+    expect(plain.created[0].document.banners).toEqual([]);
+    expect('allergens' in plain.created[0].document.lines[0]).toBe(false);
+  });
+
   it('assigns the next print code when the station has printers but no code', async () => {
     const { tx, fake } = makeTx({
       ticket: ticketRow({

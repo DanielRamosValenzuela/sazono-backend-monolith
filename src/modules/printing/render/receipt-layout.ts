@@ -1,4 +1,7 @@
-import type { ReceiptDocument } from '../domain/receipt-document';
+import {
+  ALLERGY_BANNER,
+  type ReceiptDocument,
+} from '../domain/receipt-document';
 
 export type LayoutLine = {
   text: string;
@@ -113,6 +116,11 @@ export function layoutReceipt(
   );
 
   for (const banner of doc.banners) {
+    if (banner === ALLERGY_BANNER && fitsDouble(banner, columns)) {
+      out.push(centered(banner, 2, true));
+      continue;
+    }
+
     for (const row of wrapText(banner, columns, 0, 0)) {
       out.push(centered(row.trim(), 1, true));
     }
@@ -186,6 +194,17 @@ export function layoutReceipt(
         ITEM_INDENT + 2,
       )) {
         out.push(plain(row));
+      }
+    }
+
+    if (line.allergens?.length) {
+      for (const row of wrapText(
+        `CONTIENE: ${line.allergens.join(', ')}`,
+        columns,
+        ITEM_INDENT,
+        ITEM_INDENT + 2,
+      )) {
+        out.push(plain(row, true));
       }
     }
 

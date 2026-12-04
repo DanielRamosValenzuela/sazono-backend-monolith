@@ -939,6 +939,7 @@ describe('PrintJobsService', () => {
 
     expect(preview.text).toContain('#PZ-023');
     expect(preview.text).toContain('*** Pizza ***');
+    expect(preview.text).toContain('CONTIENE: gluten, lactosa');
     expect(preview.html).toContain('class="receipt"');
     expect(preview.htmlDocument).toContain('<!doctype html>');
     expect(preview.columns).toBe(48);

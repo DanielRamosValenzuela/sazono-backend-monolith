@@ -5,7 +5,10 @@ export type ReceiptLine = {
   name: string;
   options: string[];
   note: string | null;
+  allergens?: string[];
 };
+
+export const ALLERGY_BANNER = '** ALERGIA **';
 
 export type ReceiptDocument = {
   v: 1;

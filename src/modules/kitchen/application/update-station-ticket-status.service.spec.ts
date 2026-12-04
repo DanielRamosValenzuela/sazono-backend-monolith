@@ -242,6 +242,54 @@ describe('UpdateStationTicketStatusService', () => {
     expect(ticketFindUniqueOrThrowMock).not.toHaveBeenCalled();
   });
 
+  it('includes allergens and allergyAlert in the status change response', async () => {
+    const base = buildTicket();
+    const ticket = {
+      ...base,
+      order: { ...base.order, notes: 'alergia al maní' },
+      stationTicketItems: base.stationTicketItems.map((row) => ({
+        ...row,
+        orderItem: {
+          ...row.orderItem,
+          menuItem: { dietaryTags: ['EGG', 'VEGAN', 'GLUTEN'] },
+        },
+      })),
+    } as unknown as typeof base;
+
+    arrange({
+      ticket,
+      orderTicketStatuses: [StationTicketStatus.READY],
+    });
+
+    const result = await service.execute(authUser, 'ticket-1', {
+      status: StationTicketStatus.READY,
+    });
+
+    expect(result.allergyAlert).toBe(true);
+    expect(result.items[0].allergens).toEqual(['GLUTEN', 'EGG']);
+  });
+
+  it('includes allergens and allergyAlert when the status was already applied', async () => {
+    const base = buildTicket({ status: StationTicketStatus.READY });
+
+    arrange({
+      ticket: {
+        ...base,
+        stationTicketItems: base.stationTicketItems.map((row) => ({
+          ...row,
+          orderItem: { ...row.orderItem, notes: 'tengo celiaquía' },
+        })),
+      } as unknown as typeof base,
+    });
+
+    const result = await service.execute(authUser, 'ticket-1', {
+      status: StationTicketStatus.READY,
+    });
+
+    expect(result.allergyAlert).toBe(true);
+    expect(result.items[0].allergens).toEqual([]);
+  });
+
   it('emits the whole-order ready event once the order rolls up to READY', async () => {
     arrange({
       lockedOrderStatus: OrderStatus.PARTIALLY_READY,

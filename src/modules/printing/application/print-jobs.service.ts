@@ -250,6 +250,7 @@ export class PrintJobsService {
             name: 'Pizza 3 quesos',
             notes: 'sin oregano',
             options: ['Masa > Delgada'],
+            allergens: ['gluten', 'lactosa'],
           },
           {
             quantity: 2,
