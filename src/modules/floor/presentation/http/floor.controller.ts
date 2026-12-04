@@ -32,6 +32,7 @@ import { ListBranchStaffService } from '../../application/list-branch-staff.serv
 import { ListTablesService } from '../../application/list-tables.service';
 import { ListTableZonesService } from '../../application/list-table-zones.service';
 import { ListCounterSessionsService } from '../../application/list-counter-sessions.service';
+import { GetCounterBoardService } from '../../application/get-counter-board.service';
 import { OpenCounterSessionService } from '../../application/open-counter-session.service';
 import { RenameCounterSessionService } from '../../application/rename-counter-session.service';
 import { OpenTableSessionService } from '../../application/open-table-session.service';
@@ -47,10 +48,12 @@ import {
   AssignTableSessionDto,
   BranchStaffMemberResponseDto,
   CloseTableSessionDto,
+  CounterBoardResponseDto,
   CounterSessionListItemDto,
   CounterSessionResponseDto,
   CreateTableDto,
   CreateTableZoneDto,
+  ListCounterBoardQueryDto,
   ListCounterSessionsQueryDto,
   ListTablesQueryDto,
   OpenCounterSessionDto,
@@ -92,6 +95,7 @@ export class FloorController {
     private readonly updateTableService: UpdateTableService,
     private readonly rotateTableQrService: RotateTableQrService,
     private readonly deleteTableService: DeleteTableService,
+    private readonly getCounterBoardService: GetCounterBoardService,
   ) {}
 
   @Post('tables')
@@ -369,6 +373,20 @@ export class FloorController {
     @Query() query: ListCounterSessionsQueryDto,
   ): Promise<CounterSessionListItemDto[]> {
     return this.listCounterSessionsService.execute(authUser, query);
+  }
+
+  @Get('counter-board')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Tablero de mesa virtual en una sola consulta: secciones ready, active y done con conteos, busqueda por numero o nombre y limites por seccion.',
+  })
+  getCounterBoard(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Query() query: ListCounterBoardQueryDto,
+  ): Promise<CounterBoardResponseDto> {
+    return this.getCounterBoardService.execute(authUser, query);
   }
 
   @Patch('counter-sessions/:tableSessionId')

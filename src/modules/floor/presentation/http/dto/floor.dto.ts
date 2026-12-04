@@ -481,3 +481,104 @@ export class CounterSessionListItemDto {
   })
   readyAt?: string;
 }
+
+export const COUNTER_BOARD_SECTION_VALUES = [
+  'ready',
+  'active',
+  'done',
+] as const;
+
+export class ListCounterBoardQueryDto extends ListCounterSessionsQueryDto {
+  @ApiPropertyOptional({
+    maxLength: 40,
+    description:
+      'Busqueda por subcadena en el numero de ticket o en el nombre del cliente. Se ignora un # inicial y no distingue mayusculas.',
+  })
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(40)
+  q?: string;
+
+  @ApiPropertyOptional({
+    enum: COUNTER_BOARD_SECTION_VALUES,
+    description:
+      'Si se envia, solo esa seccion trae mesas; las otras vienen vacias y los conteos siempre vienen completos.',
+  })
+  @IsOptional()
+  @IsIn(COUNTER_BOARD_SECTION_VALUES)
+  section?: (typeof COUNTER_BOARD_SECTION_VALUES)[number];
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 200,
+    default: 50,
+    description: 'Maximo de mesas de cada una de las secciones ready y active.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 200,
+    default: 10,
+    description: 'Maximo de mesas de la seccion done.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(200)
+  doneLimit?: number;
+}
+
+export class CounterBoardCountsDto {
+  @ApiProperty({ example: 12 })
+  total!: number;
+
+  @ApiProperty({ example: 3 })
+  ready!: number;
+
+  @ApiProperty({ example: 5 })
+  active!: number;
+
+  @ApiProperty({ example: 4 })
+  done!: number;
+}
+
+export class CounterBoardSectionsDto {
+  @ApiProperty({ type: [CounterSessionListItemDto] })
+  ready!: CounterSessionListItemDto[];
+
+  @ApiProperty({ type: [CounterSessionListItemDto] })
+  active!: CounterSessionListItemDto[];
+
+  @ApiProperty({ type: [CounterSessionListItemDto] })
+  done!: CounterSessionListItemDto[];
+}
+
+export class CounterBoardResponseDto {
+  @ApiProperty({
+    example: 12,
+    description:
+      'Mesas virtuales abiertas del alcance (mine aplicado, q no aplicado).',
+  })
+  totalOpen!: number;
+
+  @ApiProperty({
+    example: 3,
+    description:
+      'Mesas del alcance (mine aplicado, q no) con comida pendiente: WAITING, PREPARING, PARTIALLY_READY o READY.',
+  })
+  foodPending!: number;
+
+  @ApiProperty({ type: CounterBoardCountsDto })
+  counts!: CounterBoardCountsDto;
+
+  @ApiProperty({ type: CounterBoardSectionsDto })
+  sections!: CounterBoardSectionsDto;
+}

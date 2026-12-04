@@ -16,6 +16,7 @@ import { ListTablesService } from './application/list-tables.service';
 import { ListTableZonesService } from './application/list-table-zones.service';
 import { EnsureCounterTableService } from './application/ensure-counter-table.service';
 import { ListCounterSessionsService } from './application/list-counter-sessions.service';
+import { GetCounterBoardService } from './application/get-counter-board.service';
 import { OpenCounterSessionService } from './application/open-counter-session.service';
 import { RenameCounterSessionService } from './application/rename-counter-session.service';
 import { OpenTableSessionService } from './application/open-table-session.service';
@@ -55,6 +56,7 @@ import { FloorController } from './presentation/http/floor.controller';
     EnsureCounterTableService,
     OpenCounterSessionService,
     ListCounterSessionsService,
+    GetCounterBoardService,
     RenameCounterSessionService,
     AbandonStaleCounterSessionsService,
     AbandonStaleCounterSessionsScheduler,
