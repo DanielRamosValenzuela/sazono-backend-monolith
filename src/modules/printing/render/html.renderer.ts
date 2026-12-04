@@ -1,5 +1,5 @@
 import type { ReceiptDocument } from '../domain/receipt-document';
-import { layoutReceipt } from './receipt-layout';
+import { layoutDocument } from './layout-document';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -59,7 +59,7 @@ export function renderHtmlFragment(
   options: HtmlRenderOptions,
 ): string {
   const copies = Math.max(options.copies ?? doc.copies, 1);
-  const rows = layoutReceipt(doc, options.columns)
+  const rows = layoutDocument(doc, options.columns)
     .map((line) => {
       if (line.kind === 'cut') {
         return '<div class="cut"></div>';
