@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BillStatus, TableSessionStatus } from '@prisma/client';
+import { ActiveBillSplitSummaryResponseDto } from '../../../../payments/presentation/http/dto/diner-split.dto';
 
 export class BillResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -43,6 +44,14 @@ export class BillResponseDto {
 
   @ApiProperty({ nullable: true, required: false })
   closeReason!: string | null;
+
+  @ApiProperty({
+    type: ActiveBillSplitSummaryResponseDto,
+    nullable: true,
+    description:
+      'Resumen de la división de cuenta en curso (null si no hay o la cuenta ya no admite pagos).',
+  })
+  activeSplit!: ActiveBillSplitSummaryResponseDto | null;
 }
 
 export class BranchOpenBillResponseDto {
@@ -84,4 +93,12 @@ export class BranchOpenBillResponseDto {
 
   @ApiProperty({ example: '0' })
   remainingAmount!: string;
+
+  @ApiProperty({
+    type: ActiveBillSplitSummaryResponseDto,
+    nullable: true,
+    description:
+      'Resumen de la división de cuenta en curso (null si no hay o la cuenta ya no admite pagos).',
+  })
+  activeSplit!: ActiveBillSplitSummaryResponseDto | null;
 }

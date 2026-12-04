@@ -1,8 +1,11 @@
+import { ConflictException } from '@nestjs/common';
 import {
   BillSplitParticipantStatus,
   BillSplitStatus,
+  PaymentAttemptStatus,
   Prisma,
 } from '@prisma/client';
+import { PAYMENT_IN_PROGRESS_WINDOW_MS } from '../../billing/application/bill-discount-support';
 
 export const ACTIVE_SPLIT_STATUSES: BillSplitStatus[] = [
   BillSplitStatus.OPEN,
@@ -30,6 +33,31 @@ export async function cancelUnpaidSplitShares(
     },
     data: { status: BillSplitParticipantStatus.CANCELLED },
   });
+}
+
+export async function assertNoSplitPaymentInProgress(
+  tx: Prisma.TransactionClient,
+  participantIds: string[],
+): Promise<void> {
+  const payingNow = await tx.paymentAttempt.findFirst({
+    where: {
+      status: PaymentAttemptStatus.PENDING,
+      billSplitParticipantId: { in: participantIds },
+      providerReference: { not: null },
+      createdAt: {
+        gte: new Date(Date.now() - PAYMENT_IN_PROGRESS_WINDOW_MS),
+      },
+    },
+    select: { id: true },
+  });
+
+  if (payingNow) {
+    throw new ConflictException({
+      message:
+        'Un comensal está completando un pago en línea. Espera unos minutos y vuelve a intentar.',
+      code: 'SPLIT_PAYMENT_PENDING',
+    });
+  }
 }
 
 export async function reconcileBillSplit(

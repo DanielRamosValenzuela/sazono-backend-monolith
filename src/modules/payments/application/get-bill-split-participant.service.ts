@@ -23,14 +23,24 @@ export class GetBillSplitParticipantService {
       where: {
         participantToken,
       },
+      relationLoadStrategy: 'join',
       select: {
         id: true,
         displayName: true,
         allocatedAmount: true,
         paidAmount: true,
         status: true,
+        items: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: {
+            quantity: true,
+            amount: true,
+            billItem: { select: { description: true } },
+          },
+        },
         billSplit: {
           select: {
+            splitMode: true,
             bill: {
               select: {
                 branchId: true,
@@ -88,6 +98,12 @@ export class GetBillSplitParticipantService {
 
     return {
       participantId: participant.id,
+      splitMode: participant.billSplit.splitMode,
+      items: participant.items.map((item) => ({
+        description: item.billItem.description,
+        quantity: item.quantity,
+        amount: item.amount.toString(),
+      })),
       displayName: participant.displayName,
       allocatedAmount: participant.allocatedAmount.toString(),
       paidAmount: participant.paidAmount.toString(),

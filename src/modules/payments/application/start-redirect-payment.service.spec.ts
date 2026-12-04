@@ -27,6 +27,7 @@ describe('StartRedirectPaymentService', () => {
   const orderFindUniqueMock = jest.fn();
   const tableSessionFindFirstMock = jest.fn();
   const billSplitParticipantFindUniqueMock = jest.fn();
+  const billSplitFindFirstMock = jest.fn().mockResolvedValue(null);
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
   const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
@@ -35,6 +36,7 @@ describe('StartRedirectPaymentService', () => {
     order: { findUnique: orderFindUniqueMock },
     tableSession: { findFirst: tableSessionFindFirstMock },
     billSplitParticipant: { findUnique: billSplitParticipantFindUniqueMock },
+    billSplit: { findFirst: billSplitFindFirstMock },
     billDiscount: { findMany: jest.fn().mockResolvedValue([]) },
     paymentAttempt: {
       create: attemptCreateMock,
@@ -313,6 +315,46 @@ describe('StartRedirectPaymentService', () => {
       ).rejects.toMatchObject({ response: { code: 'BILL_HAS_ACTIVE_CHARGE' } });
       expect(attemptCreateMock).not.toHaveBeenCalled();
       expect(chargeMock).not.toHaveBeenCalled();
+    });
+
+    it('blocks a partial payment while the bill has an active split', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(activeSession);
+      billSplitFindFirstMock.mockResolvedValueOnce({ id: 'split-1' });
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'SPLIT_ACTIVE_PARTIAL_BLOCKED' },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(chargeMock).not.toHaveBeenCalled();
+    });
+
+    it('does not look for splits when the full balance is paid', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(activeSession);
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-3' });
+      chargeMock.mockResolvedValue({
+        kind: 'REDIRECT',
+        providerReference: 'tbk-token-3',
+        redirectUrl: 'https://webpay3gint.transbank.cl/init',
+        method: 'POST',
+        fields: { token_ws: 'tbk-token-3' },
+        expiresAt: new Date('2026-07-27T12:10:00.000Z'),
+      });
+
+      await service.startForQrBill('qr-token-1', {
+        provider: PaymentGatewayProvider.TRANSBANK,
+        amount: '23600',
+      });
+
+      expect(billSplitFindFirstMock).not.toHaveBeenCalled();
+      expect(attemptCreateMock).toHaveBeenCalledTimes(1);
     });
 
     it('rejects a negative tip', async () => {

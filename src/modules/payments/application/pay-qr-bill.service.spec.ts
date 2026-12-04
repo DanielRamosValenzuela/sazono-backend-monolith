@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   BillStatus,
   Prisma,
@@ -28,6 +32,7 @@ function setup() {
   const prisma = {
     table: { findUnique: jest.fn() },
     tableSession: { findFirst: jest.fn() },
+    billSplit: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const settle = {
     execute: jest.fn().mockResolvedValue({ status: 'PAID' }),
@@ -211,5 +216,52 @@ describe('PayQrBillService', () => {
       ctx.service.execute('qr-1', { amount: 5000, cardToken: 'tok' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(ctx.settle.execute).not.toHaveBeenCalled();
+  });
+
+  describe('con una division activa', () => {
+    const open = (ctx: ReturnType<typeof setup>) => {
+      ctx.prisma.table.findUnique.mockResolvedValue({
+        id: 't1',
+        isVirtual: false,
+        status: TableStatus.AVAILABLE,
+      });
+      ctx.prisma.tableSession.findFirst.mockResolvedValue(makeSession());
+      ctx.prisma.billSplit.findFirst.mockResolvedValue({ id: 'split-1' });
+    };
+
+    it('bloquea un pago parcial antes de cobrar', async () => {
+      const ctx = setup();
+      open(ctx);
+
+      const error: unknown = await ctx.service
+        .execute('qr-1', { amount: '1000' })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'SPLIT_ACTIVE_PARTIAL_BLOCKED',
+      });
+      expect(ctx.settle.execute).not.toHaveBeenCalled();
+    });
+
+    it('permite pagar el saldo completo sin consultar divisiones', async () => {
+      const ctx = setup();
+      open(ctx);
+
+      await ctx.service.execute('qr-1', { amount: '8000' });
+
+      expect(ctx.prisma.billSplit.findFirst).not.toHaveBeenCalled();
+      expect(ctx.settle.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('sigue permitiendo un pago parcial cuando no hay division activa', async () => {
+      const ctx = setup();
+      open(ctx);
+      ctx.prisma.billSplit.findFirst.mockResolvedValue(null);
+
+      await ctx.service.execute('qr-1', { amount: '1000' });
+
+      expect(ctx.settle.execute).toHaveBeenCalledTimes(1);
+    });
   });
 });

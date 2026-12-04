@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, TableStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
+import { assertSplitAllowsPartialPayment } from './assert-split-allows-partial-payment';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import { PaymentChannel } from '../domain/payment-channel';
 import { SettleBillPaymentService } from './settle-bill-payment.service';
@@ -53,6 +54,15 @@ export class PayQrBillService {
       );
     }
 
+    const amount = new Prisma.Decimal(dto.amount);
+
+    await assertSplitAllowsPartialPayment(
+      this.prisma,
+      activeSession.bill.id,
+      amount,
+      activeSession.bill.remainingAmount,
+    );
+
     return this.settleBillPaymentService.execute(
       PaymentChannel.QR_ONLINE,
       {
@@ -62,7 +72,7 @@ export class PayQrBillService {
         currency: activeSession.branch.restaurant.currency,
         restaurantId: activeSession.branch.restaurantId,
       },
-      new Prisma.Decimal(dto.amount),
+      amount,
       new Prisma.Decimal(dto.tipAmount ?? 0),
       buildCheckoutFromDto(dto),
     );
