@@ -24,7 +24,7 @@ La migración corre en una transacción implícita: si algo falla (por ejemplo u
 | RLS en `card_terminals`, `terminal_charges` y `_prisma_migrations` | C016 | `ENABLE ROW LEVEL SECURITY` sin políticas (el backend usa el rol propietario, que la ignora; `anon` y `authenticated` quedan sin acceso por PostgREST). `_prisma_migrations` va dentro de un bloque `DO` que solo actúa si la tabla existe. |
 | `branch_settings.tip_default_percent smallint NOT NULL DEFAULT 0` y `tip_presets smallint[] NOT NULL DEFAULT '{0,5,10}'` | C178 | `BranchTipConfigService` ya los lee con SQL crudo y detecta su existencia; con las columnas presentes la sugerencia de propina por sucursal queda activa. |
 | `branch_settings.require_open_cash_session` DEFAULT true | C091 | Solo cambia el default; las filas existentes conservan su valor. Coincide con el código que ya crea sucursales nuevas con la caja obligatoria. |
-| `menu_items.dietary_tags text[] NOT NULL DEFAULT '{}'` | C313 | La UI ya envía y lee `dietaryTags`. El DTO, el mapper y el QR del backend se hacen en la ronda siguiente. |
+| `menu_items.dietary_tags text[] NOT NULL DEFAULT '{}'` | C313 | La UI ya envía y lee `dietaryTags`. El DTO, el mapper, la carta pública QR y el duplicado de cartas se entregaron en la ronda 2 (doc 10). |
 | `orders.idempotency_key text` + índice único `(branch_id, idempotency_key)` | C065 fase 2 | Ver "Forma de la clave de órdenes". Las filas viejas y los clientes sin cabecera quedan con NULL (los NULL no chocan). |
 | Una sola división activa por cuenta | C144 | Primero cancela, por cuenta, todas las divisiones OPEN/PARTIALLY_PAID salvo la más reciente (`created_at DESC, id DESC`) y sus participantes pagables (PENDING, PARTIALLY_PAID, FAILED), igual que `cancelUnpaidSplitShares`; los participantes PAID y los pagos no se tocan. Luego `bill_splits_one_active_per_bill_idx` (único parcial). |
 | `bill_split_participants.participant_token` único | C144 | Índice único `bill_split_participants_participant_token_key`; convierte las tres búsquedas públicas por token en `findUnique`. |
@@ -45,7 +45,7 @@ La especificación de C030 proponía `(table_session_id, idempotency_key)` y la 
 
 - El cliente genera un UUID por intento, así que no hay choques reales entre sesiones; el alcance solo decide dónde se busca la repetición.
 - En la creación por QR la sesión se resuelve (y puede abrirse) después de leer la mesa. Con alcance de sucursal la repetición se detecta con un solo `findUnique({ branchId_idempotencyKey })` antes de abrir nada, también si la sesión se cerró entre el intento original y el reintento. Con alcance de sesión, un reintento tras el cierre abriría una sesión nueva y duplicaría la orden.
-- Es el mismo patrón de `terminal_charges (branch_id, idempotency_key)` y el servicio de la ronda siguiente puede comparar sesión, creador y contenido para responder 409 si la clave se reutiliza con otro cuerpo.
+- Es el mismo patrón de `terminal_charges (branch_id, idempotency_key)` y el servicio de la ronda 2 compara la sesión de mesa (la mesa en el flujo QR) y el contenido del pedido para responder 409 `IDEMPOTENCY_KEY_REUSED` si la clave se reutiliza con otro pedido (doc 11).
 
 `payment_attempts.idempotency_key` **no** se agrega: el código fusionado guarda la clave del cobro en `payments.provider_reference` (`manual-idem-<billId>-<key>`, ya único por `(provider, provider_reference)`), no en `payment_attempts`.
 
@@ -134,6 +134,8 @@ ALTER TABLE "terminal_charges" DISABLE ROW LEVEL SECURITY;
 
 Los índices de rendimiento no necesitan reversa (solo cuestan escritura); si se quisiera, basta `DROP INDEX IF EXISTS` con los nombres de la lista. Quitar la RLS no se recomienda. Para que Prisma considere la migración como no aplicada tras una reversa manual: `prisma migrate resolve --rolled-back 20261203120000_audit_hardening`.
 
-## Pendiente para la ronda siguiente
+## Entregado en la ronda 2 y pendiente
 
-Lógica de idempotencia de órdenes (cabecera `Idempotency-Key` en `POST /orders` y `POST /qr/tables/:token/orders`), manejo de `dietaryTags` en DTOs y QR, uso de `translations` con `upsert` nativo, y el `findUnique` de `Order.branchId_idempotencyKey`. El índice redundante `payments (bill_id, status)` queda cubierto por el nuevo `(bill_id, status, paid_at)` y puede retirarse en una limpieza posterior.
+Entregado: la lógica de idempotencia de órdenes (header `Idempotency-Key` en `POST /orders` y `POST /qr/tables/:qrToken/orders`, doc 11; la repetición se busca con `findFirst` sobre `(branchId, idempotencyKey)`, el par del índice único) y el manejo de `dietaryTags` en los DTOs, la carta de staff, la carta pública QR y el duplicado de cartas (doc 10).
+
+Sigue pendiente: el uso de `translations` con `upsert` nativo (hoy ningún servicio llama a `translation.upsert`) y el índice redundante `payments (bill_id, status)`, que queda cubierto por el nuevo `(bill_id, status, paid_at)` y puede retirarse en una limpieza posterior.

@@ -59,6 +59,11 @@ Códigos de error en `code`: `TERMINAL_BUSY` (el terminal tiene un cobro de otra
 
 Un mesero solo puede cobrar cuentas de mostrador, igual que el cobro manual.
 
+### Cobro en curso de una cuenta
+
+- La lista del mostrador (`GET /api/v1/floor/counter-sessions`, doc 26) trae por cuenta `activeTerminalChargeId`: el id del cobro más reciente en `PENDING`, `SENT` o `UNKNOWN`, o `null`. Con ese id la caja retoma el cobro tras recargar, sin pedir antes `GET terminal-charges?billId=&active=true`.
+- Mientras la cuenta tiene un cobro en esos tres estados, estas operaciones responden 409 con `code: BILL_HAS_ACTIVE_CHARGE` (sin `chargeId`; el mensaje distingue "en curso" de "sin confirmar" para `UNKNOWN`): aplicar o anular un descuento (la vista previa no), abandonar la sesión de mesa, cancelar una orden, cancelar un ticket de estación de una orden pospago y pagar la parte de un participante del split. La creación de otro cobro responde el mismo código con el `chargeId` del cobro que bloquea, como se indica arriba.
+
 ## 5. Conciliación
 
 `TerminalChargeReconcilerService` corre cada `CARD_TERMINAL_WORKER_INTERVAL_MS` (4 s) y avanza los cobros `PENDING` y `SENT` aunque el cajero haya cerrado la pantalla. Todas las transiciones son `updateMany ... where status in (...)`, por lo que el reconciliador y la consulta del cajero pueden coincidir sin duplicar el pago. Además `Payment` tiene único `(provider, providerReference)`.
@@ -110,4 +115,4 @@ Adaptador `infrastructure/mercado-pago-point.adapter.ts`, lógica pura en `domai
 - Agente local para terminales serial o USB.
 - Cobro con terminal para cuentas de mesa y split desde el salón (hoy solo el mostrador tiene cobro manual en la UI).
 - Cobros dudosos que el adquirente puede aclarar solo: consultar al proveedor en vez de pedir resolución manual.
-- Alerta al ADMIN cuando un cobro queda `UNKNOWN`.
+- Aviso activo al ADMIN cuando un cobro queda `UNKNOWN`: hoy el panel de atención de la sucursal (`GET /api/v1/analytics/branches/:branchId/attention`, `TERMINAL_CHARGES_UNKNOWN`, doc 14) cuenta esos cobros y muestra ejemplos, pero no se envía ninguna notificación.

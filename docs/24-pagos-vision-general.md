@@ -124,6 +124,9 @@ que `payment-config`. En el frontend, `split-payment.tsx` usa
 `qrApi.startSplitParticipantRedirectPayment` (`.../pay/redirect`) para
 Transbank.
 
+Diagnóstico original, anterior a la corrección (el punto 2 ya no describe el
+código del backend; el punto 3 describía el frontend de entonces):
+
 1. **Backend, cobro**: `POST split-participants/:token/pay/redirect`
    (`StartRedirectPaymentService.startForSplitParticipant`) funciona igual
    que los otros dos endpoints redirect. Esto SI esta conectado.
@@ -152,20 +155,18 @@ Transbank.
    de un solo proveedor, heredado de antes de Transbank, en vez del shape
    `options[]` que ya usa `QrPaymentConfigResponse`.
 
-Este gap esta documentado con este nivel de detalle en
-`src/modules/payments/README.md` (seccion "Transbank Webpay Plus Mall") y
-resumido en doc 12 y doc 22; del lado frontend, ver
-`sazono-ui/docs/03-frontend-ai-context.md` y
-`sazono-ui/docs/19-transbank-y-checkout-multi-proveedor.md` para el estado
-real (ninguno de los dos debe describir split como soportado para
-Transbank).
+Este gap estuvo documentado con este nivel de detalle en
+`src/modules/payments/README.md` (sección "Transbank Webpay Plus Mall") y
+resumido en doc 12 y doc 22; hoy ese README, el doc 12, el doc 22 y el doc 13
+lo dan por resuelto. Del lado frontend, `sazono-ui/docs/03-frontend-ai-context.md` y
+`sazono-ui/docs/19-transbank-y-checkout-multi-proveedor.md` son la referencia
+del estado real y no se verifican desde este repo.
 
-**Arreglarlo requiere trabajo en los dos repos**: exponer `options[]` (o
-campo equivalente) en el detalle del participante en este backend, y
-reusar `PaymentMethodOptions`/el flujo de redirect ya existente en el
-frontend. Mientras eso no pase, la alternativa aceptada es documentarlo como
-limitacion del MVP (lo que hace esta tabla) en vez de dejarlo pasar como si
-funcionara.
+El arreglo requería trabajo en los dos repos: exponer `options[]` en el
+detalle del participante en este backend (hecho, ver
+`docs/13-payments-split-and-resolution.md`) y reusar `PaymentMethodOptions`/el
+flujo de redirect ya existente en el frontend (la matriz de arriba lo da por
+conectado; ese lado no se verifica desde este repo).
 
 ## Como agregar un proveedor #3
 
@@ -179,9 +180,9 @@ Cada uno de estos aparece tambien en el doc especifico correspondiente (doc
 12, 21 o 22); esta es la lista consolidada para no tener que leer los cuatro
 para tener el panorama completo.
 
-1. **Split bill no soporta Transbank de punta a punta** — ver la matriz de
-   capacidad arriba. El unico gap de esta lista que es funcional, no solo de
-   documentacion o de un caso borde raro.
+1. ~~**Split bill no soporta Transbank de punta a punta**~~ — resuelto el
+   2026-10-06, ver la matriz de capacidad arriba. Ya no queda en esta lista
+   ningún gap funcional del descubrimiento de pasarelas.
 2. **Reconciliacion incompleta tras un crash entre `binary_mode` y
    finalize**: en el caso rarisimo de que el proceso se caiga entre el
    `charge()` sincrono de Mercado Pago y el `finalize` del mismo request, el

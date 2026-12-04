@@ -25,7 +25,7 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 - `fields[].field` es la ruta de la propiedad (`lines.0.quantity`) y `fields[].constraints` los nombres de `class-validator` (`isEmail`, `minLength`, `isUuid`, `whitelistValidation`...), para que la UI muestre el error junto al campo.
 - Nunca se devuelve el valor recibido.
 
-## Códigos de dominio (sala, leads, caja, propina)
+## Códigos de dominio (sala, leads, caja, propina, pedidos)
 
 | Código | Estado | Dónde | Campos extra |
 | --- | --- | --- | --- |
@@ -39,6 +39,8 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `CASH_OUT_EXCEEDS_DRAWER` | 409 | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado | `available` (pesos) |
 | `CASH_SESSION_ROLE_CANNOT_OPEN` | 409 | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja | |
 | `TIP_CONFIG_UNAVAILABLE` | 503 | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina | |
+| `ORDER_IDEMPOTENCY_KEY_INVALID` | 400 | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]` (doc 11) | |
+| `IDEMPOTENCY_KEY_REUSED` | 409 | las mismas rutas de pedidos con una clave ya usada por otro pedido o por otra sesión de mesa (staff) u otra mesa (QR) de la sucursal (doc 11); también `POST terminal-charges` (doc 49) | |
 
 ## Reglas para errores nuevos
 

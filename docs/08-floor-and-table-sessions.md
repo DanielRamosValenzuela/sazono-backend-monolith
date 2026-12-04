@@ -15,7 +15,9 @@ El modulo `floor` cubre la operacion basica del salon:
 - `PATCH /api/v1/floor/tables/:tableId` (codigo, nombre, capacidad 1 a 24, `status` `DISABLED` o `AVAILABLE`; ADMIN o SUPERVISOR)
 - `POST /api/v1/floor/tables/:tableId/rotate-qr` (solo ADMIN, el QR impreso anterior deja de funcionar)
 - `DELETE /api/v1/floor/tables/:tableId` (solo ADMIN, solo mesas que nunca tuvieron cuenta)
-- `GET /api/v1/floor/tables`
+- `GET /api/v1/floor/tables` (cada mesa trae `assistanceRequests`, ver "Avisos del comensal")
+- `POST /api/v1/floor/tables/:tableId/assistance/acknowledge` (marca atendido el aviso del comensal, ver "Avisos del comensal")
+- `POST /api/v1/qr/tables/:qrToken/assistance` (público: el comensal llama al mesero o pide la cuenta, ver "Avisos del comensal")
 - `POST /api/v1/floor/table-sessions/open`
 - `GET /api/v1/floor/tables/:tableId/current-session`
 - `POST /api/v1/floor/table-sessions/:tableSessionId/close`
@@ -38,6 +40,25 @@ El modulo `floor` cubre la operacion basica del salon:
 - nombres de zona y codigo/nombre de mesa se recortan (`trim`), no pueden quedar vacios (codigo hasta 20 y nombre hasta 60 caracteres) y su unicidad por sucursal ignora mayusculas (`409` si 'm01' ya existe como 'M01'); el indice unico en base de datos queda pendiente
 - deshabilitar una mesa o cambiar su codigo exige que no tenga cuenta activa (`409 TABLE_HAS_ACTIVE_SESSION`); el codigo es unico por sucursal sin distinguir mayusculas (`409 TABLE_CODE_TAKEN`); renombrar y cambiar la capacidad se permite siempre
 - eliminar una mesa con historial de cuentas responde `409 TABLE_HAS_HISTORY` (se deshabilita en su lugar, porque borrarla arrastraria cuentas y pagos); rotar el QR, editar y eliminar quedan en `audit_logs` (`TABLE_QR_ROTATED`, `TABLE_UPDATED`, `TABLE_DELETED`)
+
+## Gestión de mesas: editar, rotar el QR y eliminar
+
+Las tres rutas buscan la mesa por id (404 `TABLE_NOT_FOUND` si no existe), exigen rol en la sucursal de la mesa y rechazan la mesa virtual con 400 `TABLE_VIRTUAL`. `PATCH` y `rotate-qr` responden la mesa (`TableResponseDto`: `tableId`, `branchId`, `code`, `name`, `capacity`, `status`, `qrToken`, `zoneId`, `currentSession`).
+
+- `PATCH /api/v1/floor/tables/:tableId` (`ADMIN` o `SUPERVISOR`). Body con cualquiera de `code` (hasta 20), `name` (hasta 60), `capacity` (entero de 1 a 24) y `status` (solo `AVAILABLE` o `DISABLED`; `AVAILABLE` rehabilita una mesa `DISABLED`, no cambia el estado de una mesa en servicio). Los textos se recortan y no pueden quedar vacíos. Solo se escribe lo que cambia: si nada cambia responde la mesa sin tocarla y sin auditoría. Conflictos: 409 `TABLE_CODE_TAKEN` (otra mesa de la sucursal ya usa ese código, sin distinguir mayúsculas), 409 `TABLE_HAS_ACTIVE_SESSION` (se intentó deshabilitar o cambiar el código con una cuenta abierta; se verifica bajo `SELECT ... FOR UPDATE` de la fila de la mesa) y 400 `TABLE_CODE_RESERVED` (`MOSTRADOR` es el código de la mesa virtual). Audita `TABLE_UPDATED` con los valores anteriores y los cambios.
+- `POST /api/v1/floor/tables/:tableId/rotate-qr` (solo `ADMIN`, sin cuerpo). Genera un `qrToken` nuevo (UUID); el token anterior ya no corresponde a ninguna mesa, así que el QR impreso viejo deja de funcionar y hay que imprimir el nuevo. Audita `TABLE_QR_ROTATED`.
+- `DELETE /api/v1/floor/tables/:tableId` (solo `ADMIN`). Responde 204. Solo borra una mesa que nunca tuvo una sesión (cada sesión crea su cuenta); con cualquier historial responde 409 `TABLE_HAS_HISTORY` y la salida es deshabilitarla con `PATCH`. Audita `TABLE_DELETED` con el código y el nombre.
+
+## Avisos del comensal (llamar al mesero y pedir la cuenta)
+
+El comensal que escaneó el QR puede avisar al personal sin esperar. Los avisos son efímeros: no hay tabla en la base.
+
+- `POST /api/v1/qr/tables/:qrToken/assistance`. Público, 10 solicitudes por minuto. Body `{ "type": "WAITER" | "BILL" }` (llamar al mesero o pedir la cuenta; otro valor responde 400). Responde `{ type, requestedAt, alreadyRequested }`. Un QR que no existe, de la mesa virtual o de una mesa `DISABLED` responde 404 (`El QR indicado no está disponible.`).
+- Enfriamiento: repetir el mismo `type` dentro de 30 segundos (`ASSISTANCE_COOLDOWN_MS`) devuelve el `requestedAt` anterior con `alreadyRequested: true` y no vuelve a notificar. Los dos tipos son independientes.
+- Dónde viven: en el caché en memoria del proceso (`CACHE_STORE`, clave `table-assistance:<tableId>`) durante 20 minutos (`ASSISTANCE_TTL_MS`), atados a la sesión de mesa activa en el momento del aviso (o a ninguna si la mesa no tiene sesión). Si la sesión cambia, los avisos de la anterior dejan de mostrarse. Un reinicio del proceso los pierde y varias instancias no los comparten (supuesto de una sola instancia, doc 55).
+- Notificación: cada aviso nuevo emite el evento `table-assistance.requested` y envía un push ("Llaman al mesero" o "Piden la cuenta", con el nombre de la mesa) al mesero asignado a la sesión (`assignedStaffUserId`) o, si no hay asignado, a todo el staff `WAITER` y `CASHIER` de la sucursal (doc 19).
+- `GET /api/v1/floor/tables` suma `assistanceRequests: [{ type, requestedAt }]` en cada mesa: los avisos vigentes de su sesión actual, o `[]` si no hay ninguno o pertenecen a otra sesión. Las respuestas de `POST /floor/tables`, `PATCH` y `rotate-qr` no lo incluyen.
+- `POST /api/v1/floor/tables/:tableId/assistance/acknowledge`. Roles `ADMIN`, `SUPERVISOR`, `WAITER` y `CASHIER` de la sucursal de la mesa; 404 si la mesa no existe. Body opcional `{ "type": "WAITER" | "BILL" }`: con `type` limpia ese aviso y sin `type` limpia los dos. Responde `[{ type, requestedAt }]` con los avisos que siguen pendientes (`[]` si no queda ninguno).
 
 ## Asignacion formal (opcional, ver doc 18)
 

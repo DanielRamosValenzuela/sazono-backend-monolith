@@ -8,7 +8,7 @@ El dueño puede mantener muchas versiones de carta por sucursal (DRAFT, PUBLISHE
 - `PATCH /api/v1/menus/:menuId`, body `{ "name": "..." }` (1 a 120 caracteres). Renombra una carta en cualquier estado. Responde 200 con el resumen de la carta (`MenuListItemResponseDto`).
 - `DELETE /api/v1/menus/:menuId`. Responde 204. Solo cartas en DRAFT; una carta PUBLISHED o ARCHIVED responde 409 con un mensaje en español.
 
-Una carta inexistente responde 400, igual que el resto del módulo. Sin rol ADMIN en la sucursal responde 403.
+Una carta inexistente responde 404 con `code: MENU_NOT_FOUND` (los tres endpoints). Sin rol ADMIN en la sucursal responde 403.
 
 ## Qué copia el duplicado
 
@@ -17,7 +17,7 @@ La carta nueva queda en DRAFT, con la siguiente versión de la sucursal (última
 Copia, con ids nuevos:
 
 - Categorías con su jerarquía (`parentId` remapeado a las categorías nuevas), `sortOrder`, estado y nombre.
-- Items: nombre, descripción, precio, sku, tipo, disponibilidad, orden y estación de preparación.
+- Items: nombre, descripción, precio, sku, tipo, disponibilidad, etiquetas dietarias (`dietaryTags`, doc 10), orden y estación de preparación.
 - Vínculos item a grupo de modificadores, con su orden. Los grupos de modificadores son de la sucursal y se comparten, no se clonan.
 - Imágenes de los items: se crean filas nuevas apuntando a la misma URL. No se copian objetos en el storage.
 - Traducciones de categorías e items.
@@ -30,7 +30,7 @@ Una consecuencia de compartir imágenes: la imagen de un item se guarda siempre 
 
 Solo se elimina una carta en DRAFT. Una carta PUBLISHED (o la carta por defecto) nunca se elimina: la sucursal necesita una carta activa. Las ARCHIVED tampoco se eliminan aunque ninguna llave foránea lo bloquee (los pedidos guardan snapshot y `order_items.menu_item_id` es `ON DELETE SET NULL`), porque conservar el historial de versiones es más seguro que perderlo. Si más adelante se quiere permitir, basta relajar la condición de estado en `DeleteMenuService`.
 
-La eliminación borra, en una transacción, las traducciones de las categorías e items, luego las categorías de la más profunda a la raíz (la autorrelación `parentId` es `ON DELETE RESTRICT`, así que no se puede borrar un padre antes que sus hijos) y al final la carta. Los items, imágenes y vínculos de modificadores caen por `ON DELETE CASCADE` al borrar sus categorías.
+La eliminación borra, en una transacción, las traducciones de las categorías e items, luego las categorías de la más profunda a la raíz (la autorrelación `parentId` es `ON DELETE RESTRICT`, así que no se puede borrar un padre antes que sus hijos) y al final la carta. Los items, imágenes y vínculos de modificadores caen por `ON DELETE CASCADE` al borrar sus categorías. La eliminación queda en la auditoría como `MENU_DELETED` (antes: nombre, estado y cantidad de categorías e items), y al terminar se quitan del bucket las imágenes que ningún otro item usa (un fallo del storage no revierte el borrado). Eliminar solo una categoría, un item, un grupo de modificadores o una opción (con sus reglas de conflicto) está en el doc 10.
 
 ## Flujo recomendado para cambiar un precio
 

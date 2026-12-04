@@ -12,7 +12,7 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 
 ## Endpoints staff
 
-- `POST /api/v1/orders`
+- `POST /api/v1/orders` — acepta el header opcional `Idempotency-Key` (ver "Idempotencia de órdenes")
 - `GET /api/v1/orders?tableSessionId=<TABLE_SESSION_ID>`
 - `GET /api/v1/orders/branch-ready-summary?branchId=<BRANCH_ID>` — registrado antes de `GET /orders/:orderId` en el controller para no chocar con la ruta parametrizada
 - `GET /api/v1/orders/:orderId`
@@ -24,7 +24,7 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 ## Endpoints publicos QR
 
 - `GET /api/v1/qr/tables/:qrToken/menu`
-- `POST /api/v1/qr/tables/:qrToken/orders`
+- `POST /api/v1/qr/tables/:qrToken/orders` — también acepta `Idempotency-Key`
 - `GET /api/v1/qr/tables/:qrToken/orders`
 
 ## Reglas activas
@@ -47,6 +47,21 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 - la orden nace `AWAITING_PAYMENT`: no genera cargos en la cuenta ni tickets hasta que payments apruebe el pago
 - el cliente puede consultar sus ordenes de la sesion activa con el mismo `qrToken`
 - tambien soporta `modifierOptionIds` por item, con la misma validacion y snapshot que la orden de mesero (mismo `orderable-menu-item-resolver.service.ts`); `create-qr-order.service.ts` crea los `order_items` con un loop de `orderItem.create` individuales (antes `createMany`), necesario para poder anidar la creacion de sus modificadores por item
+
+### Idempotencia de órdenes (header `Idempotency-Key`)
+
+`POST /api/v1/orders` (staff) y `POST /api/v1/qr/tables/:qrToken/orders` (público) aceptan el header opcional `Idempotency-Key`, para que un reintento tras un corte de red no cree una segunda orden. La UI lo envía en ambos flujos. Código: `src/modules/orders/application/order-idempotency.ts`, `create-waiter-order.service.ts` y `create-qr-order.service.ts`.
+
+- **Formato**: de 8 a 100 caracteres `[A-Za-z0-9._:-]` (el mismo estilo que los cobros, descuentos y reembolsos). Si el header llega y no cumple (también vacío): 400 con `code: ORDER_IDEMPOTENCY_KEY_INVALID`. Se valida antes de leer la sesión o la mesa.
+- **Unicidad**: la clave se guarda en `orders.idempotency_key` y el índice único `orders_branch_id_idempotency_key_key` sobre `(branch_id, idempotency_key)` (migración del doc 56) es el árbitro. El alcance es la sucursal, no la sesión: con una clave nueva por intento no hay choques entre sesiones, y en el flujo QR la repetición se encuentra aunque la sesión se haya cerrado entre el intento original y el reintento. Las órdenes sin clave guardan `NULL` y no chocan entre sí. La clave no se devuelve en la respuesta de la orden.
+- **Repetición** (misma clave, misma sesión de mesa en staff o misma mesa en QR, mismo pedido): responde la orden ya creada con la misma forma y el mismo estado HTTP (201) que una creación nueva, tal como está ahora (su estado pudo avanzar o haberse anulado). No crea otra orden, ni otro ticket de cocina, ni otro cargo a la cuenta, ni vuelve a emitir el evento de orden creada. En staff exige además un rol de toma de pedidos en la sucursal de la orden (403 si no).
+- **Mismo pedido** = misma firma: las notas de la orden y, por línea, producto, cantidad, notas y opciones de modificador. Las líneas y las opciones se comparan sin importar el orden y las notas sin espacios en los extremos. No hay columna de huella: la firma se reconstruye desde las filas guardadas, así que si el producto de una línea se borró después (`menu_item_id` nulo) una repetición ya no coincide y responde 409.
+- **Conflicto**: la misma clave con otro pedido, o ya usada por una orden de otra sesión de mesa (staff) u otra mesa (QR) de la misma sucursal: 409 con `code: IDEMPOTENCY_KEY_REUSED`. En staff el choque con otra sesión se detecta al insertar, después de validar la sesión y los productos.
+- **Concurrencia**: dos solicitudes simultáneas con la misma clave crean una sola orden. La que pierde recibe la violación del índice único (`P2002`), busca la orden ganadora por `(branchId, key)` y la devuelve como repetición, sin escribir nada; en QR esto ocurre dentro del mismo ciclo de reintentos que ya resolvía las carreras de apertura de sesión.
+- **Orden de comprobaciones**: la repetición se resuelve antes de validar la sesión y los productos (en staff, en paralelo con la lectura de la sesión), por lo que funciona aunque la mesa se haya cerrado o la cuenta se haya pagado entre medio y no vuelve a validar la carta. En QR la mesa sigue debiendo existir y estar disponible (404) y la sucursal tener `qrOrderingEnabled` (400).
+- **Sin header**: comportamiento anterior, cada llamada crea una orden.
+
+Ver también `docs/50-contrato-de-errores-http.md` (forma del error) y `docs/56-migracion-endurecimiento-auditoria.md` (índice).
 
 ### Tickets de estacion
 

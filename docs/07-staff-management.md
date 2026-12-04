@@ -48,6 +48,53 @@ El slice actual resuelve:
 5. la operacion se rechaza (409) si dejaria al restaurante sin ningun `staff_user` `ACTIVE` con rol `ADMIN` activo
 6. solo puede asignar roles en sucursales donde el mismo actor es `ADMIN` (mismo criterio que el alta)
 
+## Registro de actividad de la sucursal (`GET /api/v1/branches/:branchId/audit-logs`)
+
+Muestra al dueño quién hizo qué en su sucursal: altas y cambios de staff, cancelaciones de órdenes, reembolsos, descuentos, cambios de mesas y de ajustes, entre otros. Lee la tabla `audit_logs`, que el backend solo escribe (`AuditService.record`); no hay endpoints para editar ni borrar filas.
+
+- Solo `ADMIN` de esa sucursal; cualquier otro rol o sucursal ajena responde 403.
+- Lista las filas del restaurante del actor cuyo `branchId` es la sucursal indicada o es nulo (acciones de nivel restaurante, que no pertenecen a una sucursal).
+- Orden: `createdAt` descendente y, para desempatar, `id` descendente.
+
+Filtros, todos opcionales (`ListAuditLogsQueryDto`):
+
+| Parámetro | Descripción |
+| --- | --- |
+| `from`, `to` | Instantes ISO 8601 sobre `createdAt`, ambos inclusivos |
+| `action` | Código de la acción, hasta 80 caracteres entre `A-Z`, `0-9` y `_` (por ejemplo `ORDER_CANCELLED`); igualdad exacta |
+| `entityType` | Tipo de entidad, hasta 60 caracteres (por ejemplo `Order`, `Table`, `Menu`); igualdad exacta |
+| `actorStaffUserId` | UUID del staff que hizo la acción |
+| `limit` | 1 a 100, default 50 |
+| `cursor` | El `nextCursor` de la página anterior, tal cual (hasta 200 caracteres) |
+
+Respuesta (`ListAuditLogsResponseDto`):
+
+```json
+{
+  "items": [
+    {
+      "auditLogId": "uuid",
+      "createdAt": "2026-12-01T15:04:05.000Z",
+      "action": "ORDER_CANCELLED",
+      "entityType": "Order",
+      "entityId": "uuid",
+      "actorStaffUserId": "uuid",
+      "actorName": "Ana Diaz",
+      "actorRole": "ADMIN",
+      "reason": "El cliente se fue",
+      "before": null,
+      "after": null
+    }
+  ],
+  "nextCursor": "<cursor>"
+}
+```
+
+- `actorName` es `nombre apellido` del `staff_user` del mismo restaurante, o `null` cuando la acción no tiene actor staff (por ejemplo los workers, o una acción de plataforma) o el actor no se encuentra entre el staff del restaurante. `actorRole` y `reason` también pueden ser `null`.
+- `before` y `after` son el JSON que guardó cada acción (por ejemplo los valores anteriores y nuevos de un ajuste) o `null`. No se exponen `ip` ni `user_agent`, aunque se guardan.
+- Paginación por cursor: se leen `limit + 1` filas; si hay una más, `nextCursor` apunta a la última fila devuelta (es un valor opaco, base64url de `createdAt|id`) y, si no, vale `null`. Un `cursor` mal formado responde 400 (`El cursor indicado no es válido.`).
+- Las acciones son cadenas en mayúsculas con guion bajo y se describen junto a cada flujo (por ejemplo `TABLE_UPDATED` en el doc 08, `REFUND_SUCCEEDED` en el doc 32, `DISCOUNT_APPLIED` en el doc 38, `TAX_DOCUMENT_ISSUED` en el doc 45 y `TERMINAL_CHARGE_CANCELLED` en el doc 49).
+
 ## Lo que falta despues
 
 - invitaciones por email en lugar de password temporal

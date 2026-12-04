@@ -20,7 +20,7 @@ Dinero: pesos chilenos como string en JSON (`"3000"`; los montos que se envían 
 | Propina | No se devuelve salvo `refundTip = true` (o `branch_settings.refund_tip_default`). Sin `tipAmount` se calcula proporcional a lo que queda por devolver, `round(amount * refundable.tip / refundable.total)`, ajustada hacia arriba si el consumo no cabe; con `amount == refundable.total` es la propina restante exacta. `tipAmount` explícito la reemplaza (nunca mayor a la propina restante ni al monto). |
 | Comisión de Sazono | Sin comisión por transacción: no hay nada que devolver. El 1% mensual resta el consumo reembolsado en el mes del reembolso (hito M5). |
 | Nota de crédito | Se guarda `netAmount`, `vatAmount` (acumulados: la suma de todos los reembolsos da el neto del consumo devuelto, `N(x) = round(x / 1,19)`) y `creditNoteStatus` (`PENDING`, o `NOT_REQUIRED` si el reembolso es solo propina). No se emite ningún documento. |
-| Tope diario del cajero | `branch_settings.cashier_refund_limit` (null = sin tope, valor por defecto; máximo 9999999999). Se acumula por cajero y por día local: suma de sus reembolsos del día sin aprobación más el monto pedido. La verificación se repite dentro de la transacción tras tomar `pg_advisory_xact_lock(hashtext('refund-limit:' || cajero || ':' || sucursal))`, de modo que reembolsos paralelos del mismo cajero se serializan y ninguno se cuela bajo el tope; si el recuento bajo el candado supera el tope y no hay aprobación, responde igual 403 `REFUND_NEEDS_APPROVAL`. Sobre el tope: 403 `REFUND_NEEDS_APPROVAL` y se reintenta con `approverStaffUserId` + `approverPin` de un ADMIN activo de la sucursal con PIN. |
+| Tope diario del cajero | `branch_settings.cashier_refund_limit` (null = sin tope, valor por defecto; máximo 9999999999). Se acumula por cajero y por día de negocio de la sucursal (de `businessDayStartHour`, por defecto 4, a esa misma hora del día siguiente, en la zona horaria del restaurante; doc 30): suma de sus reembolsos exitosos del día sin aprobación más el monto pedido. La verificación se repite dentro de la transacción tras tomar `pg_advisory_xact_lock(hashtext('refund-limit:' || cajero || ':' || sucursal))`, de modo que reembolsos paralelos del mismo cajero se serializan y ninguno se cuela bajo el tope; si el recuento bajo el candado supera el tope y no hay aprobación, responde igual 403 `REFUND_NEEDS_APPROVAL`. Sobre el tope: 403 `REFUND_NEEDS_APPROVAL` y se reintenta con `approverStaffUserId` + `approverPin` de un ADMIN activo de la sucursal con PIN. |
 | PIN del aprobador | Contadores propios (`staff_users.approval_pin_*`), distintos de los del login. Cada intento reserva su lugar antes de comparar el PIN con un `UPDATE` condicional atómico (suma el intento y bloquea al llegar al límite; no actualiza filas ya bloqueadas), así una ráfaga paralela prueba como máximo 5 PIN y el resto recibe `REFUND_PIN_LOCKED` (lo mismo vale para el login con PIN): el bloqueo global del aprobador solo se activa tras 20 intentos fallidos acumulados entre todos los solicitantes (constante `APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS`), bloquea la aprobación 15 minutos y no afecta el ingreso del ADMIN con PIN; el control principal contra fuerza bruta es el límite por solicitante (abajo), de modo que un solo cajero, bloqueado tras 5, no puede bloquear al aprobador para los demás. Los intentos rechazados porque el aprobador está bloqueado (`REFUND_PIN_LOCKED`) o el solicitante está bloqueado no escriben fila de auditoría y no suman al límite de otros usuarios. Un solicitante con 5 aprobaciones fallidas en 15 minutos recibe `REFUND_APPROVAL_BLOCKED`. El módulo nunca devuelve 401 por un PIN malo. |
 | Concurrencia | `UPDATE` condicional atómico sobre el pago (3 desigualdades: total, propina y consumo) y `CHECK` equivalentes en la base. Dos solicitudes por el último saldo: una gana y la otra recibe `REFUND_CONFLICT`. |
 | Idempotencia | Header `Idempotency-Key` obligatorio, único por `(paymentId, key)`. Misma clave, mismo solicitante y mismo cuerpo (monto, propina resuelta, motivo y detalle) devuelve el mismo reembolso con `idempotentReplay: true`; si no, 409. La reproducción se evalúa antes de resolver el modo (efectivo del día, solo ADMIN), por lo que un reintento con la misma clave sigue devolviendo el reembolso ya registrado aunque la elegibilidad del cajero haya caducado (cambio de día o de rol); sigue exigiendo rol vigente en la sucursal, mismo solicitante y mismo cuerpo. |
@@ -123,7 +123,7 @@ Auditoría (`audit_logs`, solo inserción): `REFUND_SUCCEEDED` (efectivo), `REFU
 
 ### `GET /api/v1/branches/:branchId/payments/:paymentId/refunds`
 
-Roles `ADMIN`, `SUPERVISOR`, `CASHIER`. Un CASHIER solo puede consultar pagos que él cobró hoy (hora del restaurante), igual que el detalle de comanda: cualquier otro pago (de otro cajero, de otro día o en línea) responde 404 `PAYMENT_NOT_FOUND`. Ve solo los reembolsos que él registró en `refunds[]`; `refundedAmount` y `refundable` reflejan todos.
+Roles `ADMIN`, `SUPERVISOR`, `CASHIER`. Un CASHIER solo puede consultar pagos que él cobró hoy (día de negocio de la sucursal, doc 30), igual que el detalle de comanda: cualquier otro pago (de otro cajero, de otro día o en línea) responde 404 `PAYMENT_NOT_FOUND`. Ve solo los reembolsos que él registró en `refunds[]`; `refundedAmount` y `refundable` reflejan todos.
 
 ```json
 {
@@ -141,11 +141,21 @@ Roles `ADMIN`, `SUPERVISOR`, `CASHIER`. Un CASHIER solo puede consultar pagos qu
     "refundable": { "total": "11000", "consumption": "10000", "tip": "1000" },
     "paidAt": "2026-11-20T14:00:00.000Z"
   },
-  "settings": { "cashierRefundLimit": null, "refundTipDefault": false },
+  "settings": { "cashierRefundLimit": "50000", "refundTipDefault": false },
+  "dailyLimit": { "limit": "50000", "used": "12000", "remaining": "38000" },
   "eligibility": { "allowed": true, "method": "CASH_MANUAL", "deniedCode": null, "deniedMessage": null },
   "refunds": []
 }
 ```
+
+`dailyLimit` (`{ limit, used, remaining }`, montos como string, o `null`) le muestra al cajero cuánto le queda de su tope diario antes de pedir un reembolso, para avisarle antes de que el `POST` exija el PIN de un ADMIN:
+
+- `limit`: `settings.cashierRefundLimit` de la sucursal.
+- `used`: suma de los reembolsos `SUCCEEDED` que el propio usuario registró en la sucursal durante el día de negocio actual y que no necesitaron aprobación (`approvedByStaffUserId` nulo). Cuenta todos sus pagos, no solo el consultado, y es el mismo acumulado que usa el `POST` (`dayRefunded` de `REFUND_NEEDS_APPROVAL`).
+- `remaining`: `limit - used`, nunca menor que 0. Un `POST` cuyo monto supera `remaining` responde 403 `REFUND_NEEDS_APPROVAL`, salvo que lleve `approverStaffUserId` y `approverPin`.
+- Es `null` cuando no hay tope que mostrar: el usuario es ADMIN (no tiene tope), la sucursal no configuró `cashierRefundLimit` o el usuario no puede reembolsar (SUPERVISOR sin rol de cajero). En el ejemplo `settings.cashierRefundLimit` es `"50000"` porque la sucursal tiene tope; sin tope vale `null`, igual que `dailyLimit`.
+
+La respuesta suma `payment.disputed`, `payment.installments`, `payment.gatewayRefundSupported` y `eligibility.canManageGateway` (doc 35).
 
 `eligibility.deniedCode` es `REFUND_PAYMENT_NOT_PAID`, `REFUND_ADMIN_ONLY`, `REFUND_CASHIER_DAY_LIMIT` o `REFUND_ROLE_NOT_ALLOWED` (SUPERVISOR). `refunds[]` usa el mismo objeto `refund` del `POST`, ordenado por `createdAt` ascendente. Nunca se expone `providerRaw`, `failureReason` ni la huella de idempotencia.
 
