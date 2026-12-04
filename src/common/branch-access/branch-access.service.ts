@@ -64,6 +64,19 @@ export class BranchAccessService {
     return this.cache.delete(staffAccessCacheKey(staffUserId));
   }
 
+  async invalidateRestaurant(restaurantId: string): Promise<void> {
+    const members = await this.prisma.staffUser.findMany({
+      where: { restaurantId },
+      select: { id: true },
+    });
+
+    await Promise.all(
+      members.map((member) =>
+        this.cache.delete(staffAccessCacheKey(member.id)),
+      ),
+    );
+  }
+
   private restaurantInactiveError(): UnauthorizedException {
     return new UnauthorizedException({
       message: RESTAURANT_INACTIVE_MESSAGE,

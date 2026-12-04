@@ -99,6 +99,17 @@ const PIN_MAX_FAILED_ATTEMPTS = 5;
 const PIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 export const APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS = 20;
 
+function pinLockRetryAfterSeconds(lockedUntil: Date | null): number {
+  const remainingMs = lockedUntil
+    ? lockedUntil.getTime() - Date.now()
+    : PIN_LOCKOUT_DURATION_MS;
+
+  return Math.max(
+    1,
+    Math.ceil(Math.min(remainingMs, PIN_LOCKOUT_DURATION_MS) / 1000),
+  );
+}
+
 export type StaffPinSubject = {
   id: string;
   pinHash: string | null;
@@ -369,6 +380,7 @@ export class AuthService {
         error: 'Unauthorized',
         message:
           'PIN bloqueado temporalmente por demasiados intentos fallidos. Inténtalo más tarde o entra con tu contraseña.',
+        retryAfterSeconds: pinLockRetryAfterSeconds(staffUser.pinLockedUntil),
       });
     }
 

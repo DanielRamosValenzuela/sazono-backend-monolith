@@ -125,9 +125,9 @@ describe('CreateBranchService', () => {
     };
   }
 
-  const invalidateStaffMock = jest.fn().mockResolvedValue(undefined);
+  const invalidateRestaurantMock = jest.fn().mockResolvedValue(undefined);
   const branchAccessService = {
-    invalidateStaff: invalidateStaffMock,
+    invalidateRestaurant: invalidateRestaurantMock,
   } as unknown as BranchAccessService;
 
   let service: CreateBranchService;
@@ -183,7 +183,7 @@ describe('CreateBranchService', () => {
         status: 'ACTIVE',
       },
     });
-    expect(invalidateStaffMock).toHaveBeenCalledWith('staff-1');
+    expect(invalidateRestaurantMock).toHaveBeenCalledWith('restaurant-1');
   });
 
   it('locks the restaurant row before counting and creating', async () => {
@@ -275,10 +275,11 @@ describe('CreateBranchService', () => {
     ).rejects.toMatchObject({
       message:
         'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
+      response: { code: 'BRANCH_QUOTA_REACHED' },
     });
     expect(createBranchMock).not.toHaveBeenCalled();
     expect(createBranchRoleMock).not.toHaveBeenCalled();
-    expect(invalidateStaffMock).not.toHaveBeenCalled();
+    expect(invalidateRestaurantMock).not.toHaveBeenCalled();
   });
 
   it('rejects a staff user whose roles were all removed once the restaurant already has a branch', async () => {

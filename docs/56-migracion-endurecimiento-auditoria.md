@@ -1,6 +1,6 @@
 # Migración de endurecimiento de la auditoría (20261203120000_audit_hardening)
 
-Una sola migración aditiva e idempotente que reúne todo el esquema que pidieron las correcciones de la auditoría. **No se aplica sola**: la revisa y la aplica el dueño. Archivos:
+Una sola migración aditiva e idempotente que reúne todo el esquema que pidieron las correcciones de la auditoría. **No se aplica sola**: la revisa y la aplica el dueño. Estado: **aplicada a la base QA el 2026-12-03 (20:07 UTC)** con `prisma migrate deploy` y el visto bueno del dueño; la limpieza opcional de datos **no** se aplicó por decisión del dueño. Archivos:
 
 - `prisma/migrations/20261203120000_audit_hardening/migration.sql`: el DDL y la preparación mínima de datos que exigen los índices únicos.
 - `prisma/optional-data-fixes/20261203_audit_hygiene.sql`: limpieza de datos históricos **opcional**, fuera de la migración, sentencias independientes e idempotentes.

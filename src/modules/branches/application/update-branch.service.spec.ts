@@ -59,6 +59,7 @@ describe('UpdateBranchService', () => {
     [TransactionCallback]
   >();
   const getStaffContextMock = jest.fn<Promise<StaffContext>, [JwtPayload]>();
+  const invalidateRestaurantMock = jest.fn<Promise<void>, [string]>();
 
   const prisma = {
     branch: {
@@ -70,6 +71,7 @@ describe('UpdateBranchService', () => {
     Object.create(BranchAccessService.prototype) as BranchAccessService,
     {
       getStaffContext: getStaffContextMock,
+      invalidateRestaurant: invalidateRestaurantMock,
     },
   );
 
@@ -114,6 +116,7 @@ describe('UpdateBranchService', () => {
     tipReadOneMock.mockResolvedValue(null);
     tipEnsureWritableMock.mockResolvedValue(undefined);
     tipWriteMock.mockResolvedValue(undefined);
+    invalidateRestaurantMock.mockResolvedValue(undefined);
     service = new UpdateBranchService(
       prisma,
       branchAccessService,
@@ -255,6 +258,60 @@ describe('UpdateBranchService', () => {
         businessDayStartHour: 4,
       },
     });
+  });
+
+  it('drops the cached access of the restaurant staff when the branch status changes', async () => {
+    getStaffContextMock.mockResolvedValue(adminContext);
+    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    const branchResult = {
+      id: 'branch-1',
+      restaurantId: 'restaurant-1',
+      name: 'Providencia',
+      address: null,
+      status: BranchStatus.INACTIVE,
+      settings: null,
+    };
+    transactionMock.mockImplementation((callback) =>
+      callback({
+        branch: {
+          update: jest.fn().mockResolvedValue({ id: 'branch-1' }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue(branchResult),
+        },
+        branchSettings: { upsert: jest.fn() },
+      }),
+    );
+
+    await service.execute(authUser, 'branch-1', {
+      status: BranchStatus.INACTIVE,
+    });
+
+    expect(invalidateRestaurantMock).toHaveBeenCalledTimes(1);
+    expect(invalidateRestaurantMock).toHaveBeenCalledWith('restaurant-1');
+  });
+
+  it('keeps the cached access when only the name changes', async () => {
+    getStaffContextMock.mockResolvedValue(adminContext);
+    branchFindFirstMock.mockResolvedValue({ id: 'branch-1' });
+    transactionMock.mockImplementation((callback) =>
+      callback({
+        branch: {
+          update: jest.fn().mockResolvedValue({ id: 'branch-1' }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue({
+            id: 'branch-1',
+            restaurantId: 'restaurant-1',
+            name: 'Nueva',
+            address: null,
+            status: BranchStatus.ACTIVE,
+            settings: null,
+          }),
+        },
+        branchSettings: { upsert: jest.fn() },
+      }),
+    );
+
+    await service.execute(authUser, 'branch-1', { name: 'Nueva' });
+
+    expect(invalidateRestaurantMock).not.toHaveBeenCalled();
   });
 
   it('only upserts settings when no branch fields are sent', async () => {

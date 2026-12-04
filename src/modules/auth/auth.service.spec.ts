@@ -506,10 +506,32 @@ describe('AuthService PIN login', () => {
 
     await expect(
       service.loginWithPin({ staffUserId: 'staff-1', pin: '1234' }),
-    ).rejects.toMatchObject({ response: { code: 'PIN_LOCKED' } });
+    ).rejects.toMatchObject({
+      response: {
+        code: 'PIN_LOCKED',
+        retryAfterSeconds: expect.any(Number) as unknown,
+      },
+    });
 
     expect(staffUserUpdateMock).not.toHaveBeenCalled();
     expect(executeRawMock).not.toHaveBeenCalled();
+  });
+
+  it('tells how long the PIN stays locked, capped at the lockout duration', async () => {
+    staffUserFindUniqueMock.mockResolvedValue({
+      ...baseStaffUser,
+      pinLockedUntil: new Date(Date.now() + 90_000),
+    });
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '1234' })
+      .catch((caught: unknown) => caught);
+
+    const seconds = (error as { response: { retryAfterSeconds: number } })
+      .response.retryAfterSeconds;
+
+    expect(seconds).toBeGreaterThanOrEqual(89);
+    expect(seconds).toBeLessThanOrEqual(90);
   });
 
   it('rejects when the staff user has no PIN configured yet', async () => {

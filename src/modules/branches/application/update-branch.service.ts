@@ -356,6 +356,10 @@ export class UpdateBranchService {
       ]);
     }
 
+    if (dto.status !== undefined) {
+      await this.branchAccessService.invalidateRestaurant(context.restaurantId);
+    }
+
     return mapBranchToResponse(
       updatedBranch,
       await this.branchTipConfigService.readOne(branchId),
