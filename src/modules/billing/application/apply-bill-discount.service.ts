@@ -33,22 +33,26 @@ import type {
   CreateBillDiscountDto,
   DiscountPreviewDto,
 } from '../presentation/http/dto/discounts.dto';
+import { activeChargeConflict } from '../../payments/application/assert-no-active-terminal-charge';
 import {
   DISCOUNT_INCLUDE,
   assertBillAcceptsDiscountChanges,
   assertNoPendingPaymentAttempts,
+  assertSplitAllowsDiscountChange,
   cancelSplit,
   countPendingPaymentAttempts,
   findDiscountBill,
+  lockDiscountBill,
   mapBillTotals,
   mapDiscount,
   paidAmountOf,
+  readDiscountGuards,
   requireDiscountBill,
-  resolveActiveSplit,
   writeBillTotals,
   type DiscountBillRecord,
+  type DiscountGuards,
+  type DiscountRecord,
 } from './bill-discount-support';
-import { lockBill } from './lock-bill';
 import {
   refreshBillDiscounts,
   type RefreshableBillItem,
@@ -56,16 +60,52 @@ import {
 
 const ZERO = new Prisma.Decimal(0);
 
+type DiscountItem = RefreshableBillItem & { description?: string };
+
+type ApprovalThresholds = {
+  percent: Prisma.Decimal | null;
+  amount: Prisma.Decimal | null;
+};
+
 type Evaluation = {
   bill: DiscountBillRecord;
   newAmount: Prisma.Decimal;
   totalDiscount: Prisma.Decimal;
   max: Prisma.Decimal;
   needsApproval: boolean;
-  settings: BranchSettings | null;
   active: BillDiscount[];
-  items: RefreshableBillItem[];
+  items: DiscountItem[];
 };
+
+type DiscountInputs = {
+  bill: DiscountBillRecord | null;
+  pendingPayments: number;
+  allItems: DiscountItem[];
+  active: BillDiscount[];
+  thresholds: ApprovalThresholds;
+};
+
+type ApplyOutcome =
+  { result: BillDiscountResultDto } | { approvalRequired: Evaluation };
+
+const DEFAULT_THRESHOLDS: ApprovalThresholds = {
+  percent: new Prisma.Decimal(10),
+  amount: null,
+};
+
+function thresholdsOf(
+  settings: Pick<
+    BranchSettings,
+    'discountApprovalPercent' | 'discountApprovalAmount'
+  > | null,
+): ApprovalThresholds {
+  return settings
+    ? {
+        percent: settings.discountApprovalPercent,
+        amount: settings.discountApprovalAmount ?? null,
+      }
+    : DEFAULT_THRESHOLDS;
+}
 
 @Injectable()
 export class ApplyBillDiscountService {
@@ -143,58 +183,62 @@ export class ApplyBillDiscountService {
         ].join('|'),
       )
       .digest('hex');
-    const [existingResult, preResult] = await Promise.allSettled([
-      this.findByKey(billId, idempotencyKey),
-      this.evaluate(
-        this.prisma,
-        branchId,
-        billId,
-        dto,
-        value,
-        context.isAdmin,
-        true,
-        true,
-      ),
-    ]);
-
-    if (existingResult.status === 'rejected') {
-      throw existingResult.reason;
-    }
-
-    if (existingResult.value) {
-      return this.replay(
-        existingResult.value,
-        context.staffUserId,
-        fingerprint,
-      );
-    }
-
-    if (preResult.status === 'rejected') {
-      throw preResult.reason;
-    }
-
-    const pre = preResult.value;
+    const { approverStaffUserId: approverId, approverPin } = dto;
     let approverStaffUserId: string | null = null;
 
-    if (pre.needsApproval) {
-      if (!dto.approverStaffUserId || !dto.approverPin) {
-        throw await this.needsApproval(context, branchId, billId, pre, dto);
+    if (approverId && approverPin) {
+      const [existingResult, preResult] = await Promise.allSettled([
+        this.findByKey(billId, idempotencyKey),
+        this.evaluate(
+          this.prisma,
+          branchId,
+          billId,
+          dto,
+          value,
+          context.isAdmin,
+          true,
+          true,
+        ),
+      ]);
+
+      if (existingResult.status === 'rejected') {
+        throw existingResult.reason;
       }
 
-      approverStaffUserId = await this.approvalPinService.verify(
-        context,
-        branchId,
-        dto.approverStaffUserId,
-        dto.approverPin,
-        requestMeta,
-        {
-          failureAction: 'DISCOUNT_APPROVAL_FAILED',
-          codePrefix: 'DISCOUNT',
-          entityContext: { billId },
-          blockedMessage:
-            'Demasiados intentos de aprobacion fallidos. Pide a un administrador que aplique el descuento.',
-        },
-      );
+      if (existingResult.value) {
+        return this.replay(
+          existingResult.value,
+          context.staffUserId,
+          fingerprint,
+        );
+      }
+
+      if (preResult.status === 'rejected') {
+        throw preResult.reason;
+      }
+
+      if (preResult.value.needsApproval) {
+        approverStaffUserId = await this.approvalPinService.verify(
+          context,
+          branchId,
+          approverId,
+          approverPin,
+          requestMeta,
+          {
+            failureAction: 'DISCOUNT_APPROVAL_FAILED',
+            codePrefix: 'DISCOUNT',
+            entityContext: { billId },
+            blockedMessage:
+              'Demasiados intentos de aprobacion fallidos. Pide a un administrador que aplique el descuento.',
+          },
+        );
+      }
+    } else {
+      const existing = await this.findByKey(billId, idempotencyKey);
+
+      if (existing) {
+        return this.replay(existing, context.staffUserId, fingerprint);
+      }
     }
 
     const actorRole = context.isAdmin
@@ -204,146 +248,168 @@ export class ApplyBillDiscountService {
         : Role.CASHIER;
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        await lockBill(tx, billId);
-
-        const evaluation = await this.evaluate(
-          tx,
-          branchId,
-          billId,
-          dto,
-          value,
-          context.isAdmin,
-          true,
-          false,
-          pre.settings,
-        );
-
-        if (evaluation.needsApproval && !approverStaffUserId) {
-          throw await this.needsApproval(
-            context,
+      const outcome = await this.prisma.$transaction(
+        async (tx): Promise<ApplyOutcome> => {
+          const { evaluation, guards } = await this.evaluateLocked(
+            tx,
             branchId,
             billId,
-            evaluation,
             dto,
-          );
-        }
-
-        const bill = evaluation.bill;
-        const split = await resolveActiveSplit(tx, billId);
-        const created = await tx.billDiscount.create({
-          data: {
-            restaurantId: context.restaurantId,
-            branchId,
-            billId,
-            billItemId: dto.billItemId ?? null,
-            type: dto.type,
             value,
-            amount: evaluation.newAmount,
-            reasonCode: dto.reasonCode,
-            reasonText,
-            idempotencyKey,
-            requestFingerprint: fingerprint,
-            appliedByStaffUserId: context.staffUserId,
-            appliedByRole: actorRole,
-            approvedByStaffUserId: evaluation.needsApproval
-              ? approverStaffUserId
-              : null,
-          },
-        });
-        const totalDiscount = await refreshBillDiscounts(tx, billId, {
-          preloaded: {
-            active: [...evaluation.active, created],
-            items: evaluation.items,
-          },
-        });
-        const updated = await writeBillTotals(tx, bill, totalDiscount);
+            context.isAdmin,
+            { actorStaffUserId: context.staffUserId, approverStaffUserId },
+          );
 
-        if (split) {
-          await cancelSplit(tx, split.id);
+          if (evaluation.needsApproval && !approverStaffUserId) {
+            return { approvalRequired: evaluation };
+          }
+
+          const bill = evaluation.bill;
+          const split = guards.activeSplit;
+
+          if (split) {
+            assertSplitAllowsDiscountChange(split);
+          }
+
+          const created = await tx.billDiscount.create({
+            data: {
+              restaurantId: context.restaurantId,
+              branchId,
+              billId,
+              billItemId: dto.billItemId ?? null,
+              type: dto.type,
+              value,
+              amount: evaluation.newAmount,
+              reasonCode: dto.reasonCode,
+              reasonText,
+              idempotencyKey,
+              requestFingerprint: fingerprint,
+              appliedByStaffUserId: context.staffUserId,
+              appliedByRole: actorRole,
+              approvedByStaffUserId: evaluation.needsApproval
+                ? approverStaffUserId
+                : null,
+            },
+          });
+          const totalDiscount = await refreshBillDiscounts(tx, billId, {
+            preloaded: {
+              active: [...evaluation.active, created],
+              items: evaluation.items,
+            },
+            batchItemUpdates: true,
+          });
+          const updated = await writeBillTotals(tx, bill, totalDiscount);
+
+          if (split) {
+            await cancelSplit(tx, split.id);
+            await this.auditService.record(tx, {
+              restaurantId: context.restaurantId,
+              branchId,
+              actorStaffUserId: context.staffUserId,
+              actorRole,
+              action: 'DISCOUNT_SPLIT_CANCELLED',
+              entityType: 'BillSplit',
+              entityId: split.id,
+              after: { billId, discountId: created.id },
+              reason: reasonText,
+              ip: requestMeta.ip,
+              userAgent: requestMeta.userAgent,
+            });
+          }
+
           await this.auditService.record(tx, {
             restaurantId: context.restaurantId,
             branchId,
             actorStaffUserId: context.staffUserId,
             actorRole,
-            action: 'DISCOUNT_SPLIT_CANCELLED',
-            entityType: 'BillSplit',
-            entityId: split.id,
-            after: { billId, discountId: created.id },
-            reason: reasonText,
-            ip: requestMeta.ip,
-            userAgent: requestMeta.userAgent,
-          });
-        }
-
-        await this.auditService.record(tx, {
-          restaurantId: context.restaurantId,
-          branchId,
-          actorStaffUserId: context.staffUserId,
-          actorRole,
-          action: 'DISCOUNT_APPLIED',
-          entityType: 'BillDiscount',
-          entityId: created.id,
-          before: {
-            subtotal: bill.subtotalAmount.toString(),
-            discount: bill.discountAmount.toString(),
-            total: bill.totalAmount.toString(),
-            remaining: bill.remainingAmount.toString(),
-          },
-          after: {
-            billId,
-            billItemId: dto.billItemId ?? null,
-            type: dto.type,
-            value: value.toString(),
-            amount: evaluation.newAmount.toString(),
-            reasonCode: dto.reasonCode,
-            idempotencyKey,
-            discount: updated.discountAmount.toString(),
-            total: updated.totalAmount.toString(),
-            remaining: updated.remainingAmount.toString(),
-            status: updated.status,
-          },
-          reason: reasonText,
-          ip: requestMeta.ip,
-          userAgent: requestMeta.userAgent,
-        });
-
-        if (evaluation.needsApproval && approverStaffUserId) {
-          await this.auditService.record(tx, {
-            restaurantId: context.restaurantId,
-            branchId,
-            actorStaffUserId: approverStaffUserId,
-            actorRole: Role.ADMIN,
-            action: 'DISCOUNT_APPROVED',
+            action: 'DISCOUNT_APPLIED',
             entityType: 'BillDiscount',
             entityId: created.id,
+            before: {
+              subtotal: bill.subtotalAmount.toString(),
+              discount: bill.discountAmount.toString(),
+              total: bill.totalAmount.toString(),
+              remaining: bill.remainingAmount.toString(),
+            },
             after: {
-              approverStaffUserId,
-              requiredPercent: evaluation.totalDiscount
-                .mul(100)
-                .div(bill.subtotalAmount.gt(0) ? bill.subtotalAmount : 1)
-                .toDecimalPlaces(2)
-                .toString(),
-              requestedBy: context.staffUserId,
+              billId,
+              billItemId: dto.billItemId ?? null,
+              type: dto.type,
+              value: value.toString(),
+              amount: evaluation.newAmount.toString(),
+              reasonCode: dto.reasonCode,
+              idempotencyKey,
+              discount: updated.discountAmount.toString(),
+              total: updated.totalAmount.toString(),
+              remaining: updated.remainingAmount.toString(),
+              status: updated.status,
             },
             reason: reasonText,
             ip: requestMeta.ip,
             userAgent: requestMeta.userAgent,
           });
-        }
 
-        const full = await tx.billDiscount.findUniqueOrThrow({
-          where: { id: created.id },
-          include: DISCOUNT_INCLUDE,
-        });
+          if (evaluation.needsApproval && approverStaffUserId) {
+            await this.auditService.record(tx, {
+              restaurantId: context.restaurantId,
+              branchId,
+              actorStaffUserId: approverStaffUserId,
+              actorRole: Role.ADMIN,
+              action: 'DISCOUNT_APPROVED',
+              entityType: 'BillDiscount',
+              entityId: created.id,
+              after: {
+                approverStaffUserId,
+                requiredPercent: evaluation.totalDiscount
+                  .mul(100)
+                  .div(bill.subtotalAmount.gt(0) ? bill.subtotalAmount : 1)
+                  .toDecimalPlaces(2)
+                  .toString(),
+                requestedBy: context.staffUserId,
+              },
+              reason: reasonText,
+              ip: requestMeta.ip,
+              userAgent: requestMeta.userAgent,
+            });
+          }
 
-        return {
-          discount: mapDiscount(full),
-          bill: mapBillTotals(updated),
-          splitCancelled: split !== null,
-          idempotentReplay: false,
-        };
-      });
+          const lineDescription = dto.billItemId
+            ? evaluation.items.find((item) => item.id === dto.billItemId)
+                ?.description
+            : undefined;
+          const full: DiscountRecord = {
+            ...created,
+            billItem:
+              lineDescription === undefined
+                ? null
+                : { description: lineDescription },
+            appliedBy: guards.actor ?? { firstName: '', lastName: '' },
+            approvedBy: created.approvedByStaffUserId ? guards.approver : null,
+            voidedBy: null,
+          };
+
+          return {
+            result: {
+              discount: mapDiscount(full),
+              bill: mapBillTotals(updated),
+              splitCancelled: split !== null,
+              idempotentReplay: false,
+            },
+          };
+        },
+      );
+
+      if ('approvalRequired' in outcome) {
+        throw await this.needsApproval(
+          context,
+          branchId,
+          billId,
+          outcome.approvalRequired,
+          dto,
+        );
+      }
+
+      return outcome.result;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -403,6 +469,62 @@ export class ApplyBillDiscountService {
     return value;
   }
 
+  private async evaluateLocked(
+    tx: Prisma.TransactionClient,
+    branchId: string,
+    billId: string,
+    dto: CreateBillDiscountDto,
+    value: Prisma.Decimal,
+    isAdmin: boolean,
+    staff: { actorStaffUserId: string; approverStaffUserId: string | null },
+  ): Promise<{ evaluation: Evaluation; guards: DiscountGuards }> {
+    const bill = await lockDiscountBill(tx, branchId, billId);
+    const guards = await readDiscountGuards(tx, branchId, billId, staff);
+
+    if (guards.activeChargeStatus) {
+      throw activeChargeConflict(guards.activeChargeStatus);
+    }
+
+    assertBillAcceptsDiscountChanges(bill);
+    assertNoPendingPaymentAttempts(guards.pendingPayments);
+
+    const allItems = await tx.billItem.findMany({
+      where: { billId },
+      select: {
+        id: true,
+        description: true,
+        totalPrice: true,
+        status: true,
+        discountAmount: true,
+      },
+    });
+    const active = await tx.billDiscount.findMany({
+      where: { billId, voidedAt: null },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    return {
+      evaluation: this.assess(
+        {
+          bill,
+          pendingPayments: guards.pendingPayments,
+          allItems,
+          active,
+          thresholds: guards.settings
+            ? {
+                percent: guards.settings.percent,
+                amount: guards.settings.amount,
+              }
+            : DEFAULT_THRESHOLDS,
+        },
+        dto,
+        value,
+        isAdmin,
+      ),
+      guards,
+    };
+  }
+
   private async evaluate(
     client: Prisma.TransactionClient,
     branchId: string,
@@ -412,9 +534,8 @@ export class ApplyBillDiscountService {
     isAdmin: boolean,
     checkInProgress: boolean,
     concurrent: boolean,
-    knownSettings?: BranchSettings | null,
   ): Promise<Evaluation> {
-    const [foundBill, pendingPayments, allItems, active, settings] =
+    const [bill, pendingPayments, allItems, active, settings] =
       await readQueries(concurrent, [
         () => findDiscountBill(client, branchId, billId),
         () =>
@@ -436,12 +557,31 @@ export class ApplyBillDiscountService {
             where: { billId, voidedAt: null },
             orderBy: { createdAt: 'asc' },
           }),
-        () =>
-          knownSettings === undefined
-            ? client.branchSettings.findUnique({ where: { branchId } })
-            : Promise.resolve(knownSettings),
+        () => client.branchSettings.findUnique({ where: { branchId } }),
       ]);
-    const bill = requireDiscountBill(foundBill);
+
+    return this.assess(
+      {
+        bill,
+        pendingPayments,
+        allItems,
+        active,
+        thresholds: thresholdsOf(settings),
+      },
+      dto,
+      value,
+      isAdmin,
+    );
+  }
+
+  private assess(
+    inputs: DiscountInputs,
+    dto: CreateBillDiscountDto,
+    value: Prisma.Decimal,
+    isAdmin: boolean,
+  ): Evaluation {
+    const { pendingPayments, allItems, active, thresholds } = inputs;
+    const bill = requireDiscountBill(inputs.bill);
 
     assertBillAcceptsDiscountChanges(bill);
     assertNoPendingPaymentAttempts(pendingPayments);
@@ -531,19 +671,13 @@ export class ApplyBillDiscountService {
       newAmount,
       totalDiscount: computed.totalDiscount,
       max,
-      settings,
       active,
       items: allItems,
       needsApproval: requiresApproval({
         isAdmin,
         subtotal,
         totalDiscount: computed.totalDiscount,
-        thresholds: {
-          percent: settings
-            ? settings.discountApprovalPercent
-            : new Prisma.Decimal(10),
-          amount: settings?.discountApprovalAmount ?? null,
-        },
+        thresholds,
       }),
     };
   }

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
-import { OrderStatus } from '@prisma/client';
 import { enqueueBoletaForPaidBill } from '../../billing/application/enqueue-boleta';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 
 jest.mock('../../billing/application/lock-bill', () => ({
@@ -25,9 +25,9 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
 }));
 
 function buildTx(remainingAmount: number) {
-  const orderUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
-  const orderItemUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+  const executeRaw = jest.fn().mockResolvedValue(1);
   const tx = {
+    $executeRaw: executeRaw,
     bill: {
       findUniqueOrThrow: jest.fn().mockResolvedValue({
         id: 'bill-1',
@@ -39,19 +39,16 @@ function buildTx(remainingAmount: number) {
       }),
       update: jest.fn().mockResolvedValue({}),
     },
-    order: { updateMany: orderUpdateMany },
-    orderItem: { updateMany: orderItemUpdateMany },
-    tableSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
 
-  return { tx, orderUpdateMany, orderItemUpdateMany };
+  return { tx, executeRaw };
 }
 
 jest.mock('../../billing/application/enqueue-boleta');
 
 describe('applyPaymentToBill', () => {
   it('marks READY orders as DELIVERED when the bill is fully paid', async () => {
-    const { tx, orderUpdateMany, orderItemUpdateMany } = buildTx(1000);
+    const { tx, executeRaw } = buildTx(1000);
 
     const result = await applyPaymentToBill(
       tx as never,
@@ -62,16 +59,47 @@ describe('applyPaymentToBill', () => {
 
     expect(result.status).toBe('PAID');
     expect(enqueueBoletaForPaidBill).toHaveBeenCalledWith(tx, 'bill-1');
-    expect(orderUpdateMany).toHaveBeenCalledWith({
-      where: { billId: 'bill-1', status: OrderStatus.READY },
-      data: { status: OrderStatus.DELIVERED },
-    });
-    expect(orderItemUpdateMany).toHaveBeenCalledTimes(1);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const statement = executeRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(statement.sql).toContain('UPDATE order_items');
+    expect(statement.sql).toContain('UPDATE orders');
+    expect(statement.sql).toContain('UPDATE table_sessions');
+    expect(statement.values).toEqual(
+      expect.arrayContaining(['bill-1', 'session-1', 'READY', 'DELIVERED']),
+    );
+  });
+
+  it('reuses a bill the caller already locked instead of locking and reading it again', async () => {
+    jest.mocked(lockAndReadBill).mockClear();
+    const { tx } = buildTx(1000);
+    const locked = {
+      id: 'bill-1',
+      status: 'OPEN',
+      tableSessionId: 'session-1',
+      subtotalAmount: new Prisma.Decimal(1000),
+      discountAmount: new Prisma.Decimal(0),
+      tipAmount: new Prisma.Decimal(0),
+      totalAmount: new Prisma.Decimal(1000),
+      remainingAmount: new Prisma.Decimal(1000),
+      hasActiveDiscounts: false,
+    };
+
+    const result = await applyPaymentToBill(
+      tx as never,
+      'bill-1',
+      new Prisma.Decimal(400),
+      new Prisma.Decimal(0),
+      locked as never,
+    );
+
+    expect(lockAndReadBill).not.toHaveBeenCalled();
+    expect(tx.bill.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(result.remainingAmount.toString()).toBe('600');
   });
 
   it('leaves orders untouched and enqueues no boleta on a partial payment', async () => {
     jest.mocked(enqueueBoletaForPaidBill).mockClear();
-    const { tx, orderUpdateMany, orderItemUpdateMany } = buildTx(1000);
+    const { tx, executeRaw } = buildTx(1000);
 
     const result = await applyPaymentToBill(
       tx as never,
@@ -82,8 +110,7 @@ describe('applyPaymentToBill', () => {
 
     expect(result.status).toBe('PARTIALLY_PAID');
     expect(enqueueBoletaForPaidBill).not.toHaveBeenCalled();
-    expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(orderItemUpdateMany).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 });
 
@@ -92,6 +119,7 @@ describe('applyPaymentToBill with a bill discount', () => {
     const update = jest.fn().mockResolvedValue({});
     const tx = {
       $queryRaw: jest.fn(),
+      $executeRaw: jest.fn().mockResolvedValue(0),
       bill: {
         findUniqueOrThrow: jest.fn().mockResolvedValue({
           id: 'bill-1',
@@ -104,9 +132,6 @@ describe('applyPaymentToBill with a bill discount', () => {
         }),
         update,
       },
-      order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-      orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-      tableSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
 
     return { tx, update };

@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { PaymentAttemptStatus } from '@prisma/client';
+import { PaymentAttemptStatus, type Prisma } from '@prisma/client';
 import { MERCADOPAGO_PROVIDER_NAME } from '../domain/mercado-pago-status';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { ChargePaymentResult } from './charge-payment.service';
@@ -27,7 +27,7 @@ export async function holdPendingCharge(
 }
 
 export async function assertNoPaymentInReview(
-  prisma: PrismaService,
+  prisma: Pick<Prisma.TransactionClient, 'paymentAttempt'>,
   billId: string,
 ): Promise<void> {
   const inReview = await prisma.paymentAttempt.findFirst({

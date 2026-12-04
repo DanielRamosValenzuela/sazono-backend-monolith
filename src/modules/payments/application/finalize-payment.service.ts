@@ -33,6 +33,8 @@ export type FinalizePaymentInput = {
   staffUserId?: string | null;
   source?: PaymentSource;
   gatewayMeta?: Prisma.InputJsonObject;
+  billAlreadyLocked?: boolean;
+  attemptAlreadySucceeded?: boolean;
 };
 
 @Injectable()
@@ -41,21 +43,25 @@ export class FinalizePaymentService {
     tx: Prisma.TransactionClient,
     input: FinalizePaymentInput,
   ): Promise<Payment> {
-    await lockBill(tx, input.billId);
+    if (!input.billAlreadyLocked) {
+      await lockBill(tx, input.billId);
+    }
 
-    const updatedAttempts = await tx.paymentAttempt.updateMany({
-      where: {
-        id: input.attemptId,
-        status: PaymentAttemptStatus.PENDING,
-      },
-      data: {
-        status: PaymentAttemptStatus.SUCCEEDED,
-        providerReference: input.providerReference ?? null,
-      },
-    });
+    if (!input.attemptAlreadySucceeded) {
+      const updatedAttempts = await tx.paymentAttempt.updateMany({
+        where: {
+          id: input.attemptId,
+          status: PaymentAttemptStatus.PENDING,
+        },
+        data: {
+          status: PaymentAttemptStatus.SUCCEEDED,
+          providerReference: input.providerReference ?? null,
+        },
+      });
 
-    if (updatedAttempts.count === 0) {
-      throw new ConflictException('El intento de pago ya fue resuelto.');
+      if (updatedAttempts.count === 0) {
+        throw new ConflictException('El intento de pago ya fue resuelto.');
+      }
     }
 
     const cashSessionId = await this.resolveCashSessionId(tx, input);

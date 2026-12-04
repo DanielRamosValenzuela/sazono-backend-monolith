@@ -402,6 +402,7 @@ describe('HandleMercadoPagoWebhookService', () => {
             update: txBillUpdateMock,
           },
           tableSession: { updateMany: txSessionUpdateManyMock },
+          $executeRaw: jest.fn().mockResolvedValue(0),
           order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
           orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         }),

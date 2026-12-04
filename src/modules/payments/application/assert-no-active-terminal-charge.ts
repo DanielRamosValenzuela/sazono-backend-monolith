@@ -4,14 +4,20 @@ import { ACTIVE_CHARGE_STATUSES } from '../../card-terminals/domain/terminal-cha
 
 export const BILL_HAS_ACTIVE_CHARGE_CODE = 'BILL_HAS_ACTIVE_CHARGE';
 
-export function throwActiveChargeConflict(status: TerminalChargeStatus): never {
-  throw new ConflictException({
+export function activeChargeConflict(
+  status: TerminalChargeStatus,
+): ConflictException {
+  return new ConflictException({
     message:
       status === TerminalChargeStatus.UNKNOWN
         ? 'La cuenta tiene un cobro con terminal sin confirmar. Resuélvelo desde el cobro antes de continuar.'
         : 'La cuenta tiene un cobro con terminal en curso. Espera el resultado o cancélalo antes de continuar.',
     code: BILL_HAS_ACTIVE_CHARGE_CODE,
   });
+}
+
+export function throwActiveChargeConflict(status: TerminalChargeStatus): never {
+  throw activeChargeConflict(status);
 }
 
 export async function assertNoActiveTerminalCharge(

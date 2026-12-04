@@ -3,33 +3,41 @@ import {
   BillStatus,
   PaymentAttemptStatus,
   Prisma,
+  TerminalChargeStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
+import { type PaymentGuards, readPaymentGuards } from './read-payment-guards';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (tx: { bill: { findUnique: (args: unknown) => unknown } }, id: string) =>
+      tx.bill.findUnique({ where: { id } }),
+  ),
 }));
-jest.mock('./assert-no-active-terminal-charge', () => ({
-  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+jest.mock('./read-payment-guards', () => ({
+  ...jest.requireActual<object>('./read-payment-guards'),
+  readPaymentGuards: jest.fn(),
 }));
 
 const d = (value: number) => new Prisma.Decimal(value);
 
+const CLEAR_GUARDS: PaymentGuards = {
+  activeChargeStatus: null,
+  paymentInReview: false,
+  idempotentPaymentExists: false,
+  participant: null,
+  inFlightAttempt: false,
+};
+
 describe('reservePaymentAttempt', () => {
   const billFindUniqueMock = jest.fn();
-  const participantFindUniqueMock = jest.fn();
-  const attemptFindFirstMock = jest.fn();
   const attemptCreateMock = jest.fn();
   const tx = {
     bill: { findUnique: billFindUniqueMock },
-    billSplitParticipant: { findUnique: participantFindUniqueMock },
-    paymentAttempt: {
-      findFirst: attemptFindFirstMock,
-      create: attemptCreateMock,
-    },
+    paymentAttempt: { create: attemptCreateMock },
   };
   const prisma = {
     $transaction: jest.fn((callback: (client: unknown) => unknown) =>
@@ -50,19 +58,22 @@ describe('reservePaymentAttempt', () => {
       status: BillStatus.OPEN,
       remainingAmount: d(9000),
     });
-    attemptFindFirstMock.mockResolvedValue(null);
+    jest.mocked(readPaymentGuards).mockResolvedValue({ ...CLEAR_GUARDS });
     attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
   });
 
-  it('locks the bill and checks the terminal before creating the attempt', async () => {
+  it('locks the bill and reads every guard before creating the attempt', async () => {
     const attempt = await reservePaymentAttempt(prisma, base);
 
     expect(attempt).toEqual({ id: 'attempt-1' });
     expect(lockBill).toHaveBeenCalledWith(tx, 'bill-1');
-    expect(assertNoActiveTerminalCharge).toHaveBeenCalledWith(tx, 'bill-1');
+    expect(readPaymentGuards).toHaveBeenCalledTimes(1);
     expect(jest.mocked(lockBill).mock.invocationCallOrder[0]).toBeLessThan(
-      attemptCreateMock.mock.invocationCallOrder[0],
+      jest.mocked(readPaymentGuards).mock.invocationCallOrder[0],
     );
+    expect(
+      jest.mocked(readPaymentGuards).mock.invocationCallOrder[0],
+    ).toBeLessThan(attemptCreateMock.mock.invocationCallOrder[0]);
     expect(attemptCreateMock).toHaveBeenCalledWith({
       data: {
         billId: 'bill-1',
@@ -76,18 +87,62 @@ describe('reservePaymentAttempt', () => {
     });
   });
 
-  it('propagates BILL_HAS_ACTIVE_CHARGE without creating an attempt', async () => {
-    jest
-      .mocked(assertNoActiveTerminalCharge)
-      .mockRejectedValueOnce(
-        Object.assign(new Error('active'), { code: 'BILL_HAS_ACTIVE_CHARGE' }),
-      );
+  it('answers 409 BILL_HAS_ACTIVE_CHARGE without creating an attempt', async () => {
+    jest.mocked(readPaymentGuards).mockResolvedValue({
+      ...CLEAR_GUARDS,
+      activeChargeStatus: TerminalChargeStatus.SENT,
+    });
 
     await expect(reservePaymentAttempt(prisma, base)).rejects.toMatchObject({
-      code: 'BILL_HAS_ACTIVE_CHARGE',
+      status: 409,
+      response: { code: 'BILL_HAS_ACTIVE_CHARGE' },
     });
 
     expect(attemptCreateMock).not.toHaveBeenCalled();
+  });
+
+  describe('payment in review', () => {
+    const inReview = { ...CLEAR_GUARDS, paymentInReview: true };
+
+    it('refuses the attempt when the caller asks for the review check', async () => {
+      jest.mocked(readPaymentGuards).mockResolvedValue(inReview);
+
+      await expect(
+        reservePaymentAttempt(prisma, {
+          ...base,
+          principalAmount: d(5000),
+          checkPaymentInReview: true,
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IN_REVIEW' },
+      });
+
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('ignores an attempt in review when the caller did not ask for the check', async () => {
+      jest.mocked(readPaymentGuards).mockResolvedValue(inReview);
+
+      await expect(
+        reservePaymentAttempt(prisma, { ...base, orderId: 'order-1' }),
+      ).resolves.toEqual({ id: 'attempt-1' });
+    });
+
+    it('reports the review before an active terminal charge', async () => {
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...inReview,
+        activeChargeStatus: TerminalChargeStatus.UNKNOWN,
+      });
+
+      await expect(
+        reservePaymentAttempt(prisma, {
+          ...base,
+          principalAmount: d(5000),
+          checkPaymentInReview: true,
+        }),
+      ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_REVIEW' } });
+    });
   });
 
   describe('staff and QR bill payments', () => {
@@ -118,6 +173,34 @@ describe('reservePaymentAttempt', () => {
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
+    it('locks and reads the balance in a single statement, without a separate lock', async () => {
+      await reservePaymentAttempt(prisma, {
+        ...base,
+        principalAmount: d(5000),
+      });
+
+      expect(lockAndReadBill).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(lockBill).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(lockAndReadBill).mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        jest.mocked(readPaymentGuards).mock.invocationCallOrder[0],
+      );
+    });
+
+    it('does not ask for a duplicate attempt on a bill payment', async () => {
+      await reservePaymentAttempt(prisma, {
+        ...base,
+        principalAmount: d(5000),
+      });
+
+      expect(readPaymentGuards).toHaveBeenCalledWith(tx, 'bill-1', {
+        participantId: undefined,
+        inFlight: undefined,
+      });
+    });
+
     it('does not block a second partial payment on the same bill', async () => {
       await reservePaymentAttempt(prisma, {
         ...base,
@@ -129,15 +212,25 @@ describe('reservePaymentAttempt', () => {
       });
 
       expect(attemptCreateMock).toHaveBeenCalledTimes(2);
-      expect(attemptFindFirstMock).not.toHaveBeenCalled();
     });
   });
 
   describe('QR order payments', () => {
     const orderInput = { ...base, orderId: 'order-1' };
 
+    it('only locks the bill and never reads its balance for an order payment', async () => {
+      await reservePaymentAttempt(prisma, orderInput);
+
+      expect(lockBill).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(lockAndReadBill).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+    });
+
     it('rejects a double tap while a recent attempt without provider reference exists', async () => {
-      attemptFindFirstMock.mockResolvedValue({ id: 'attempt-0' });
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        inFlightAttempt: true,
+      });
 
       await expect(
         reservePaymentAttempt(prisma, orderInput),
@@ -146,18 +239,23 @@ describe('reservePaymentAttempt', () => {
         response: { code: 'PAYMENT_IN_PROGRESS' },
       });
 
-      const where = (
-        attemptFindFirstMock.mock.calls[0] as [
-          { where: Record<string, unknown> },
-        ]
-      )[0].where;
-      expect(where).toMatchObject({
-        orderId: 'order-1',
-        status: PaymentAttemptStatus.PENDING,
-        providerReference: null,
-      });
-      expect(where.createdAt).toEqual({ gte: expect.any(Date) });
       expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('looks for the order attempt inside the duplicate window', async () => {
+      const before = Date.now();
+
+      await reservePaymentAttempt(prisma, orderInput);
+
+      const options = jest.mocked(readPaymentGuards).mock.calls[0][2];
+      expect(options?.inFlight).toMatchObject({ orderId: 'order-1' });
+      expect(options?.inFlight?.participantId).toBeUndefined();
+      expect(options?.inFlight?.since.getTime()).toBeGreaterThanOrEqual(
+        before - 30 * 1000,
+      );
+      expect(options?.inFlight?.since.getTime()).toBeLessThanOrEqual(
+        Date.now() - 30 * 1000 + 1000,
+      );
     });
 
     it('stores the order on the attempt when nothing is in flight', async () => {
@@ -181,7 +279,10 @@ describe('reservePaymentAttempt', () => {
     };
 
     beforeEach(() => {
-      participantFindUniqueMock.mockResolvedValue(participantRow);
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: participantRow,
+      });
     });
 
     it('creates the attempt bound to the participant', async () => {
@@ -191,6 +292,20 @@ describe('reservePaymentAttempt', () => {
         data: expect.objectContaining({
           billSplitParticipantId: 'participant-1',
         }),
+      });
+    });
+
+    it('reads the participant and the duplicate attempt in the same guards statement', async () => {
+      await reservePaymentAttempt(prisma, participantInput);
+
+      expect(readPaymentGuards).toHaveBeenCalledTimes(1);
+      expect(readPaymentGuards).toHaveBeenCalledWith(tx, 'bill-1', {
+        participantId: 'participant-1',
+        inFlight: {
+          orderId: undefined,
+          participantId: 'participant-1',
+          since: expect.any(Date),
+        },
       });
     });
 
@@ -211,9 +326,12 @@ describe('reservePaymentAttempt', () => {
     });
 
     it('rejects a participant that was cancelled or already paid', async () => {
-      participantFindUniqueMock.mockResolvedValue({
-        ...participantRow,
-        status: BillSplitParticipantStatus.CANCELLED,
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: {
+          ...participantRow,
+          status: BillSplitParticipantStatus.CANCELLED,
+        },
       });
 
       await expect(
@@ -222,10 +340,19 @@ describe('reservePaymentAttempt', () => {
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
+    it('rejects a participant that does not exist anymore', async () => {
+      jest.mocked(readPaymentGuards).mockResolvedValue({ ...CLEAR_GUARDS });
+
+      await expect(
+        reservePaymentAttempt(prisma, participantInput),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
     it('rejects when the participant paid something since the link was loaded', async () => {
-      participantFindUniqueMock.mockResolvedValue({
-        ...participantRow,
-        paidAmount: d(2000),
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: { ...participantRow, paidAmount: d(2000) },
       });
 
       await expect(
@@ -234,18 +361,32 @@ describe('reservePaymentAttempt', () => {
     });
 
     it('rejects a second tap on the same participant link', async () => {
-      attemptFindFirstMock.mockResolvedValue({ id: 'attempt-0' });
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: participantRow,
+        inFlightAttempt: true,
+      });
 
       await expect(
         reservePaymentAttempt(prisma, participantInput),
       ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_PROGRESS' } });
-      expect(attemptFindFirstMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            billSplitParticipantId: 'participant-1',
-          }),
-        }),
-      );
+    });
+
+    it('checks the participant before reporting a duplicate tap', async () => {
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: {
+          ...participantRow,
+          status: BillSplitParticipantStatus.PAID,
+        },
+        inFlightAttempt: true,
+      });
+
+      await expect(
+        reservePaymentAttempt(prisma, participantInput),
+      ).rejects.toMatchObject({
+        response: expect.not.objectContaining({ code: 'PAYMENT_IN_PROGRESS' }),
+      });
     });
   });
 });

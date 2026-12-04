@@ -13,7 +13,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
 import {
   applyPaymentToBill,
   type BillAfterPayment,
@@ -37,10 +37,7 @@ import {
   OFFLINE_PAYMENT_RECORDER,
   type OfflinePaymentRecorderPort,
 } from './ports/offline-payment-recorder.port';
-import {
-  assertNoPaymentInReview,
-  holdPendingCharge,
-} from './hold-pending-charge';
+import { holdPendingCharge } from './hold-pending-charge';
 import {
   mapPaymentTransactionError,
   releaseFailedAttempt,
@@ -137,14 +134,13 @@ export class PayBillSplitParticipantService {
     const currency = bill.branch.restaurant.currency;
     const checkout = buildCheckoutFromDto(dto);
 
-    await assertNoPaymentInReview(this.prisma, bill.id);
-
     const attempt = await reservePaymentAttempt(this.prisma, {
       billId: bill.id,
       amount: paidAmount,
       tipAmount: tipDelta,
       provider: this.offlinePaymentRecorder.providerName,
       participant: { id: participant.id, paidAmount: participant.paidAmount },
+      checkPaymentInReview: true,
     });
 
     let charge: ChargePaymentResult | undefined;
@@ -195,7 +191,7 @@ export class PayBillSplitParticipantService {
       }
 
       result = await this.prisma.$transaction(async (tx) => {
-        await lockBill(tx, bill.id);
+        const lockedBill = await lockAndReadBill(tx, bill.id);
         await assertNoActiveTerminalCharge(tx, bill.id);
 
         const newPaidAmount = participant.paidAmount.add(allocationRemaining);
@@ -233,6 +229,7 @@ export class PayBillSplitParticipantService {
           method: chargeResult.paymentMethod,
           source: PaymentSource.WEB_QR,
           gatewayMeta: chargeResult.gatewayMeta,
+          billAlreadyLocked: true,
         });
 
         const billAfterPayment = await applyPaymentToBill(
@@ -240,6 +237,7 @@ export class PayBillSplitParticipantService {
           bill.id,
           paidAmount,
           tipDelta,
+          lockedBill,
         );
 
         await updateBillSplitStatus(tx, participant.billSplitId);

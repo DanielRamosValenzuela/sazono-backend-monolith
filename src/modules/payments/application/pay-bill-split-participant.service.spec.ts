@@ -16,6 +16,7 @@ import type { ApprovedChargeCompensationService } from './approved-charge-compen
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn().mockResolvedValue({ id: 'bill-1' }),
 }));
 jest.mock('./reserve-payment-attempt', () => ({
   reservePaymentAttempt: jest.fn(
@@ -122,15 +123,25 @@ describe('PayBillSplitParticipantService', () => {
     expect(transactionMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a new charge while a Mercado Pago attempt for the participant is in review', async () => {
-    attemptFindFirstMock.mockResolvedValue({ id: 'attempt-0' });
-
-    await expect(service.execute('token', dto)).rejects.toBeInstanceOf(
-      ConflictException,
+  it('asks the reservation to refuse a new charge while a Mercado Pago attempt for the bill is in review', async () => {
+    jest.mocked(reservePaymentAttempt).mockRejectedValueOnce(
+      new ConflictException({
+        message: 'Tu pago anterior sigue en revision.',
+        code: 'PAYMENT_IN_REVIEW',
+      }),
     );
 
+    await expect(service.execute('token', dto)).rejects.toMatchObject({
+      response: { code: 'PAYMENT_IN_REVIEW' },
+    });
+
+    expect(reservePaymentAttempt).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({ checkPaymentInReview: true }),
+    );
     expect(attemptCreateMock).not.toHaveBeenCalled();
     expect(chargeExecuteMock).not.toHaveBeenCalled();
+    expect(attemptFindFirstMock).not.toHaveBeenCalled();
   });
 
   it('does not charge when the reservation finds the split out of sync or another tap in flight', async () => {

@@ -43,7 +43,7 @@ export type ReleaseFailedAttemptInput = {
   compensation?: ReleaseFailedAttemptCompensation;
 };
 
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   const message =
     error instanceof HttpException || error instanceof Error
       ? error.message

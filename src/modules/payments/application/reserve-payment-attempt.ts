@@ -6,10 +6,16 @@ import {
   type Prisma,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
+import {
+  assertNoActiveCharge,
+  type GuardedParticipant,
+  type PaymentGuards,
+  readPaymentGuards,
+} from './read-payment-guards';
 import { mapPaymentTransactionError } from './release-failed-attempt';
+import { PAYMENT_IN_REVIEW_BODY } from './require-settled-charge';
 
 export const PAYMENT_DUPLICATE_WINDOW_MS = 30 * 1000;
 
@@ -26,6 +32,12 @@ export type ReservePaymentAttemptInput = {
   orderId?: string;
   principalAmount?: Prisma.Decimal;
   participant?: { id: string; paidAmount: Prisma.Decimal };
+  checkPaymentInReview?: boolean;
+};
+
+type BillBalance = {
+  status: BillStatus;
+  remainingAmount: Prisma.Decimal;
 };
 
 export async function reservePaymentAttempt(
@@ -34,11 +46,36 @@ export async function reservePaymentAttempt(
 ): Promise<PaymentAttempt> {
   try {
     return await prisma.$transaction(async (tx) => {
-      await lockBill(tx, input.billId);
-      await assertNoActiveTerminalCharge(tx, input.billId);
+      const bill =
+        input.principalAmount || input.participant
+          ? await lockAndReadBill(tx, input.billId)
+          : await lockOnly(tx, input.billId);
 
-      await assertAmountFitsBill(tx, input);
-      await assertNoDuplicateInFlight(tx, input);
+      const guards = await readPaymentGuards(tx, input.billId, {
+        participantId: input.participant?.id,
+        inFlight:
+          input.orderId || input.participant
+            ? {
+                orderId: input.orderId,
+                participantId: input.orderId
+                  ? undefined
+                  : input.participant?.id,
+                since: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS),
+              }
+            : undefined,
+      });
+
+      if (input.checkPaymentInReview && guards.paymentInReview) {
+        throw new ConflictException(PAYMENT_IN_REVIEW_BODY);
+      }
+
+      assertNoActiveCharge(guards);
+
+      if (bill) {
+        assertAmountFitsBill(input, bill, guards.participant);
+      }
+
+      assertNoDuplicateInFlight(guards);
 
       return tx.paymentAttempt.create({
         data: {
@@ -57,30 +94,45 @@ export async function reservePaymentAttempt(
   }
 }
 
-async function assertAmountFitsBill(
+async function lockOnly(
   tx: Prisma.TransactionClient,
-  input: ReservePaymentAttemptInput,
-): Promise<void> {
-  if (!input.principalAmount && !input.participant) {
-    return;
-  }
+  billId: string,
+): Promise<null> {
+  await lockBill(tx, billId);
 
-  const bill = await tx.bill.findUnique({
-    where: { id: input.billId },
-    select: { status: true, remainingAmount: true },
-  });
+  return null;
+}
 
-  if (!bill || !PAYABLE_BILL_STATUSES.includes(bill.status)) {
+export function assertBillAcceptsPayments(bill: BillBalance): void {
+  if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
     throw new ConflictException(
       'La cuenta indicada no admite pagos en su estado actual.',
     );
   }
+}
 
-  if (input.participant) {
-    const participant = await tx.billSplitParticipant.findUnique({
-      where: { id: input.participant.id },
-      select: { status: true, allocatedAmount: true, paidAmount: true },
+export function assertPrincipalFitsBill(
+  bill: BillBalance,
+  principal: Prisma.Decimal,
+): void {
+  assertBillAcceptsPayments(bill);
+
+  if (principal.gt(bill.remainingAmount)) {
+    throw new ConflictException({
+      message: 'El monto pagado supera el saldo pendiente de la cuenta.',
+      code: 'PAYMENT_EXCEEDS_REMAINING',
+      remainingAmount: bill.remainingAmount.toString(),
     });
+  }
+}
+
+function assertAmountFitsBill(
+  input: ReservePaymentAttemptInput,
+  bill: BillBalance,
+  participant: GuardedParticipant | null,
+): void {
+  if (input.participant) {
+    assertBillAcceptsPayments(bill);
 
     if (
       !participant ||
@@ -108,38 +160,11 @@ async function assertAmountFitsBill(
     return;
   }
 
-  const principal = input.principalAmount as Prisma.Decimal;
-
-  if (principal.gt(bill.remainingAmount)) {
-    throw new ConflictException({
-      message: 'El monto pagado supera el saldo pendiente de la cuenta.',
-      code: 'PAYMENT_EXCEEDS_REMAINING',
-      remainingAmount: bill.remainingAmount.toString(),
-    });
-  }
+  assertPrincipalFitsBill(bill, input.principalAmount as Prisma.Decimal);
 }
 
-async function assertNoDuplicateInFlight(
-  tx: Prisma.TransactionClient,
-  input: ReservePaymentAttemptInput,
-): Promise<void> {
-  if (!input.orderId && !input.participant) {
-    return;
-  }
-
-  const inFlight = await tx.paymentAttempt.findFirst({
-    where: {
-      status: PaymentAttemptStatus.PENDING,
-      providerReference: null,
-      createdAt: { gte: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS) },
-      ...(input.orderId
-        ? { orderId: input.orderId }
-        : { billSplitParticipantId: input.participant?.id }),
-    },
-    select: { id: true },
-  });
-
-  if (inFlight) {
+function assertNoDuplicateInFlight(guards: PaymentGuards): void {
+  if (guards.inFlightAttempt) {
     throw new ConflictException({
       message:
         'Ya hay un pago en curso para esta cuenta. Espera unos segundos antes de reintentar.',

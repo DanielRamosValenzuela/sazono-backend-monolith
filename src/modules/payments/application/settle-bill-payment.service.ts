@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -12,7 +13,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
@@ -38,18 +39,23 @@ import {
   OFFLINE_PAYMENT_RECORDER,
   type OfflinePaymentRecorderPort,
 } from './ports/offline-payment-recorder.port';
+import { holdPendingCharge } from './hold-pending-charge';
 import {
-  assertNoPaymentInReview,
-  holdPendingCharge,
-} from './hold-pending-charge';
-import {
+  describeFailure,
   mapPaymentTransactionError,
   releaseFailedAttempt,
 } from './release-failed-attempt';
 import { reconcileBillSplit } from './reconcile-bill-split';
+import {
+  assertNoPaymentBlockers,
+  readPaymentGuards,
+} from './read-payment-guards';
 import { requireSettledCharge } from './require-settled-charge';
-import { reservePaymentAttempt } from './reserve-payment-attempt';
-import type { PaymentChannel } from '../domain/payment-channel';
+import {
+  assertPrincipalFitsBill,
+  reservePaymentAttempt,
+} from './reserve-payment-attempt';
+import { PaymentChannel } from '../domain/payment-channel';
 import type { PaymentResultResponseDto } from '../presentation/http/dto/payments.dto';
 
 const PAYABLE_BILL_STATUSES: BillStatus[] = [
@@ -102,12 +108,6 @@ export class SettleBillPaymentService {
 
     if (!lookup) {
       return this.settle(channel, bill, amount, tipDelta, checkout, collector);
-    }
-
-    const replay = await findIdempotentPayment(this.prisma, lookup);
-
-    if (replay) {
-      return mapPaymentResult(replay.payment, replay.bill, null);
     }
 
     try {
@@ -194,7 +194,9 @@ export class SettleBillPaymentService {
 
     assertTipWithinLimit(tipDelta, amount);
 
-    await assertNoPaymentInReview(this.prisma, bill.id);
+    if (channel === PaymentChannel.STAFF_OFFLINE) {
+      return this.settleOffline(bill, amount, tipDelta, collector);
+    }
 
     const paidAmount = amount.add(tipDelta);
 
@@ -204,6 +206,7 @@ export class SettleBillPaymentService {
       tipAmount: tipDelta,
       provider: this.offlinePaymentRecorder.providerName,
       principalAmount: amount,
+      checkPaymentInReview: true,
     });
 
     let charge: ChargePaymentResult | undefined;
@@ -249,7 +252,7 @@ export class SettleBillPaymentService {
       );
 
       const result = await this.prisma.$transaction(async (tx) => {
-        await lockBill(tx, bill.id);
+        const lockedBill = await lockAndReadBill(tx, bill.id);
 
         if (idempotencyLookup) {
           const booked = await findIdempotentPayment(tx, idempotencyLookup);
@@ -292,6 +295,7 @@ export class SettleBillPaymentService {
           staffUserId: collector?.staffUserId,
           source: collector?.source ?? PaymentSource.WEB_QR,
           gatewayMeta: chargeResult.gatewayMeta,
+          billAlreadyLocked: true,
         });
 
         const billAfterPayment = await applyPaymentToBill(
@@ -299,6 +303,7 @@ export class SettleBillPaymentService {
           bill.id,
           paidAmount,
           tipDelta,
+          lockedBill,
         );
 
         await reconcileBillSplit(tx, bill.id);
@@ -325,6 +330,151 @@ export class SettleBillPaymentService {
       });
 
       throw mapPaymentTransactionError(error);
+    }
+  }
+
+  private async settleOffline(
+    bill: PayableBill,
+    amount: Prisma.Decimal,
+    tipDelta: Prisma.Decimal,
+    collector?: PaymentCollector,
+  ): Promise<PaymentResultResponseDto> {
+    const paidAmount = amount.add(tipDelta);
+    const attemptId = randomUUID();
+    const provider = this.offlinePaymentRecorder.providerName;
+    const idempotencyLookup = this.buildIdempotencyLookup(
+      bill.id,
+      amount,
+      tipDelta,
+      collector,
+    );
+    let attemptReserved = false;
+
+    try {
+      const charge = await this.chargePaymentService.execute({
+        channel: PaymentChannel.STAFF_OFFLINE,
+        restaurantId: bill.restaurantId,
+        attemptId,
+        amount: paidAmount,
+        tipAmount: tipDelta,
+        currency: bill.currency,
+        description: `Pago de cuenta ${bill.id}`,
+      });
+      const chargeResult = requireSettledCharge(charge);
+
+      if (!chargeResult.approved) {
+        throw new ConflictException({
+          message:
+            'El pago fue rechazado por el proveedor. Puedes reintentarlo.',
+          code: 'PAYMENT_REJECTED',
+        });
+      }
+
+      const providerReference = idempotencyLookup
+        ? buildIdempotentPaymentReference(
+            bill.id,
+            idempotencyLookup.idempotencyKey,
+          )
+        : chargeResult.providerReference;
+
+      const result = await this.prisma.$transaction(async (tx) => {
+        const lockedBill = await lockAndReadBill(tx, bill.id);
+
+        const guards = await readPaymentGuards(tx, bill.id, {
+          idempotentPayment: idempotencyLookup
+            ? { provider, providerReference: providerReference as string }
+            : undefined,
+        });
+
+        if (idempotencyLookup && guards.idempotentPaymentExists) {
+          const booked = await findIdempotentPayment(tx, idempotencyLookup);
+
+          if (booked) {
+            return {
+              payment: booked.payment,
+              billAfterPayment: booked.bill,
+            };
+          }
+        }
+
+        assertNoPaymentBlockers(guards);
+        assertPrincipalFitsBill(lockedBill, amount);
+
+        attemptReserved = true;
+
+        const payment = await this.finalizePaymentService.execute(tx, {
+          attemptId,
+          billId: bill.id,
+          amount: paidAmount,
+          currency: bill.currency,
+          provider: chargeResult.providerName,
+          providerReference,
+          tipAmount: tipDelta,
+          method: collector?.method ?? chargeResult.paymentMethod,
+          staffUserId: collector?.staffUserId,
+          source: collector?.source ?? PaymentSource.WEB_QR,
+          gatewayMeta: chargeResult.gatewayMeta,
+          billAlreadyLocked: true,
+          attemptAlreadySucceeded: true,
+        });
+
+        await tx.paymentAttempt.create({
+          data: {
+            id: attemptId,
+            billId: bill.id,
+            amount: paidAmount,
+            tipAmount: tipDelta,
+            provider,
+            providerReference: providerReference ?? null,
+            status: PaymentAttemptStatus.SUCCEEDED,
+          },
+        });
+
+        const billAfterPayment = await applyPaymentToBill(
+          tx,
+          bill.id,
+          paidAmount,
+          tipDelta,
+          lockedBill,
+        );
+
+        await reconcileBillSplit(tx, bill.id);
+
+        return { payment, billAfterPayment };
+      });
+
+      return mapPaymentResult(result.payment, result.billAfterPayment, null);
+    } catch (error) {
+      if (attemptReserved) {
+        await this.recordFailedAttempt({
+          id: attemptId,
+          billId: bill.id,
+          amount: paidAmount,
+          tipAmount: tipDelta,
+          provider,
+          failureReason: describeFailure(error),
+        });
+      }
+
+      throw mapPaymentTransactionError(error);
+    }
+  }
+
+  private async recordFailedAttempt(
+    data: Prisma.PaymentAttemptUncheckedCreateInput,
+  ): Promise<void> {
+    try {
+      await this.prisma.paymentAttempt.createMany({
+        data: [{ ...data, status: PaymentAttemptStatus.FAILED }],
+        skipDuplicates: true,
+      });
+    } catch (cleanupError) {
+      this.logger.error(
+        `No se pudo registrar el intento de pago fallido ${String(data.id)}.`,
+        cleanupError instanceof Error
+          ? cleanupError.stack
+          : String(cleanupError),
+      );
     }
   }
 }
