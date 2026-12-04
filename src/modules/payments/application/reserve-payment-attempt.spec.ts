@@ -5,12 +5,16 @@ import {
   Prisma,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(
+    (tx: { bill: { findUnique: (args: unknown) => unknown } }, id: string) =>
+      tx.bill.findUnique({ where: { id } }),
+  ),
 }));
 jest.mock('./assert-no-active-terminal-charge', () => ({
   assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
@@ -118,6 +122,22 @@ describe('reservePaymentAttempt', () => {
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
+    it('locks and reads the balance in a single statement, without a separate lock', async () => {
+      await reservePaymentAttempt(prisma, {
+        ...base,
+        principalAmount: d(5000),
+      });
+
+      expect(lockAndReadBill).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(lockBill).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(lockAndReadBill).mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        jest.mocked(assertNoActiveTerminalCharge).mock.invocationCallOrder[0],
+      );
+    });
+
     it('does not block a second partial payment on the same bill', async () => {
       await reservePaymentAttempt(prisma, {
         ...base,
@@ -135,6 +155,14 @@ describe('reservePaymentAttempt', () => {
 
   describe('QR order payments', () => {
     const orderInput = { ...base, orderId: 'order-1' };
+
+    it('only locks the bill and never reads its balance for an order payment', async () => {
+      await reservePaymentAttempt(prisma, orderInput);
+
+      expect(lockBill).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(lockAndReadBill).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+    });
 
     it('rejects a double tap while a recent attempt without provider reference exists', async () => {
       attemptFindFirstMock.mockResolvedValue({ id: 'attempt-0' });

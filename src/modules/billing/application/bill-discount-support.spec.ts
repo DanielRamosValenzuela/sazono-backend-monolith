@@ -30,9 +30,7 @@ describe('writeBillTotals', () => {
             Promise.resolve({ ...bill, ...data }),
           ),
       },
-      orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-      order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-      tableSession: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
 
     const updated = await writeBillTotals(
@@ -43,7 +41,10 @@ describe('writeBillTotals', () => {
 
     expect(updated.status).toBe(BillStatus.PAID);
     expect(updated.remainingAmount.toString()).toBe('0');
-    expect(tx.tableSession.updateMany).toHaveBeenCalled();
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect((tx.$executeRaw.mock.calls[0][0] as Prisma.Sql).sql).toContain(
+      'UPDATE table_sessions',
+    );
     expect(enqueueBoletaForPaidBill).toHaveBeenCalledWith(tx, 'bill-1');
   });
 });

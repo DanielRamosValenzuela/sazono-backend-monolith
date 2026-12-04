@@ -17,9 +17,15 @@ export async function assertNoActiveTerminalCharge(
     return;
   }
 
-  throw new ConflictException({
+  throw activeChargeConflict(active.status);
+}
+
+export function activeChargeConflict(
+  status: TerminalChargeStatus,
+): ConflictException {
+  return new ConflictException({
     message:
-      active.status === TerminalChargeStatus.UNKNOWN
+      status === TerminalChargeStatus.UNKNOWN
         ? 'La cuenta tiene un cobro con terminal sin confirmar. Resuélvelo desde el cobro antes de continuar.'
         : 'La cuenta tiene un cobro con terminal en curso. Espera el resultado o cancélalo antes de continuar.',
     code: BILL_HAS_ACTIVE_CHARGE_CODE,

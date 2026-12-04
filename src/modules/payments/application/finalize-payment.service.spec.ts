@@ -57,6 +57,39 @@ describe('FinalizePaymentService cash session link', () => {
     );
   });
 
+  it('skips the lock when the caller already holds it', async () => {
+    jest.mocked(lockBill).mockClear();
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, { ...input, billAlreadyLocked: true });
+
+    expect(lockBill).not.toHaveBeenCalled();
+    expect(tx.paymentAttempt.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.payment.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the attempt transition when the attempt was already recorded as succeeded', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, {
+      ...input,
+      attemptAlreadySucceeded: true,
+    });
+
+    expect(tx.paymentAttempt.updateMany).not.toHaveBeenCalled();
+    expect(tx.payment.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses a payment whose attempt was already resolved by someone else', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+    tx.paymentAttempt.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.execute(tx as never, input)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(tx.payment.create).not.toHaveBeenCalled();
+  });
+
   it('links the payment to the open session of the collector', async () => {
     const tx = buildTx({ sessionId: 'cs1' });
 

@@ -1,8 +1,10 @@
 import { NotFoundException } from '@nestjs/common';
+import type { BillStatus } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 
 export type LockedBill = {
   id: string;
+  status: BillStatus;
   tableSessionId: string;
   subtotalAmount: Prisma.Decimal;
   discountAmount: Prisma.Decimal;
@@ -14,6 +16,7 @@ export type LockedBill = {
 
 type LockedBillRow = {
   id: string;
+  status: BillStatus;
   tableSessionId: string;
   subtotalAmount: string;
   discountAmount: string;
@@ -40,6 +43,7 @@ export async function lockAndReadBill(
     Prisma.sql`
       SELECT
         id::text AS id,
+        status::text AS status,
         table_session_id::text AS "tableSessionId",
         subtotal_amount::text AS "subtotalAmount",
         discount_amount::text AS "discountAmount",
@@ -62,6 +66,7 @@ export async function lockAndReadBill(
 
   return {
     id: row.id,
+    status: row.status,
     tableSessionId: row.tableSessionId,
     subtotalAmount: new Prisma.Decimal(row.subtotalAmount),
     discountAmount: new Prisma.Decimal(row.discountAmount),

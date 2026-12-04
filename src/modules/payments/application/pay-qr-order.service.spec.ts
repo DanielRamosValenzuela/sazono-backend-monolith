@@ -327,6 +327,7 @@ describe('PayQrOrderService', () => {
           },
           billItem: { createMany: txBillItemCreateManyMock },
           tableSession: { updateMany: txSessionUpdateManyMock },
+          $executeRaw: jest.fn().mockResolvedValue(0),
           orderItem: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
           stationTicket: { createMany: txStationTicketCreateMock },
           stationTicketItem: {
