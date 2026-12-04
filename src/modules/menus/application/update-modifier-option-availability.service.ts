@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { CACHE_STORE } from '../../../common/cache/cache-store';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
@@ -12,6 +14,7 @@ import {
   pickAvailabilityActorRole,
 } from './menu-access-roles';
 import { mapModifierOption } from './menu-mapper';
+import { invalidateQrMenuCache } from './qr-menu-cache';
 
 @Injectable()
 export class UpdateModifierOptionAvailabilityService {
@@ -19,6 +22,7 @@ export class UpdateModifierOptionAvailabilityService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    @Inject(CACHE_STORE) private readonly cache: CacheStore,
   ) {}
 
   async execute(
@@ -69,6 +73,8 @@ export class UpdateModifierOptionAvailabilityService {
 
       return saved;
     });
+
+    await invalidateQrMenuCache(this.cache, branchId);
 
     return mapModifierOption(updated);
   }

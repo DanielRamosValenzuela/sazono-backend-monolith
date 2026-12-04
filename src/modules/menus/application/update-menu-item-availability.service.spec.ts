@@ -6,12 +6,29 @@ import {
 import { MenuStatus, Role } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { MENU_AVAILABILITY_ROLES } from './menu-access-roles';
 import { UpdateMenuItemAvailabilityService } from './update-menu-item-availability.service';
 
 const authUser = { profileId: 'staff-1' } as JwtPayload;
+
+const createCache = (): CacheStore => {
+  const entries = new Map<string, unknown>();
+
+  return {
+    get: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
+    set: (key: string, value: unknown) => {
+      entries.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key: string) => {
+      entries.delete(key);
+      return Promise.resolve();
+    },
+  };
+};
 
 const itemRow = (status: MenuStatus, isAvailable = true) => ({
   id: 'item-1',
@@ -35,13 +52,15 @@ const setup = (row: unknown, roles: Role[] = [Role.CASHIER]) => {
     roles,
   });
   const record = jest.fn().mockResolvedValue(undefined);
+  const cache = createCache();
   const service = new UpdateMenuItemAvailabilityService(
     prisma,
     { ensureAccess } as unknown as BranchAccessService,
     { record } as unknown as AuditService,
+    cache,
   );
 
-  return { service, itemUpdate, tx, ensureAccess, record };
+  return { service, itemUpdate, tx, ensureAccess, record, cache };
 };
 
 describe('UpdateMenuItemAvailabilityService', () => {
@@ -135,6 +154,32 @@ describe('UpdateMenuItemAvailabilityService', () => {
     expect(result).toEqual({ menuItemId: 'item-1', isAvailable: false });
     expect(itemUpdate).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
+  });
+
+  it('invalidates the QR menu cache of the branch only after a real change commits', async () => {
+    const changed = setup(itemRow(MenuStatus.PUBLISHED));
+
+    await changed.service.execute(authUser, 'item-1', { isAvailable: false });
+
+    expect(await changed.cache.get('qr-menu-stamp:branch-1')).toEqual(
+      expect.any(String),
+    );
+
+    const unchanged = setup(itemRow(MenuStatus.PUBLISHED, false));
+
+    await unchanged.service.execute(authUser, 'item-1', {
+      isAvailable: false,
+    });
+
+    expect(await unchanged.cache.get('qr-menu-stamp:branch-1')).toBeUndefined();
+
+    const failed = setup(itemRow(MenuStatus.PUBLISHED));
+    failed.itemUpdate.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      failed.service.execute(authUser, 'item-1', { isAvailable: false }),
+    ).rejects.toThrow('db down');
+    expect(await failed.cache.get('qr-menu-stamp:branch-1')).toBeUndefined();
   });
 
   it('records the strongest allowed role of the actor', async () => {

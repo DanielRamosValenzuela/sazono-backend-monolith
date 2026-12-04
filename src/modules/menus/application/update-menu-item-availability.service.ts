@@ -1,11 +1,14 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { MenuStatus } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { CACHE_STORE } from '../../../common/cache/cache-store';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
@@ -16,6 +19,7 @@ import {
   MENU_AVAILABILITY_ROLES,
   pickAvailabilityActorRole,
 } from './menu-access-roles';
+import { invalidateQrMenuCache } from './qr-menu-cache';
 
 @Injectable()
 export class UpdateMenuItemAvailabilityService {
@@ -23,6 +27,7 @@ export class UpdateMenuItemAvailabilityService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    @Inject(CACHE_STORE) private readonly cache: CacheStore,
   ) {}
 
   async execute(
@@ -81,6 +86,8 @@ export class UpdateMenuItemAvailabilityService {
         after: { isAvailable: dto.isAvailable },
       });
     });
+
+    await invalidateQrMenuCache(this.cache, branchId);
 
     return { menuItemId, isAvailable: dto.isAvailable };
   }

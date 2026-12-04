@@ -17,9 +17,9 @@ import {
   type QrMenuContent,
 } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { QR_MENU_CACHE_TTL_MS, qrMenuCacheKey } from './qr-menu-cache';
 import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
 
-const QR_MENU_CACHE_TTL_MS = 30_000;
 const SUPPORTED_LOCALE_PATTERN = /^[a-z]{2}$/;
 
 @Injectable()
@@ -35,6 +35,7 @@ export class GetPublishedMenuByQrService {
         qrToken,
       },
       select: {
+        branchId: true,
         isVirtual: true,
         status: true,
         code: true,
@@ -92,7 +93,13 @@ export class GetPublishedMenuByQrService {
       SUPPORTED_LOCALE_PATTERN.test(locale)
         ? locale
         : undefined;
-    const cacheKey = `qr-menu:${defaultMenu.id}:${defaultMenu.version}:${translationLocale ?? 'default'}`;
+    const cacheKey = await qrMenuCacheKey(
+      this.cache,
+      table.branchId,
+      defaultMenu.id,
+      defaultMenu.version,
+      translationLocale,
+    );
     const cached = await this.cache.get<QrMenuContent>(cacheKey);
 
     if (cached) {

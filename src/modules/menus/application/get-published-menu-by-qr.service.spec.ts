@@ -11,6 +11,7 @@ import {
 import type { CacheStore } from '../../../common/cache/cache-store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { GetPublishedMenuByQrService } from './get-published-menu-by-qr.service';
+import { invalidateQrMenuCache } from './qr-menu-cache';
 
 const createCache = (): CacheStore => {
   const entries = new Map<string, unknown>();
@@ -420,6 +421,7 @@ describe('GetPublishedMenuByQrService cache and public projection', () => {
   } as unknown as PrismaService;
 
   const tableRow = (overrides: Record<string, unknown> = {}) => ({
+    branchId: 'branch-1',
     isVirtual: false,
     status: TableStatus.AVAILABLE,
     branch: {
@@ -478,10 +480,12 @@ describe('GetPublishedMenuByQrService cache and public projection', () => {
   };
 
   let service: GetPublishedMenuByQrService;
+  let cache: CacheStore;
 
   beforeEach(() => {
     jest.resetAllMocks();
-    service = new GetPublishedMenuByQrService(prisma, createCache());
+    cache = createCache();
+    service = new GetPublishedMenuByQrService(prisma, cache);
     tableFindUniqueMock.mockResolvedValue(tableRow());
     menuFindUniqueOrThrowMock.mockResolvedValue(storedMenu);
     translationFindManyMock.mockResolvedValue([]);
@@ -505,6 +509,28 @@ describe('GetPublishedMenuByQrService cache and public projection', () => {
     await service.execute('qr-token');
 
     expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rebuilds the menu right after an availability change of the branch and keeps serving the cache for other branches', async () => {
+    await service.execute('qr-token');
+    await invalidateQrMenuCache(cache, 'branch-2');
+    await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+
+    menuFindUniqueOrThrowMock.mockResolvedValue({
+      ...storedMenu,
+      categories: [{ ...storedMenu.categories[0], items: [] }],
+    });
+    await invalidateQrMenuCache(cache, 'branch-1');
+    const refreshed = await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(2);
+    expect(refreshed.categories[0].items).toEqual([]);
+
+    await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(2);
   });
 
   it('recomputes qrOrderingEnabled on every request even when the menu is cached', async () => {
