@@ -11,6 +11,7 @@ import {
   mapMercadoPagoOrderStatus,
   mapMercadoPagoStatus,
 } from '../../domain/mercado-pago-status';
+import { NETWORK_ERROR_FAILURE_REASON } from '../../domain/redirect-failure-reasons';
 import { toGatewayAmount, toOrderAmount } from './mercado-pago-amount';
 import { MercadoPagoConfigService } from './mercado-pago-config.service';
 import type {
@@ -27,8 +28,6 @@ import type {
   PaymentGatewayPort,
 } from '../../application/ports/payment-gateway.port';
 
-const NETWORK_ERROR_FAILURE_REASON =
-  'No pudimos comunicarnos con la pasarela de pago. Intenta nuevamente.';
 const PENDING_FALLBACK_FAILURE_REASON =
   'El pago quedo en revision y fue cancelado por seguridad. Intenta con otro medio de pago.';
 const MISSING_CHECKOUT_PAYLOAD_FAILURE_REASON =
