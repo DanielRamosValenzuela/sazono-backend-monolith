@@ -32,6 +32,7 @@ import type {
   GatewayChargeOutcome,
   GatewayPendingChargeOutcome,
 } from './ports/payment-gateway.port';
+import { PARTICIPANT_NOT_PAYABLE_BODY } from './reserve-payment-attempt';
 import { PAYMENT_IN_REVIEW_MESSAGE } from './require-settled-charge';
 import type {
   RedirectPaymentResponseDto,
@@ -230,9 +231,7 @@ export class StartRedirectPaymentService {
     }
 
     if (!PAYABLE_PARTICIPANT_STATUSES.includes(participant.status)) {
-      throw new ConflictException(
-        'Este participante ya completo su pago o fue cancelado.',
-      );
+      throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
     }
 
     const tipDelta = this.parseTipAmount(dto.tipAmount);
