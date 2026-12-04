@@ -158,6 +158,37 @@ describe('validateEnvironment blank optional values', () => {
         .CARD_TERMINALS_ALLOW_SIMULATED,
     ).toBe(true);
   });
+
+  it('defaults the live branch channel by environment and respects explicit values', () => {
+    expect(validateEnvironment({}).BRANCH_PULSE_ENABLED).toBe(true);
+    expect(
+      validateEnvironment({
+        NODE_ENV: 'development',
+        BRANCH_PULSE_ENABLED: ' ',
+      }).BRANCH_PULSE_ENABLED,
+    ).toBe(true);
+    expect(
+      validateEnvironment({ NODE_ENV: 'test', BRANCH_PULSE_ENABLED: '' })
+        .BRANCH_PULSE_ENABLED,
+    ).toBe(true);
+    expect(
+      validateEnvironment({ ...validProduction }).BRANCH_PULSE_ENABLED,
+    ).toBe(false);
+    expect(
+      validateEnvironment({ ...validProduction, BRANCH_PULSE_ENABLED: '' })
+        .BRANCH_PULSE_ENABLED,
+    ).toBe(false);
+    expect(
+      validateEnvironment({ ...validProduction, BRANCH_PULSE_ENABLED: 'true' })
+        .BRANCH_PULSE_ENABLED,
+    ).toBe(true);
+    expect(
+      validateEnvironment({
+        NODE_ENV: 'development',
+        BRANCH_PULSE_ENABLED: 'false',
+      }).BRANCH_PULSE_ENABLED,
+    ).toBe(false);
+  });
 });
 
 describe('validateEnvironment with the shipped .env.example', () => {

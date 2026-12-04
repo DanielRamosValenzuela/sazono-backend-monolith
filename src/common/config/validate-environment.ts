@@ -403,6 +403,12 @@ class EnvironmentVariables {
   @IsBoolean()
   CARD_TERMINALS_ALLOW_SIMULATED = true;
 
+  @Transform(({ value, obj }) =>
+    toBoolean(value, (obj as { NODE_ENV?: unknown }).NODE_ENV !== 'production'),
+  )
+  @IsBoolean()
+  BRANCH_PULSE_ENABLED = true;
+
   @Transform(({ value }) => toNumber(value, 4000))
   @IsInt()
   @Min(1000)
@@ -700,6 +706,7 @@ export function validateEnvironment(rawConfig: Record<string, unknown>) {
   for (const variableName of [
     'SWAGGER_ENABLED',
     'CARD_TERMINALS_ALLOW_SIMULATED',
+    'BRANCH_PULSE_ENABLED',
   ] as const) {
     if (config[variableName] === undefined) {
       validatedConfig[variableName] = validatedConfig.NODE_ENV !== 'production';
