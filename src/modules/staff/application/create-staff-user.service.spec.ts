@@ -422,6 +422,59 @@ describe('CreateStaffUserService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     });
 
+    it('answers 409 when the provider fails with a 500 because a concurrent request just created the same email', async () => {
+      createUserMock.mockRejectedValue({
+        status: 500,
+        code: 'unexpected_failure',
+        message: 'Database error creating new user',
+      });
+      findUserByEmailMock.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        authUserId: 'auth-winner',
+        email: 'nueva@sazonodemo.cl',
+      });
+
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(deleteUserMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('rethrows the provider failure when the email cannot be found afterwards either', async () => {
+      const failure = { status: 500, message: 'Database error' };
+      createUserMock.mockRejectedValue(failure);
+      findUserByEmailMock
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error('lookup down'));
+
+      await expect(service.execute(authUser, dto)).rejects.toBe(failure);
+    });
+
+    it('keeps the created identity when a concurrent request already linked a staff profile to it', async () => {
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-new',
+        email: 'nueva@sazonodemo.cl',
+      });
+      transactionMock.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('duplicate', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }),
+      );
+      staffFindFirstMock
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'staff-winner' });
+
+      await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(staffFindFirstMock).toHaveBeenLastCalledWith({
+        where: { authUserId: 'auth-new' },
+        select: { id: true },
+      });
+      expect(deleteUserMock).not.toHaveBeenCalled();
+    });
+
     it('answers 400 with a readable message for a password the provider rejects', async () => {
       createUserMock.mockRejectedValue({ status: 422, code: 'weak_password' });
 

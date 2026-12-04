@@ -11,6 +11,8 @@ import { normalizeRut } from '../../billing/domain/chilean-rut';
 import type { RestaurantSummaryResponseDto } from '../presentation/http/dto/list-restaurants.dto';
 import type { UpdateRestaurantDto } from '../presentation/http/dto/update-restaurant.dto';
 
+export const BRANCH_QUOTA_BELOW_COUNT_CODE = 'BRANCH_QUOTA_BELOW_COUNT';
+
 @Injectable()
 export class UpdateRestaurantService {
   constructor(
@@ -107,23 +109,22 @@ export class UpdateRestaurantService {
       throw new NotFoundException('El restaurante no existe.');
     }
 
+    const { branchQuota } = dto;
     let updatedRestaurant;
 
     try {
-      updatedRestaurant = await this.prisma.restaurant.update({
-        where: {
-          id: restaurantId,
-        },
-        data,
-        include: {
-          _count: {
-            select: {
-              branches: true,
-              staffUsers: true,
-            },
-          },
-        },
-      });
+      updatedRestaurant =
+        branchQuota === undefined
+          ? await this.persist(this.prisma, restaurantId, data)
+          : await this.prisma.$transaction(async (tx) => {
+              await this.assertQuotaCoversBranches(
+                tx,
+                restaurantId,
+                branchQuota,
+              );
+
+              return this.persist(tx, restaurantId, data);
+            });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -154,5 +155,46 @@ export class UpdateRestaurantService {
       branchCount: updatedRestaurant._count.branches,
       staffCount: updatedRestaurant._count.staffUsers,
     };
+  }
+
+  private persist(
+    client: Pick<Prisma.TransactionClient, 'restaurant'>,
+    restaurantId: string,
+    data: Prisma.RestaurantUpdateInput,
+  ) {
+    return client.restaurant.update({
+      where: {
+        id: restaurantId,
+      },
+      data,
+      include: {
+        _count: {
+          select: {
+            branches: true,
+            staffUsers: true,
+          },
+        },
+      },
+    });
+  }
+
+  private async assertQuotaCoversBranches(
+    tx: Prisma.TransactionClient,
+    restaurantId: string,
+    branchQuota: number,
+  ): Promise<void> {
+    await tx.$queryRaw(
+      Prisma.sql`SELECT id FROM restaurants WHERE id = ${restaurantId}::uuid FOR NO KEY UPDATE`,
+    );
+
+    const branchCount = await tx.branch.count({ where: { restaurantId } });
+
+    if (branchQuota < branchCount) {
+      throw new BadRequestException({
+        message: `El cupo no puede ser menor que las sucursales existentes (${branchCount}).`,
+        code: BRANCH_QUOTA_BELOW_COUNT_CODE,
+        branchCount,
+      });
+    }
   }
 }

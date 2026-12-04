@@ -9,6 +9,7 @@ import {
 import { BaseExceptionFilter } from '@nestjs/core';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes } from '@nestjs/swagger';
+import { PAYLOAD_TOO_LARGE_CODE } from '../../../../common/http/error-response';
 import {
   IMAGE_TOO_LARGE_MESSAGE,
   MAX_IMAGE_FILE_SIZE_BYTES,
@@ -17,7 +18,15 @@ import {
 @Catch(PayloadTooLargeException)
 export class ImageTooLargeFilter extends BaseExceptionFilter {
   catch(_exception: PayloadTooLargeException, host: ArgumentsHost) {
-    super.catch(new PayloadTooLargeException(IMAGE_TOO_LARGE_MESSAGE), host);
+    super.catch(
+      new PayloadTooLargeException({
+        statusCode: 413,
+        error: 'Payload Too Large',
+        code: PAYLOAD_TOO_LARGE_CODE,
+        message: IMAGE_TOO_LARGE_MESSAGE,
+      }),
+      host,
+    );
   }
 }
 

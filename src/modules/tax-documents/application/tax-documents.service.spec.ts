@@ -15,7 +15,10 @@ import type { BranchAccessService } from '../../../common/branch-access/branch-a
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { TaxDocumentProviderPort } from './ports/tax-document-provider.port';
-import { TAX_DOCUMENT_BILL_LABEL_INCLUDE } from './tax-document-mapper';
+import {
+  TAX_DOCUMENT_LIST_SELECT,
+  TAX_DOCUMENT_ROW_SELECT,
+} from './tax-document-mapper';
 import { TaxDocumentsService, nextReissueKey } from './tax-documents.service';
 import type { TaxProviderAccountService } from './tax-provider-account.service';
 
@@ -159,8 +162,27 @@ describe('TaxDocumentsService.list', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 50,
       relationLoadStrategy: 'join',
-      include: TAX_DOCUMENT_BILL_LABEL_INCLUDE,
+      select: TAX_DOCUMENT_LIST_SELECT,
     });
+  });
+
+  it('never selects the heavy columns the response does not use', () => {
+    const selected = Object.keys(TAX_DOCUMENT_LIST_SELECT);
+
+    for (const heavy of [
+      'timbre',
+      'requestSnapshot',
+      'rawResponse',
+      'xmlUrl',
+      'pdfUrl',
+      'idempotencyKey',
+    ]) {
+      expect(selected).not.toContain(heavy);
+    }
+
+    expect(Object.keys(TAX_DOCUMENT_ROW_SELECT)).toEqual(
+      expect.arrayContaining(['providerDocId', 'nextAttemptAt', 'lastError']),
+    );
   });
 
   it.each([

@@ -5,19 +5,27 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 ## Forma del cuerpo
 
 ```json
-{ "statusCode": 400, "code": "VALIDATION_FAILED", "error": "Bad Request", "message": ["..."] }
+{
+  "statusCode": 400,
+  "code": "VALIDATION_FAILED",
+  "error": "Bad Request",
+  "message": ["..."]
+}
 ```
 
 - `code`: estable, `SNAKE_UPPER`. La UI lo traduce con `ApiErrors.codes.<CODE>`.
 - `message`: español con tildes. Un texto o, en validación, una lista de textos.
-- Campos extra (`retryAfterSeconds`, `min`, `fields`...) se usan como parámetros ICU o como detalle.
+- Campos extra (`retryAfterSeconds`, `min`, `fields`...) se usan como parámetros ICU o como detalle. Un `retryAfterSeconds` positivo en cualquier excepción HTTP se envía también como cabecera `Retry-After`.
 
 ## Códigos transversales (infraestructura)
 
-| Código | Estado | Origen | Campos extra |
-| --- | --- | --- | --- |
-| `RATE_LIMITED` | 429 | `AppThrottlerGuard` (`src/common/http/app-throttler.guard.ts`), registrado como `APP_GUARD` | `retryAfterSeconds`; la cabecera `Retry-After` se mantiene |
-| `VALIDATION_FAILED` | 400 | `validationExceptionFactory` (`src/common/http/validation-exception.factory.ts`), usado por el `ValidationPipe` global en `main.ts` | `fields: [{ field, constraints[] }]` |
+| Código              | Estado | Origen                                                                                                                                                                                                                                                                                                                                                                                                             | Campos extra                                                             |
+| ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `RATE_LIMITED`      | 429    | `AppThrottlerGuard` (`src/common/http/app-throttler.guard.ts`), registrado como `APP_GUARD`. El contador se identifica por el `profileId` de un access token verificado (cajeros detrás de una misma IP no comparten límite), por token de dispositivo de impresión o, sin sesión, por IP (`src/common/http/throttle-tracker.ts`); `POST /auth/login`, `/auth/refresh` y `/auth/pin/login` limitan a 10 por minuto | `retryAfterSeconds`; la cabecera `Retry-After` se mantiene               |
+| `INVALID_JSON`      | 400    | cuerpo JSON malformado (`invalidJsonErrorHandler` en `src/common/http/invalid-json.ts`, registrado en `main.ts` justo después del parser JSON); el texto del parser nunca se devuelve                                                                                                                                                                                                                              |                                                                          |
+| `PAYLOAD_TOO_LARGE` | 413    | cuerpo JSON sobre el límite del parser y `ImageTooLargeFilter` (imágenes sobre 5 MB, con su mensaje propio)                                                                                                                                                                                                                                                                                                        |                                                                          |
+| `LOGIN_LOCKED`      | 429    | `LoginAttemptsService` tras 5 intentos fallidos de contraseña (15 min)                                                                                                                                                                                                                                                                                                                                             | `retryAfterSeconds` y cabecera `Retry-After` con los segundos que faltan |
+| `VALIDATION_FAILED` | 400    | `validationExceptionFactory` (`src/common/http/validation-exception.factory.ts`), usado por el `ValidationPipe` global en `main.ts`                                                                                                                                                                                                                                                                                | `fields: [{ field, constraints[] }]`                                     |
 
 `VALIDATION_FAILED`:
 
@@ -27,20 +35,21 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 
 ## Códigos de dominio (sala, leads, caja, propina, pedidos)
 
-| Código | Estado | Dónde | Campos extra |
-| --- | --- | --- | --- |
-| `TABLE_NOT_FOUND` | 404 | `PATCH`, `POST rotate-qr` y `DELETE /floor/tables/:tableId` | |
-| `TABLE_VIRTUAL` | 400 | las mismas rutas sobre la mesa virtual | |
-| `TABLE_CODE_TAKEN` | 409 | `PATCH /floor/tables/:tableId` con un código repetido en la sucursal (sin distinguir mayúsculas) | |
-| `TABLE_CODE_RESERVED` | 400 | código `MOSTRADOR` | |
-| `TABLE_HAS_ACTIVE_SESSION` | 409 | deshabilitar o cambiar el código con una cuenta abierta | |
-| `TABLE_HAS_HISTORY` | 409 | `DELETE` de una mesa que ya tuvo cuentas | |
-| `LEAD_NOT_FOUND` | 404 | `PATCH /leads/:leadId` | |
-| `CASH_OUT_EXCEEDS_DRAWER` | 409 | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado | `available` (pesos) |
-| `CASH_SESSION_ROLE_CANNOT_OPEN` | 409 | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja | |
-| `TIP_CONFIG_UNAVAILABLE` | 503 | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina | |
-| `ORDER_IDEMPOTENCY_KEY_INVALID` | 400 | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]` (doc 11) | |
-| `IDEMPOTENCY_KEY_REUSED` | 409 | las mismas rutas de pedidos con una clave ya usada por otro pedido o por otra sesión de mesa (staff) u otra mesa (QR) de la sucursal (doc 11); también `POST terminal-charges` (doc 49) | |
+| Código                          | Estado | Dónde                                                                                                                                                                                   | Campos extra        |
+| ------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `TABLE_NOT_FOUND`               | 404    | `PATCH`, `POST rotate-qr` y `DELETE /floor/tables/:tableId`                                                                                                                             |                     |
+| `TABLE_VIRTUAL`                 | 400    | las mismas rutas sobre la mesa virtual                                                                                                                                                  |                     |
+| `TABLE_CODE_TAKEN`              | 409    | `PATCH /floor/tables/:tableId` con un código repetido en la sucursal (sin distinguir mayúsculas)                                                                                        |                     |
+| `TABLE_CODE_RESERVED`           | 400    | código `MOSTRADOR`                                                                                                                                                                      |                     |
+| `TABLE_HAS_ACTIVE_SESSION`      | 409    | deshabilitar o cambiar el código con una cuenta abierta                                                                                                                                 |                     |
+| `TABLE_HAS_HISTORY`             | 409    | `DELETE` de una mesa que ya tuvo cuentas                                                                                                                                                |                     |
+| `LEAD_NOT_FOUND`                | 404    | `PATCH /leads/:leadId`                                                                                                                                                                  |                     |
+| `CASH_OUT_EXCEEDS_DRAWER`       | 409    | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado                                                                                                                        | `available` (pesos) |
+| `CASH_SESSION_ROLE_CANNOT_OPEN` | 409    | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja                                                                                                       |                     |
+| `BRANCH_QUOTA_BELOW_COUNT`      | 400    | `PATCH /restaurants/:id` con un `branchQuota` menor que las sucursales existentes (activas e inactivas), doc 05                                                                        | `branchCount`       |
+| `TIP_CONFIG_UNAVAILABLE`        | 503    | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina                                                                                   |                     |
+| `ORDER_IDEMPOTENCY_KEY_INVALID` | 400    | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]` (doc 11)                                                    |                     |
+| `IDEMPOTENCY_KEY_REUSED`        | 409    | las mismas rutas de pedidos con una clave ya usada por otro pedido o por otra sesión de mesa (staff) u otra mesa (QR) de la sucursal (doc 11); también `POST terminal-charges` (doc 49) |                     |
 
 ## Reglas para errores nuevos
 

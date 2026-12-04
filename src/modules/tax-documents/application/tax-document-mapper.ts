@@ -1,4 +1,8 @@
-import { TaxDocumentStatus, type TaxDocument } from '@prisma/client';
+import {
+  TaxDocumentStatus,
+  type Prisma,
+  type TaxDocument,
+} from '@prisma/client';
 import type { TaxDocumentResponseDto } from '../presentation/http/dto/tax-documents.dto';
 
 export const TAX_DOCUMENT_PDF_PATH = (id: string) =>
@@ -39,6 +43,42 @@ export const TAX_DOCUMENT_BILL_LABEL_INCLUDE = {
   },
 } as const;
 
+export const TAX_DOCUMENT_ROW_SELECT = {
+  id: true,
+  type: true,
+  status: true,
+  billId: true,
+  branchId: true,
+  refundId: true,
+  referenceDocumentId: true,
+  referenceCode: true,
+  folio: true,
+  issuedAt: true,
+  netAmount: true,
+  vatAmount: true,
+  tipAmount: true,
+  totalAmount: true,
+  provider: true,
+  providerDocId: true,
+  providerStatus: true,
+  attempts: true,
+  nextAttemptAt: true,
+  lastAttemptAt: true,
+  lastError: true,
+  reason: true,
+  createdAt: true,
+} as const satisfies Prisma.TaxDocumentSelect;
+
+export type TaxDocumentRow = Pick<
+  TaxDocument,
+  keyof typeof TAX_DOCUMENT_ROW_SELECT
+>;
+
+export const TAX_DOCUMENT_LIST_SELECT = {
+  ...TAX_DOCUMENT_ROW_SELECT,
+  ...TAX_DOCUMENT_BILL_LABEL_INCLUDE,
+} as const;
+
 export function billLabelOf(
   session: BillLabelSession | null | undefined,
 ): string | null {
@@ -56,7 +96,7 @@ export function billLabelOf(
 }
 
 export function mapTaxDocument(
-  doc: TaxDocument,
+  doc: TaxDocumentRow,
   billLabel: string | null = null,
 ): TaxDocumentResponseDto {
   const hasPdf =

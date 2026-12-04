@@ -2,11 +2,15 @@ import { ForbiddenException } from '@nestjs/common';
 
 export const RESTAURANT_OWNER_REQUIRED_CODE = 'RESTAURANT_OWNER_REQUIRED';
 
-export function isOwnerOfAllBranches(
-  adminBranchCount: number,
-  restaurantBranchCount: number,
-): boolean {
-  return adminBranchCount > 0 && adminBranchCount >= restaurantBranchCount;
+export function isOwnerOfAllBranches(counts: {
+  adminBranches: number;
+  activeAdminBranches: number;
+  activeBranches: number;
+}): boolean {
+  return (
+    counts.adminBranches > 0 &&
+    counts.activeAdminBranches >= counts.activeBranches
+  );
 }
 
 export function assertRestaurantOwner(

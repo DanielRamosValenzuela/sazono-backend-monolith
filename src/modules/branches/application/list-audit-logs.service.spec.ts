@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ListAuditLogsService } from './list-audit-logs.service';
@@ -9,12 +10,14 @@ describe('ListAuditLogsService', () => {
   const ensureAccessMock = jest.fn();
   const auditLogFindManyMock = jest.fn();
   const staffUserFindManyMock = jest.fn();
+  const findTimezoneMock = jest.fn();
   const service = new ListAuditLogsService(
     {
       auditLog: { findMany: auditLogFindManyMock },
       staffUser: { findMany: staffUserFindManyMock },
     } as unknown as PrismaService,
     { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
+    { find: findTimezoneMock } as unknown as BranchTimezoneService,
   );
   const authUser = {} as JwtPayload;
   const branchId = 'branch-1';
@@ -48,6 +51,7 @@ describe('ListAuditLogsService', () => {
     staffUserFindManyMock.mockResolvedValue([
       { id: 'staff-1', firstName: 'Ana', lastName: 'Diaz' },
     ]);
+    findTimezoneMock.mockResolvedValue('America/Santiago');
   });
 
   it('requires an ADMIN role on the branch', async () => {
@@ -88,6 +92,69 @@ describe('ListAuditLogsService', () => {
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 21,
+    });
+  });
+
+  describe('date-only bounds', () => {
+    const createdAtOf = () =>
+      (
+        auditLogFindManyMock.mock.calls[0] as [
+          { where: { createdAt: { gte?: Date; lte?: Date } } },
+        ]
+      )[0].where.createdAt;
+
+    beforeEach(() => auditLogFindManyMock.mockResolvedValue([]));
+
+    it('reads from and to as whole calendar days in the branch time zone', async () => {
+      await service.execute(authUser, branchId, {
+        from: '2026-12-03',
+        to: '2026-12-03',
+      });
+
+      expect(findTimezoneMock).toHaveBeenCalledWith(branchId);
+      expect(createdAtOf()).toEqual({
+        gte: new Date('2026-12-03T03:00:00.000Z'),
+        lte: new Date('2026-12-04T02:59:59.999Z'),
+      });
+    });
+
+    it('follows the daylight saving offset of the branch time zone', async () => {
+      await service.execute(authUser, branchId, {
+        from: '2026-06-15',
+        to: '2026-06-15',
+      });
+
+      expect(createdAtOf()).toEqual({
+        gte: new Date('2026-06-15T04:00:00.000Z'),
+        lte: new Date('2026-06-16T03:59:59.999Z'),
+      });
+    });
+
+    it('still accepts instants and mixes both forms', async () => {
+      await service.execute(authUser, branchId, {
+        from: '2026-12-03',
+        to: '2026-12-05T10:00:00.000Z',
+      });
+
+      expect(createdAtOf()).toEqual({
+        gte: new Date('2026-12-03T03:00:00.000Z'),
+        lte: new Date('2026-12-05T10:00:00.000Z'),
+      });
+    });
+
+    it('does not look up the time zone when only instants are sent', async () => {
+      await service.execute(authUser, branchId, {
+        from: '2026-12-03T00:00:00.000Z',
+      });
+
+      expect(findTimezoneMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a date that does not exist', async () => {
+      await expect(
+        service.execute(authUser, branchId, { from: '2026-02-30' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(auditLogFindManyMock).not.toHaveBeenCalled();
     });
   });
 

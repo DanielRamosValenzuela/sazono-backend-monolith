@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { BranchTipConfigService } from '../../branches/application/branch-tip-config.service';
 import { CONNECTED_PAYMENT_ACCOUNTS } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
 import { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 import type { BillSplitParticipantDetailResponseDto } from '../presentation/http/dto/payments.dto';
@@ -12,6 +13,7 @@ export class GetBillSplitParticipantService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentGatewayRegistry: PaymentGatewayRegistry,
+    private readonly branchTipConfigService: BranchTipConfigService,
   ) {}
 
   async execute(
@@ -31,6 +33,7 @@ export class GetBillSplitParticipantService {
           select: {
             bill: {
               select: {
+                branchId: true,
                 status: true,
                 totalAmount: true,
                 remainingAmount: true,
@@ -81,6 +84,7 @@ export class GetBillSplitParticipantService {
       : new Prisma.Decimal(0);
     const payableAmount = Prisma.Decimal.min(pending, bill.remainingAmount);
     const restaurant = bill.branch.restaurant;
+    const tipConfig = await this.branchTipConfigService.readOne(bill.branchId);
 
     return {
       participantId: participant.id,
@@ -106,6 +110,7 @@ export class GetBillSplitParticipantService {
         restaurant.paymentAccounts,
         this.paymentGatewayRegistry,
       ),
+      ...(tipConfig ?? {}),
     };
   }
 }

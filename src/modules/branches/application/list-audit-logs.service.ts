@@ -2,7 +2,14 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { isUUID } from 'class-validator';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import {
+  addDaysToDateKey,
+  DEFAULT_RESTAURANT_TIMEZONE,
+  isDateKey,
+  zonedStartOfDay,
+} from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
   ListAuditLogsQueryDto,
@@ -10,6 +17,7 @@ import type {
 } from '../presentation/http/dto/audit-logs.dto';
 
 const DEFAULT_LIMIT = 50;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 type CursorPosition = { createdAt: Date; id: string };
 
@@ -37,6 +45,7 @@ export class ListAuditLogsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly branchTimezone: BranchTimezoneService,
   ) {}
 
   async execute(
@@ -50,8 +59,7 @@ export class ListAuditLogsService {
       [Role.ADMIN],
     );
     const limit = query.limit ?? DEFAULT_LIMIT;
-    const from = query.from ? new Date(query.from) : undefined;
-    const to = query.to ? new Date(query.to) : undefined;
+    const { from, to } = await this.resolveRange(branchId, query);
     const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
 
     const and: Prisma.AuditLogWhereInput[] = [
@@ -122,5 +130,47 @@ export class ListAuditLogsService {
       nextCursor:
         rows.length > limit ? encodeCursor(page[page.length - 1]) : null,
     };
+  }
+
+  private async resolveRange(
+    branchId: string,
+    query: Pick<ListAuditLogsQueryDto, 'from' | 'to'>,
+  ): Promise<{ from?: Date; to?: Date }> {
+    const isDateOnly = (value: string | undefined) =>
+      value !== undefined && DATE_ONLY_PATTERN.test(value);
+
+    if (!isDateOnly(query.from) && !isDateOnly(query.to)) {
+      return {
+        from: query.from ? new Date(query.from) : undefined,
+        to: query.to ? new Date(query.to) : undefined,
+      };
+    }
+
+    const timeZone =
+      (await this.branchTimezone.find(branchId)) ?? DEFAULT_RESTAURANT_TIMEZONE;
+    const bound = (
+      value: string | undefined,
+      edge: 'start' | 'end',
+    ): Date | undefined => {
+      if (value === undefined) {
+        return undefined;
+      }
+
+      if (!DATE_ONLY_PATTERN.test(value)) {
+        return new Date(value);
+      }
+
+      if (!isDateKey(value)) {
+        throw new BadRequestException('La fecha indicada no es válida.');
+      }
+
+      return edge === 'start'
+        ? zonedStartOfDay(value, timeZone)
+        : new Date(
+            zonedStartOfDay(addDaysToDateKey(value, 1), timeZone).getTime() - 1,
+          );
+    };
+
+    return { from: bound(query.from, 'start'), to: bound(query.to, 'end') };
   }
 }

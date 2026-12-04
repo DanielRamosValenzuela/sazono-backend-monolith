@@ -15,12 +15,20 @@ import {
 } from 'class-validator';
 
 export class ListAuditLogsQueryDto {
-  @ApiPropertyOptional({ example: '2026-11-01T03:00:00.000Z' })
+  @ApiPropertyOptional({
+    example: '2026-11-01T03:00:00.000Z',
+    description:
+      'Instante ISO 8601 o fecha YYYY-MM-DD; una fecha se interpreta como el inicio de ese dia en la zona horaria de la sucursal.',
+  })
   @IsOptional()
   @IsISO8601()
   from?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-01T02:59:59.999Z' })
+  @ApiPropertyOptional({
+    example: '2026-12-01T02:59:59.999Z',
+    description:
+      'Instante ISO 8601 o fecha YYYY-MM-DD; una fecha incluye ese dia completo en la zona horaria de la sucursal.',
+  })
   @IsOptional()
   @IsISO8601()
   to?: string;

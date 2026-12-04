@@ -2,12 +2,29 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { MENU_AVAILABILITY_ROLES } from './menu-access-roles';
 import { UpdateModifierOptionAvailabilityService } from './update-modifier-option-availability.service';
 
 const authUser = { profileId: 'staff-1' } as JwtPayload;
+
+const createCache = (): CacheStore => {
+  const entries = new Map<string, unknown>();
+
+  return {
+    get: <T>(key: string) => Promise.resolve(entries.get(key) as T | undefined),
+    set: (key: string, value: unknown) => {
+      entries.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key: string) => {
+      entries.delete(key);
+      return Promise.resolve();
+    },
+  };
+};
 
 const optionRow = (isAvailable = true) => ({
   id: 'option-1',
@@ -38,13 +55,15 @@ const setup = (row: unknown) => {
     roles: [Role.KITCHEN],
   });
   const record = jest.fn().mockResolvedValue(undefined);
+  const cache = createCache();
   const service = new UpdateModifierOptionAvailabilityService(
     prisma,
     { ensureAccess } as unknown as BranchAccessService,
     { record } as unknown as AuditService,
+    cache,
   );
 
-  return { service, optionUpdate, tx, ensureAccess, record };
+  return { service, optionUpdate, tx, ensureAccess, record, cache };
 };
 
 describe('UpdateModifierOptionAvailabilityService', () => {
@@ -79,6 +98,32 @@ describe('UpdateModifierOptionAvailabilityService', () => {
       before: { isAvailable: true },
       after: { isAvailable: false },
     });
+  });
+
+  it('invalidates the QR menu cache of the branch only after a real change commits', async () => {
+    const changed = setup(optionRow(true));
+
+    await changed.service.execute(authUser, 'option-1', { isAvailable: false });
+
+    expect(await changed.cache.get('qr-menu-stamp:branch-1')).toEqual(
+      expect.any(String),
+    );
+
+    const unchanged = setup(optionRow(false));
+
+    await unchanged.service.execute(authUser, 'option-1', {
+      isAvailable: false,
+    });
+
+    expect(await unchanged.cache.get('qr-menu-stamp:branch-1')).toBeUndefined();
+
+    const failed = setup(optionRow(true));
+    failed.optionUpdate.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      failed.service.execute(authUser, 'option-1', { isAvailable: false }),
+    ).rejects.toThrow('db down');
+    expect(await failed.cache.get('qr-menu-stamp:branch-1')).toBeUndefined();
   });
 
   it('propagates the branch access denial without writing', async () => {

@@ -70,10 +70,10 @@ export class CreateWaiterOrderDto {
 }
 
 export class CreateQrOrderDto {
-  @ApiProperty({ type: [CreateOrderItemDto] })
+  @ApiProperty({ type: [CreateOrderItemDto], maxItems: 30 })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(50)
+  @ArrayMaxSize(30)
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
   items!: CreateOrderItemDto[];

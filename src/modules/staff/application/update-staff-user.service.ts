@@ -119,6 +119,10 @@ export class UpdateStaffUserService {
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`staff-admin:${context.restaurantId}`}))`,
     );
 
+    await tx.$queryRaw(
+      Prisma.sql`SELECT s.id FROM staff_users s WHERE s.restaurant_id = ${context.restaurantId}::uuid AND (s.id = ${staffUserId}::uuid OR EXISTS (SELECT 1 FROM staff_user_branch_roles r WHERE r.staff_user_id = s.id AND r.role = 'ADMIN' AND r.status = 'ACTIVE')) ORDER BY s.id FOR UPDATE OF s`,
+    );
+
     const targetStaffUser = await tx.staffUser.findFirst({
       where: {
         id: staffUserId,

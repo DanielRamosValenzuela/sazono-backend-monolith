@@ -88,4 +88,36 @@ describe('GetRestaurantDetailService', () => {
       null,
     ]);
   });
+
+  it('returns the platform fee and the number of existing branches, inactive ones included', async () => {
+    findUniqueMock.mockResolvedValue({
+      id: 'restaurant-1',
+      name: 'Belifest',
+      slug: 'belifest',
+      branchQuota: 3,
+      platformFeeBps: 150,
+      status: 'ACTIVE',
+      currency: 'CLP',
+      timezone: 'America/Santiago',
+      defaultLanguage: 'es',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      branches: [
+        {
+          id: 'branch-1',
+          name: 'Providencia',
+          address: null,
+          status: 'ACTIVE',
+        },
+        { id: 'branch-2', name: 'Vitacura', address: null, status: 'INACTIVE' },
+      ],
+      staffUsers: [],
+    });
+    getUsersByIdsMock.mockResolvedValue([]);
+
+    const result = await service.execute('restaurant-1');
+
+    expect(result.platformFeeBps).toBe(150);
+    expect(result.branchCount).toBe(2);
+    expect(result.branchQuota).toBe(3);
+  });
 });

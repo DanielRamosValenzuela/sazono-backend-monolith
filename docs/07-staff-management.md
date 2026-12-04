@@ -60,7 +60,7 @@ Filtros, todos opcionales (`ListAuditLogsQueryDto`):
 
 | Parámetro | Descripción |
 | --- | --- |
-| `from`, `to` | Instantes ISO 8601 sobre `createdAt`, ambos inclusivos |
+| `from`, `to` | Instantes ISO 8601 sobre `createdAt`, ambos inclusivos. También acepta fechas `YYYY-MM-DD`: `from` es el inicio de ese día y `to` incluye el día completo, en la zona horaria del restaurante (una fecha inexistente responde 400); se pueden mezclar fecha e instante |
 | `action` | Código de la acción, hasta 80 caracteres entre `A-Z`, `0-9` y `_` (por ejemplo `ORDER_CANCELLED`); igualdad exacta |
 | `entityType` | Tipo de entidad, hasta 60 caracteres (por ejemplo `Order`, `Table`, `Menu`); igualdad exacta |
 | `actorStaffUserId` | UUID del staff que hizo la acción |
@@ -93,6 +93,7 @@ Respuesta (`ListAuditLogsResponseDto`):
 - `actorName` es `nombre apellido` del `staff_user` del mismo restaurante, o `null` cuando la acción no tiene actor staff (por ejemplo los workers, o una acción de plataforma) o el actor no se encuentra entre el staff del restaurante. `actorRole` y `reason` también pueden ser `null`.
 - `before` y `after` son el JSON que guardó cada acción (por ejemplo los valores anteriores y nuevos de un ajuste) o `null`. No se exponen `ip` ni `user_agent`, aunque se guardan.
 - Paginación por cursor: se leen `limit + 1` filas; si hay una más, `nextCursor` apunta a la última fila devuelta (es un valor opaco, base64url de `createdAt|id`) y, si no, vale `null`. Un `cursor` mal formado responde 400 (`El cursor indicado no es válido.`).
+- Las acciones automáticas no tienen actor: el barrido de 12 h de mesas virtuales escribe `TABLE_SESSION_ABANDONED` (o `TABLE_SESSION_CLOSED` si la cuenta estaba pagada) con `actorName` y `actorRole` en `null`, `after.automatic = true` y `reason` `auto-expired` o `auto-closed`. Duplicar una carta escribe `MENU_DUPLICATED` (en `before` la carta origen, en `after` la copia) y conectar una pasarela de pago escribe `PAYMENT_ACCOUNT_CONNECTED` (Mercado Pago al terminar el OAuth, con el staff que inició el flujo; Transbank con el código de comercio y el ambiente), además de `PAYMENT_ACCOUNT_DISCONNECTED` que ya existía.
 - Las acciones son cadenas en mayúsculas con guion bajo y se describen junto a cada flujo (por ejemplo `TABLE_UPDATED` en el doc 08, `REFUND_SUCCEEDED` en el doc 32, `DISCOUNT_APPLIED` en el doc 38, `TAX_DOCUMENT_ISSUED` en el doc 45 y `TERMINAL_CHARGE_CANCELLED` en el doc 49).
 
 ## Lo que falta despues

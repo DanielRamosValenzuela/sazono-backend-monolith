@@ -38,7 +38,7 @@ type CachedStaffAccess = {
   staffUserId: string;
   restaurantId: string;
   restaurantActive?: boolean;
-  restaurantBranchCount?: number;
+  restaurantActiveBranchCount?: number;
   inactiveBranchIds?: string[];
   branchRoles: Array<{ branchId: string; role: Role }>;
 };
@@ -98,7 +98,7 @@ export class BranchAccessService {
             status: true,
             _count: {
               select: {
-                branches: true,
+                branches: { where: { status: BranchStatus.ACTIVE } },
               },
             },
           },
@@ -129,7 +129,7 @@ export class BranchAccessService {
       staffUserId: staffUser.id,
       restaurantId: staffUser.restaurantId,
       restaurantActive: staffUser.restaurant.status === RestaurantStatus.ACTIVE,
-      restaurantBranchCount: staffUser.restaurant._count.branches,
+      restaurantActiveBranchCount: staffUser.restaurant._count.branches,
       inactiveBranchIds: staffUser.branchRoles
         .filter(
           (branchRole) => branchRole.branch.status === BranchStatus.INACTIVE,
@@ -240,7 +240,7 @@ export class BranchAccessService {
     const access =
       firstLookup.fromCache &&
       (firstLookup.access?.restaurantActive === false ||
-        firstLookup.access?.restaurantBranchCount === undefined)
+        firstLookup.access?.restaurantActiveBranchCount === undefined)
         ? (
             await this.findActiveStaffAccess(
               authUser.profileId,
@@ -275,10 +275,14 @@ export class BranchAccessService {
       memberBranchIds,
       adminBranchIds,
       roles: new Set(access.branchRoles.map((branchRole) => branchRole.role)),
-      isRestaurantOwner: isOwnerOfAllBranches(
-        adminBranchIds.size,
-        access.restaurantBranchCount ?? Number.POSITIVE_INFINITY,
-      ),
+      isRestaurantOwner: isOwnerOfAllBranches({
+        adminBranches: adminBranchIds.size,
+        activeAdminBranches: [...adminBranchIds].filter(
+          (branchId) => !access.inactiveBranchIds?.includes(branchId),
+        ).length,
+        activeBranches:
+          access.restaurantActiveBranchCount ?? Number.POSITIVE_INFINITY,
+      }),
     };
   }
 }

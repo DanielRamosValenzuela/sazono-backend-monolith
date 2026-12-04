@@ -144,6 +144,7 @@ Eso es intencional por el flujo de negocio:
 - se permite si el staff aun no tiene ningun rol por sucursal (primera sucursal), o si ya es `ADMIN` de alguna sucursal del mismo restaurante
 - ademas, se valida que `branches.count() < restaurant.branchQuota` — si el restaurante ya alcanzo su cupo, responde 403 con un mensaje claro pidiendo contactar a Sazono para aumentarlo
 - no hay flujo de solicitud de aumento automatizado en el MVP: el aumento de cupo es una accion manual de `platform_admin` via `PATCH /restaurants/:id`
+- `PATCH /restaurants/:id` rechaza con 400 `BRANCH_QUOTA_BELOW_COUNT` (trae `branchCount`) un `branchQuota` menor que la cantidad de sucursales existentes (activas e inactivas, las mismas que cuenta `POST /branches`); la comprobacion corre bajo el mismo candado de la fila del restaurante que usa la creacion de sucursales
 
 Con esto se cierra el estado transitorio del primer admin sin roles por sucursal, sin dejar la creacion de sucursales sin limite.
 
@@ -200,15 +201,15 @@ Esto mantiene la decision original del negocio:
 
 ## Alta de staff y errores del proveedor de identidad
 
-- `POST /staff` tiene límite de 20 por minuto. Un correo repetido en el mismo restaurante, una carrera entre dos altas simultáneas o un correo ya registrado en Supabase responden 409 (nunca 500); una contraseña débil o rechazada por el proveedor responde 400
+- `POST /staff` tiene límite de 20 por minuto. Un correo repetido en el mismo restaurante, una carrera entre dos altas simultáneas o un correo ya registrado en Supabase responden 409 (nunca 500); una contraseña débil o rechazada por el proveedor responde 400. Si Supabase falla al crear la identidad (por ejemplo un 500 porque otra alta simultánea acaba de crear el mismo correo), el servicio vuelve a buscar el correo y, si ya existe, responde 409. Al revertir una identidad recién creada no la borra si otra alta ya le asoció un perfil staff
 - si el correo ya existe en la identidad compartida (otro restaurante) se vincula sin consentimiento, decisión vigente hasta tener invitaciones por correo. Nunca se vincula una identidad de platform admin (409) y cada vínculo escribe `STAFF_IDENTITY_LINKED` en la auditoría con el ADMIN que lo hizo
-- `PATCH /staff/:id` toma un candado por restaurante (`pg_advisory_xact_lock(hashtext('staff-admin:' || restaurantId))`) y verifica dentro de la transacción que quede al menos un ADMIN activo, de modo que dos ediciones simultáneas ni mezclan roles ni dejan al restaurante sin administrador
+- `PATCH /staff/:id` toma un candado por restaurante (`pg_advisory_xact_lock(hashtext('staff-admin:' || restaurantId))`), bloquea con `FOR UPDATE` la fila del staff editado y las de todos los ADMIN activos del restaurante y verifica dentro de la transacción que quede al menos un ADMIN activo, de modo que dos ediciones simultáneas ni mezclan roles ni dejan al restaurante sin administrador
 - desactivar a alguien borra sus tokens de dispositivo y las notificaciones push solo se envían a staff ACTIVE; sus roles se conservan para que reactivarlo no obligue a reasignarlos
 - el login por contraseña distingue una caída o limitación de Supabase (429, 5xx o error de red) de credenciales inválidas: responde 503 `AUTH_PROVIDER_UNAVAILABLE` y devuelve el intento al contador de bloqueo, para que una caída del proveedor no bloquee cuentas
 
 ## Dueño del restaurante
 
-Dueño = `ADMIN` activo en todas las sucursales del restaurante (el admin de un restaurante de una sola sucursal lo es). El perfil de `/auth/me` y del login trae `isRestaurantOwner`. La regla es la misma en el perfil y en `BranchAccessService` (`isOwnerOfAllBranches`): hay al menos un rol `ADMIN` activo y la cantidad de sucursales donde lo es alcanza el total de sucursales del restaurante, de cualquier estado (una sucursal `INACTIVE` cuenta en el total).
+Dueño = `ADMIN` activo en todas las sucursales activas del restaurante (el admin de un restaurante de una sola sucursal lo es). El perfil de `/auth/me` y del login trae `isRestaurantOwner`. La regla es la misma en el perfil y en `BranchAccessService` (`isOwnerOfAllBranches`): hay al menos un rol `ADMIN` activo y la cantidad de sucursales `ACTIVE` donde lo es alcanza el total de sucursales `ACTIVE` del restaurante (las sucursales `INACTIVE` se ignoran, tengan o no rol del usuario). Al crear una sucursal, `POST /branches` evalúa esta regla dentro de la transacción, con el restaurante bloqueado, así que creaciones paralelas solo pueden ser rechazadas por la cuota de sucursales.
 
 - crear sucursales, conectar, desconectar, pausar, reanudar y elegir pasarela preferida (Mercado Pago y Transbank) exigen ser dueño: un ADMIN de solo algunas sucursales recibe 403 `RESTAURANT_OWNER_REQUIRED`. El primer alta de un restaurante sin sucursales sigue abierta al staff sin roles
 - `GET /payment-accounts/mercado-pago` y `GET /payment-accounts/transbank` solo responden a ADMIN, SUPERVISOR y CASHIER; solo ADMIN ve `externalAccountId`, `publicKey`, `childCommerceCode` y `lastErrorMessage`

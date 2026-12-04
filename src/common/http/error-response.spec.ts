@@ -88,6 +88,37 @@ describe('buildErrorResponse', () => {
       });
     });
 
+    it('exposes a positive retryAfterSeconds of the body so the filter can send Retry-After', () => {
+      const locked = buildErrorResponse(
+        new HttpException(
+          { code: 'LOGIN_LOCKED', message: 'x', retryAfterSeconds: 61.2 },
+          429,
+        ),
+      );
+
+      expect(locked.retryAfterSeconds).toBe(62);
+      expect(locked.body).toMatchObject({ retryAfterSeconds: 61.2 });
+      expect(
+        buildErrorResponse(new HttpException({ code: 'A', message: 'x' }, 429)),
+      ).not.toHaveProperty('retryAfterSeconds');
+      expect(
+        buildErrorResponse(
+          new HttpException(
+            { code: 'A', message: 'x', retryAfterSeconds: 0 },
+            429,
+          ),
+        ),
+      ).not.toHaveProperty('retryAfterSeconds');
+      expect(
+        buildErrorResponse(
+          new HttpException(
+            { code: 'A', message: 'x', retryAfterSeconds: '5' },
+            429,
+          ),
+        ),
+      ).not.toHaveProperty('retryAfterSeconds');
+    });
+
     it('wraps string responses and passport style 401 bodies', () => {
       expect(
         buildErrorResponse(new UnauthorizedException()).body,

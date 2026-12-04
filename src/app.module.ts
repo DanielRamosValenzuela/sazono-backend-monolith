@@ -5,7 +5,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AppThrottlerGuard } from './common/http/app-throttler.guard';
 import { AllExceptionsFilter } from './common/http/all-exceptions.filter';
-import { throttleTracker } from './common/http/throttle-tracker';
+import { createThrottleTracker } from './common/http/throttle-tracker';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { AppController } from './app.controller';
@@ -63,7 +63,9 @@ import { StaffModule } from './modules/staff/staff.module';
           name: 'default',
           ttl: (configService.get<number>('THROTTLE_TTL_SECONDS') ?? 60) * 1000,
           limit: configService.get<number>('THROTTLE_LIMIT') ?? 100,
-          getTracker: throttleTracker,
+          getTracker: createThrottleTracker(
+            configService.get<string>('JWT_ACCESS_TOKEN_SECRET') ?? 'change-me',
+          ),
         },
       ],
     }),

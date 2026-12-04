@@ -9,6 +9,7 @@ import {
   Prisma,
   TranslationEntityType,
 } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -43,6 +44,9 @@ describe('DuplicateMenuService', () => {
   const getMenuDetailService = {
     execute: executeDetailMock,
   } as unknown as GetMenuDetailService;
+
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   const executeRawMock = jest.fn();
   const menuFindFirstMock = jest.fn();
@@ -112,8 +116,15 @@ describe('DuplicateMenuService', () => {
       prisma,
       branchAccessService,
       getMenuDetailService,
+      auditService,
     );
-    ensureAccessMock.mockResolvedValue(undefined);
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles: ['ADMIN'],
+    });
+    auditRecordMock.mockResolvedValue(undefined);
     translationFindManyMock.mockResolvedValue([
       {
         entityType: TranslationEntityType.MENU_CATEGORY,
@@ -252,6 +263,45 @@ describe('DuplicateMenuService', () => {
       expect.objectContaining({ skipDuplicates: true }),
     );
     expect(executeDetailMock).toHaveBeenCalledWith(authUser, 'menu-new');
+  });
+
+  it('audits the duplicate in the same transaction with the source and the copy', async () => {
+    findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.PUBLISHED));
+
+    await service.execute(authUser, 'menu-1', { name: 'Carta nueva' });
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'MENU_DUPLICATED',
+      entityType: 'Menu',
+      entityId: 'menu-new',
+      before: {
+        sourceMenuId: 'menu-1',
+        sourceName: 'Carta verano',
+        sourceStatus: MenuStatus.PUBLISHED,
+      },
+      after: {
+        status: MenuStatus.DRAFT,
+        name: 'Carta nueva',
+        version: 8,
+        categories: 2,
+        items: 1,
+      },
+    });
+  });
+
+  it('does not audit when the copy fails', async () => {
+    findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.DRAFT));
+    itemCreateManyMock.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(service.execute(authUser, 'menu-1', {})).rejects.toThrow(
+      'db down',
+    );
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   it('takes the branch version lock before reading the latest version', async () => {

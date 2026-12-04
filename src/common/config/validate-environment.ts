@@ -9,6 +9,7 @@ import {
   IsString,
   Min,
   MinLength,
+  getMetadataStorage,
   validateSync,
 } from 'class-validator';
 
@@ -633,7 +634,33 @@ function validateProductionSafety(validatedConfig: EnvironmentVariables): void {
   }
 }
 
-export function validateEnvironment(config: Record<string, unknown>) {
+function withoutBlankValues(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const present: Record<string, unknown> = {};
+  const declaredNames = new Set(
+    getMetadataStorage()
+      .getTargetValidationMetadatas(EnvironmentVariables, '', false, false)
+      .map((metadata) => metadata.propertyName),
+  );
+
+  for (const [name, value] of Object.entries(config)) {
+    if (typeof value === 'string' && value.trim() === '') {
+      if (declaredNames.has(name) && process.env[name]?.trim() === '') {
+        delete process.env[name];
+      }
+
+      continue;
+    }
+
+    present[name] = value;
+  }
+
+  return present;
+}
+
+export function validateEnvironment(rawConfig: Record<string, unknown>) {
+  const config = withoutBlankValues(rawConfig);
   const validatedConfig = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: false,
   });
@@ -642,7 +669,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     'SWAGGER_ENABLED',
     'CARD_TERMINALS_ALLOW_SIMULATED',
   ] as const) {
-    if (config[variableName] === undefined || config[variableName] === '') {
+    if (config[variableName] === undefined) {
       validatedConfig[variableName] = validatedConfig.NODE_ENV !== 'production';
     }
   }

@@ -32,6 +32,7 @@ type StaffUserRecord = {
 describe('UpdateStaffUserService', () => {
   const callOrder: string[] = [];
   const executeRawMock = jest.fn();
+  const queryRawMock = jest.fn();
   const staffFindFirstMock = jest.fn();
   const staffCountMock = jest.fn();
   const branchFindManyMock = jest.fn();
@@ -44,6 +45,7 @@ describe('UpdateStaffUserService', () => {
 
   const tx = {
     $executeRaw: executeRawMock,
+    $queryRaw: queryRawMock,
     staffUser: {
       findFirst: staffFindFirstMock,
       count: staffCountMock,
@@ -102,6 +104,10 @@ describe('UpdateStaffUserService', () => {
     executeRawMock.mockImplementation(() => {
       callOrder.push('lock');
       return Promise.resolve(1);
+    });
+    queryRawMock.mockImplementation(() => {
+      callOrder.push('rowLock');
+      return Promise.resolve([]);
     });
     staffFindFirstMock.mockImplementation(() => {
       callOrder.push('read');
@@ -488,9 +494,26 @@ describe('UpdateStaffUserService', () => {
         branchRoles: [{ branchId: 'branch-1', role: Role.CASHIER }],
       });
 
-      expect(callOrder).toEqual(['lock', 'read', 'guard', 'write']);
+      expect(callOrder).toEqual(['lock', 'rowLock', 'read', 'guard', 'write']);
       const lockSql = String(executeRawMock.mock.calls[0][0].values);
       expect(lockSql).toContain('staff-admin:restaurant-1');
+    });
+
+    it('row-locks the target and every active admin of the restaurant before the last-admin guard', async () => {
+      findUniqueOrThrowMock.mockResolvedValue(
+        resultFor([{ branchId: 'branch-1', role: Role.CASHIER }]),
+      );
+
+      await service.execute(authUser, 'staff-1', { firstName: 'Ana Maria' });
+
+      expect(queryRawMock).toHaveBeenCalledTimes(1);
+      const rowLock = queryRawMock.mock.calls[0][0] as {
+        sql: string;
+        values: unknown[];
+      };
+      expect(rowLock.sql).toContain('FOR UPDATE OF s');
+      expect(rowLock.sql).toContain("r.role = 'ADMIN'");
+      expect(rowLock.values).toEqual(['restaurant-1', 'staff-1']);
     });
 
     it('judges the guard on the roles read under the lock, not on a stale pre-read', async () => {
