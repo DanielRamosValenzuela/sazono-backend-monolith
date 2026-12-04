@@ -15,7 +15,10 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
-import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
+import {
+  isQrBranchAvailable,
+  isQrOrderingEnabled,
+} from '../../floor/domain/qr-branch-availability';
 import { ORDER_INCLUDE, QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { insertOrderItems } from './insert-order-items';
@@ -86,7 +89,7 @@ export class CreateQrOrderService {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 
-    if (table.branch.settings?.qrOrderingEnabled === false) {
+    if (!isQrOrderingEnabled(table.branch.settings)) {
       throw new BadRequestException(
         'La sucursal no tiene habilitados los pedidos por QR.',
       );

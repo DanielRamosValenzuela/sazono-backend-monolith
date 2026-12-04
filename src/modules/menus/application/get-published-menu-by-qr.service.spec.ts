@@ -373,6 +373,24 @@ describe('GetPublishedMenuByQrService qr ordering flag', () => {
 
     expect(result.qrOrderingEnabled).toBe(true);
   });
+
+  it('answers the no-published-menu 404 for a branch without a settings row', async () => {
+    const prisma = {
+      table: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...tableIdentity,
+          isVirtual: false,
+          status: TableStatus.AVAILABLE,
+          branch: { ...branchIdentity, settings: null },
+        }),
+      },
+    } as unknown as PrismaService;
+    const service = new GetPublishedMenuByQrService(prisma, createCache());
+
+    await expect(service.execute('qr-token')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
 });
 
 describe('GetPublishedMenuByQrService inactive tenants', () => {

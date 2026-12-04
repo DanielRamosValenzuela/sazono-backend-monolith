@@ -22,6 +22,10 @@ import {
   RESTAURANT_OWNER_REQUIRED_CODE,
 } from '../../../common/branch-access/restaurant-owner';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import {
+  QR_ORDERING_ENABLED_DEFAULT,
+  isQrOrderingEnabled,
+} from '../../floor/domain/qr-branch-availability';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
@@ -165,7 +169,8 @@ export class CreateBranchService {
           address: dto.address,
           settings: {
             create: {
-              qrOrderingEnabled: dto.settings?.qrOrderingEnabled ?? true,
+              qrOrderingEnabled:
+                dto.settings?.qrOrderingEnabled ?? QR_ORDERING_ENABLED_DEFAULT,
               qrPaymentMode: dto.settings?.qrPaymentMode ?? 'prepaid_order',
               splitBillEnabled: dto.settings?.splitBillEnabled ?? true,
               partialDeliveryEnabled:
@@ -207,7 +212,7 @@ export class CreateBranchService {
       address: branch.address,
       assignedRole: Role.ADMIN,
       settings: {
-        qrOrderingEnabled: branch.settings?.qrOrderingEnabled ?? true,
+        qrOrderingEnabled: isQrOrderingEnabled(branch.settings),
         qrPaymentMode: branch.settings?.qrPaymentMode ?? 'prepaid_order',
         splitBillEnabled: branch.settings?.splitBillEnabled ?? true,
         partialDeliveryEnabled: branch.settings?.partialDeliveryEnabled ?? true,
