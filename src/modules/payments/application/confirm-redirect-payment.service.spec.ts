@@ -45,7 +45,7 @@ jest.mock('../../billing/application/enqueue-boleta');
 describe('ConfirmRedirectPaymentService', () => {
   const attemptFindFirstMock = jest.fn();
   const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
-  const paymentFindUniqueMock = jest.fn();
+  const paymentFindFirstMock = jest.fn();
   const billFindUniqueOrThrowMock = jest.fn();
   const orderFindUniqueMock = jest.fn();
   const billFindUniqueMock = jest.fn();
@@ -56,7 +56,7 @@ describe('ConfirmRedirectPaymentService', () => {
       findFirst: attemptFindFirstMock,
       updateMany: attemptUpdateManyMock,
     },
-    payment: { findUnique: paymentFindUniqueMock },
+    payment: { findFirst: paymentFindFirstMock },
     bill: {
       findUniqueOrThrow: billFindUniqueOrThrowMock,
       findUnique: billFindUniqueMock,
@@ -543,7 +543,7 @@ describe('ConfirmRedirectPaymentService', () => {
         status: PaymentAttemptStatus.SUCCEEDED,
         failureReason: null,
       });
-      paymentFindUniqueMock.mockResolvedValue({
+      paymentFindFirstMock.mockResolvedValue({
         id: 'payment-1',
         billId: 'bill-1',
         amount: new Prisma.Decimal(11800),
@@ -571,6 +571,150 @@ describe('ConfirmRedirectPaymentService', () => {
       expect(result.payment?.paymentId).toBe('payment-1');
       expect(confirmRedirectMock).not.toHaveBeenCalled();
       expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('finds the payment of a SUCCEEDED attempt by provider and reference even when payment_attempt_id is null', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        amount: new Prisma.Decimal(11800),
+        tipAmount: new Prisma.Decimal(0),
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockImplementation(
+        (args: { where: Record<string, unknown> }) =>
+          Promise.resolve(
+            args.where.providerReference === 'tbk-token-1' &&
+              args.where.provider === 'TRANSBANK' &&
+              args.where.paymentAttemptId === undefined
+              ? {
+                  id: 'payment-1',
+                  billId: 'bill-1',
+                  paymentAttemptId: null,
+                  amount: new Prisma.Decimal(11800),
+                  currency: 'CLP',
+                  provider: 'TRANSBANK',
+                  providerReference: 'tbk-token-1',
+                  status: PaymentStatus.PAID,
+                  paidAt: new Date('2026-07-27T12:00:00.000Z'),
+                }
+              : null,
+          ),
+      );
+      billFindUniqueOrThrowMock.mockResolvedValue({
+        id: 'bill-1',
+        status: BillStatus.PAID,
+        subtotalAmount: new Prisma.Decimal(11800),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(11800),
+        remainingAmount: new Prisma.Decimal(0),
+      });
+      orderFindUniqueMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'tbk-token-1' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(result.failureCode).toBeUndefined();
+      expect(result.payment?.paymentId).toBe('payment-1');
+      expect(paymentFindFirstMock).toHaveBeenCalledWith({
+        where: { provider: 'TRANSBANK', providerReference: 'tbk-token-1' },
+      });
+      expect(confirmRedirectMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('falls back to payment_attempt_id when the attempt has no providerReference', async () => {
+      paymentFindFirstMock.mockResolvedValue(null);
+
+      const reusable = service as unknown as {
+        reuseResolvedAttempt: (attempt: unknown) => Promise<unknown>;
+      };
+      const result = await reusable.reuseResolvedAttempt({
+        id: 'attempt-1',
+        provider: 'TRANSBANK',
+        providerReference: null,
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+
+      expect(paymentFindFirstMock).toHaveBeenCalledWith({
+        where: { paymentAttemptId: 'attempt-1' },
+      });
+      expect(result).toEqual({
+        status: 'REJECTED',
+        payment: null,
+        failureReason: 'El pago fue rechazado por el proveedor.',
+      });
+    });
+
+    it('reports REJECTED when a SUCCEEDED attempt has no payment at all, as before', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'tbk-token-1' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_REJECTED');
+    });
+
+    it('answers APPROVED to both of two simultaneous reloads without writing anything', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockResolvedValue({
+        id: 'payment-1',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(11800),
+        currency: 'CLP',
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentStatus.PAID,
+        paidAt: new Date('2026-07-27T12:00:00.000Z'),
+      });
+      billFindUniqueOrThrowMock.mockResolvedValue({
+        id: 'bill-1',
+        status: BillStatus.PAID,
+        subtotalAmount: new Prisma.Decimal(11800),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(11800),
+        remainingAmount: new Prisma.Decimal(0),
+      });
+      orderFindUniqueMock.mockResolvedValue(null);
+
+      const [first, second] = await Promise.all([
+        service.execute({ tokenWs: 'tbk-token-1' }),
+        service.execute({ tokenWs: 'tbk-token-1' }),
+      ]);
+
+      expect(first.status).toBe('APPROVED');
+      expect(second.status).toBe('APPROVED');
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(attemptUpdateManyMock).not.toHaveBeenCalled();
     });
 
     it('reuses a previously-failed attempt as REJECTED without calling confirmRedirect again', async () => {

@@ -393,8 +393,13 @@ export class ConfirmRedirectPaymentService {
     }
 
     if (attempt.status === PaymentAttemptStatus.SUCCEEDED) {
-      const payment = await this.prisma.payment.findUnique({
-        where: { paymentAttemptId: attempt.id },
+      const payment = await this.prisma.payment.findFirst({
+        where: attempt.providerReference
+          ? {
+              provider: attempt.provider,
+              providerReference: attempt.providerReference,
+            }
+          : { paymentAttemptId: attempt.id },
       });
 
       if (!payment) {
