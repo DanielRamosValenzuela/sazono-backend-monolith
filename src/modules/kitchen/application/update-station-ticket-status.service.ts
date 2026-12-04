@@ -14,8 +14,11 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
+import {
+  assertNoActiveCharge,
+  type BillContext,
+  lockBillContext,
+} from '../../billing/application/lock-bill-context';
 import {
   voidOrderItemsFromBill,
   type BillTotalsSnapshot,
@@ -183,9 +186,11 @@ export class UpdateStationTicketStatusService {
     let alreadyApplied = false;
 
     await this.prisma.$transaction(async (tx) => {
+      let bill: BillContext | undefined;
+
       if (touchesBill) {
-        await lockBill(tx, ticket.order.billId);
-        await assertNoActiveTerminalCharge(tx, ticket.order.billId);
+        bill = await lockBillContext(tx, ticket.order.billId);
+        assertNoActiveCharge(bill);
       }
 
       const lockedOrder = await tx.order.update({
@@ -262,6 +267,7 @@ export class UpdateStationTicketStatusService {
           tx,
           ticket.order.billId,
           orderItemIds,
+          { bill },
         );
       }
 

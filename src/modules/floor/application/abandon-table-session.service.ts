@@ -14,8 +14,10 @@ import {
 import { highestRole } from '../../../common/audit/actor-role';
 import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
+import {
+  assertNoActiveCharge,
+  lockBillContext,
+} from '../../billing/application/lock-bill-context';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -96,9 +98,12 @@ export class AbandonTableSessionService {
 
     const abandonedSession = await mapBillLockConflict(
       this.prisma.$transaction(async (tx) => {
-        if (existingSession.bill) {
-          await lockBill(tx, existingSession.bill.id);
-          await assertNoActiveTerminalCharge(tx, existingSession.bill.id);
+        const bill = existingSession.bill
+          ? await lockBillContext(tx, existingSession.bill.id)
+          : undefined;
+
+        if (bill) {
+          assertNoActiveCharge(bill);
         }
 
         const current = await tx.tableSession.findUniqueOrThrow({
@@ -126,6 +131,7 @@ export class AbandonTableSessionService {
             cancelNotStarted: true,
             reason: closeReason,
             actorStaffUserId: context.staffUserId,
+            bill,
           },
         );
 

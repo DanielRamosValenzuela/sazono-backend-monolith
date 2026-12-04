@@ -7,7 +7,12 @@ import {
   Prisma,
 } from '@prisma/client';
 import { BILL_BUSY_CODE } from '../../billing/application/map-bill-lock-conflict';
-import { cancelOrderInTx } from '../../orders/application/cancel-order-in-tx';
+import {
+  assertNoActiveCharge,
+  type BillContext,
+  lockBillContext,
+} from '../../billing/application/lock-bill-context';
+import { cancelOrdersInTx } from '../../orders/application/cancel-order-in-tx';
 import {
   PRE_PRODUCTION_ORDER_STATUSES,
   QUEUED_NOT_STARTED_ORDER_STATUSES,
@@ -74,6 +79,7 @@ export async function settleLiveSessionOrders(
     cancelNotStarted: boolean;
     reason: string | null;
     actorStaffUserId: string | null;
+    bill?: BillContext;
   },
 ): Promise<void> {
   const unpaidIds = orders
@@ -117,22 +123,34 @@ export async function settleLiveSessionOrders(
     });
   }
 
-  const producedIds: string[] = [];
+  const inKitchen = ordersInKitchen(orders);
+  const cancelIds = new Set(
+    options.cancelNotStarted
+      ? inKitchen
+          .filter((order) =>
+            QUEUED_NOT_STARTED_ORDER_STATUSES.includes(order.status),
+          )
+          .map((order) => order.id)
+      : [],
+  );
+  const toCancel = inKitchen.filter((order) => cancelIds.has(order.id));
+  const producedIds = inKitchen
+    .filter((order) => !cancelIds.has(order.id))
+    .map((order) => order.id);
 
-  for (const order of ordersInKitchen(orders)) {
-    if (
-      options.cancelNotStarted &&
-      QUEUED_NOT_STARTED_ORDER_STATUSES.includes(order.status)
-    ) {
-      await cancelOrderInTx(
-        tx,
-        order,
-        options.reason,
-        options.actorStaffUserId,
-      );
-    } else {
-      producedIds.push(order.id);
-    }
+  if (toCancel.length > 0) {
+    const bill =
+      options.bill ?? (await lockBillContext(tx, toCancel[0].billId));
+
+    assertNoActiveCharge(bill);
+
+    await cancelOrdersInTx(
+      tx,
+      bill,
+      toCancel,
+      options.reason,
+      options.actorStaffUserId,
+    );
   }
 
   if (producedIds.length > 0) {

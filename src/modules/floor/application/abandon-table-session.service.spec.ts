@@ -1,5 +1,6 @@
 ﻿import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
+  BillItemStatus,
   BillStatus,
   OrderItemStatus,
   OrderStatus,
@@ -12,12 +13,15 @@ import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { AbandonTableSessionService } from './abandon-table-session.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
-import { lockBill } from '../../billing/application/lock-bill';
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 
-jest.mock('../../billing/application/lock-bill', () => ({
-  lockBill: jest.fn().mockResolvedValue(undefined),
+const lockBillContextMock = jest.fn();
+
+jest.mock('../../billing/application/lock-bill-context', () => ({
+  ...jest.requireActual('../../billing/application/lock-bill-context'),
+  lockBillContext: (...args: unknown[]): unknown =>
+    lockBillContextMock(...args),
 }));
 jest.mock('../../printing/application/void-station-ticket-print', () => ({
   voidStationTicketPrint: jest.fn().mockResolvedValue(undefined),
@@ -37,12 +41,6 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
 jest.mock('../../payments/application/reconcile-bill-split', () => ({
   reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));
-jest.mock(
-  '../../payments/application/assert-no-active-terminal-charge',
-  () => ({
-    assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
-  }),
-);
 
 const decimal = (value: number) => new Prisma.Decimal(value);
 
@@ -70,11 +68,8 @@ describe('AbandonTableSessionService', () => {
 
   const tx = {
     tableSession: { findUniqueOrThrow: jest.fn(), update: jest.fn() },
-    bill: {
-      update: jest.fn(),
-      findUniqueOrThrow: jest.fn(),
-    },
-    billItem: { count: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
+    bill: { update: jest.fn() },
+    billItem: { findMany: jest.fn(), updateMany: jest.fn() },
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
     paymentAttempt: { updateMany: jest.fn() },
@@ -82,9 +77,30 @@ describe('AbandonTableSessionService', () => {
     $queryRaw: jest.fn((query: { values: unknown[] }) =>
       Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
     ),
-    stationTicket: { updateMany: jest.fn() },
-    stationTicketItem: { updateMany: jest.fn() },
+    $executeRaw: jest.fn(),
   };
+
+  const billContext = (overrides: Record<string, unknown> = {}) => ({
+    id: 'bill-1',
+    status: BillStatus.OPEN,
+    tipAmount: decimal(0),
+    totalAmount: decimal(15800),
+    remainingAmount: decimal(15800),
+    activeChargeStatus: null,
+    hasActiveDiscounts: false,
+    hasActiveSplit: false,
+    ...overrides,
+  });
+
+  const lineFor = (orderId: string, totalPrice = 2000) => ({
+    id: `${orderId}-line`,
+    orderItemId: `${orderId}-item`,
+    status: BillItemStatus.OPEN,
+    quantity: 1,
+    refundedQuantity: 0,
+    totalPrice: decimal(totalPrice),
+    discountAmount: decimal(0),
+  });
 
   const liveOrder = (
     id: string,
@@ -108,6 +124,29 @@ describe('AbandonTableSessionService', () => {
   const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   let service: AbandonTableSessionService;
+
+  const statementsOf = () => {
+    const functions = [
+      tx.tableSession.findUniqueOrThrow,
+      tx.tableSession.update,
+      tx.bill.update,
+      tx.billItem.findMany,
+      tx.billItem.updateMany,
+      tx.table.update,
+      tx.order.findMany,
+      tx.order.updateMany,
+      tx.paymentAttempt.updateMany,
+      tx.orderItem.updateMany,
+      tx.$queryRaw,
+      tx.$executeRaw,
+      lockBillContextMock,
+      jest.mocked(voidStationTicketPrint),
+      jest.mocked(reconcileBillSplit),
+      auditRecordMock,
+    ];
+
+    return functions.reduce((total, fn) => total + fn.mock.calls.length, 0);
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -154,23 +193,18 @@ describe('AbandonTableSessionService', () => {
       closedAt: new Date('2026-07-07T13:00:00.000Z'),
     });
     tx.bill.update.mockResolvedValue({});
-    tx.bill.findUniqueOrThrow.mockResolvedValue({
-      id: 'bill-1',
-      status: BillStatus.OPEN,
-      tipAmount: decimal(0),
-      totalAmount: decimal(15800),
-      remainingAmount: decimal(15800),
-    });
-    tx.billItem.count.mockResolvedValue(0);
+    lockBillContextMock.mockResolvedValue(billContext());
     tx.billItem.findMany.mockResolvedValue([]);
     tx.billItem.updateMany.mockResolvedValue({ count: 1 });
     tx.table.update.mockResolvedValue({});
     tx.order.findMany.mockResolvedValue([]);
-    tx.order.updateMany.mockResolvedValue({ count: 1 });
+    tx.order.updateMany.mockImplementation(
+      (args: { where: { id: { in: string[] } } }) =>
+        Promise.resolve({ count: args.where.id.in.length }),
+    );
     tx.paymentAttempt.updateMany.mockResolvedValue({ count: 0 });
     tx.orderItem.updateMany.mockResolvedValue({ count: 1 });
-    tx.stationTicket.updateMany.mockResolvedValue({ count: 1 });
-    tx.stationTicketItem.updateMany.mockResolvedValue({ count: 1 });
+    tx.$executeRaw.mockResolvedValue(3);
   });
 
   const abandon = () =>
@@ -212,10 +246,25 @@ describe('AbandonTableSessionService', () => {
   it('locks the bill before re-reading the session', async () => {
     await abandon();
 
-    expect(lockBill).toHaveBeenCalledWith(tx, 'bill-1');
-    expect(jest.mocked(lockBill).mock.invocationCallOrder[0]).toBeLessThan(
+    expect(lockBillContextMock).toHaveBeenCalledWith(tx, 'bill-1');
+    expect(lockBillContextMock.mock.invocationCallOrder[0]).toBeLessThan(
       tx.tableSession.findUniqueOrThrow.mock.invocationCallOrder[0],
     );
+  });
+
+  it('refuses with BILL_HAS_ACTIVE_CHARGE before reading or writing anything else', async () => {
+    lockBillContextMock.mockResolvedValue(
+      billContext({ activeChargeStatus: 'UNKNOWN' }),
+    );
+
+    const error = await abandon().catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      code: 'BILL_HAS_ACTIVE_CHARGE',
+    });
+    expect(tx.tableSession.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(tx.tableSession.update).not.toHaveBeenCalled();
   });
 
   it('rejects when the bill got paid while waiting for the lock', async () => {
@@ -248,12 +297,16 @@ describe('AbandonTableSessionService', () => {
       tx.order.findMany.mockResolvedValue([
         liveOrder('order-1', OrderStatus.ROUTED),
       ]);
+      tx.billItem.findMany.mockResolvedValue([lineFor('order-1')]);
+      lockBillContextMock.mockResolvedValue(
+        billContext({ hasActiveSplit: true }),
+      );
 
       await abandon();
 
       expect(tx.order.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ id: 'order-1' }),
+          where: expect.objectContaining({ id: { in: ['order-1'] } }),
           data: expect.objectContaining({ status: OrderStatus.CANCELLED }),
         }),
       );
@@ -263,8 +316,15 @@ describe('AbandonTableSessionService', () => {
         }),
       );
       expect(reconcileBillSplit).toHaveBeenCalledWith(tx, 'bill-1');
-      expect(voidStationTicketPrint).toHaveBeenCalled();
-      expect(tx.stationTicket.updateMany).toHaveBeenCalled();
+      expect(voidStationTicketPrint).toHaveBeenCalledWith(
+        tx,
+        { orderIds: ['order-1'] },
+        {
+          reason: 'Clientes se fueron sin pagar.',
+          actorStaffUserId: 'staff-1',
+        },
+      );
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       const statusWrites = tx.bill.update.mock.calls.map(
         (call) => (call[0] as { data: { status: BillStatus } }).data.status,
       );
@@ -286,6 +346,7 @@ describe('AbandonTableSessionService', () => {
         data: { status: OrderStatus.DELIVERED },
       });
       expect(tx.billItem.updateMany).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
 
     it('cancels orders still waiting for the diner payment', async () => {
@@ -327,6 +388,7 @@ describe('AbandonTableSessionService', () => {
       tx.order.findMany.mockResolvedValue([
         liveOrder('order-4', OrderStatus.ROUTED, PaymentPolicy.PREPAID),
       ]);
+      tx.billItem.findMany.mockResolvedValue([lineFor('order-4')]);
 
       const error = await abandon().catch((caught: unknown) => caught);
 
@@ -334,6 +396,183 @@ describe('AbandonTableSessionService', () => {
       expect((error as ConflictException).getResponse()).toMatchObject({
         code: 'REFUND_REQUIRED',
       });
+      expect(tx.tableSession.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('several live orders', () => {
+    const mixedOrders = () => [
+      liveOrder('a', OrderStatus.ROUTED),
+      liveOrder('b', OrderStatus.CONFIRMED),
+      liveOrder('c', OrderStatus.IN_PREPARATION),
+      liveOrder('d', OrderStatus.READY),
+      liveOrder('e', OrderStatus.AWAITING_PAYMENT, PaymentPolicy.PREPAID),
+      liveOrder('f', OrderStatus.ROUTED),
+    ];
+
+    const arrangeMixed = () => {
+      tx.order.findMany.mockResolvedValue(mixedOrders());
+      tx.billItem.findMany.mockResolvedValue(
+        ['a', 'b', 'c', 'd', 'f'].map((id) => lineFor(id)),
+      );
+    };
+
+    it('cancels every unstarted order, delivers the started ones and drops the unpaid ones, each in one write', async () => {
+      arrangeMixed();
+
+      await abandon();
+
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['a', 'b', 'f'] },
+          status: {
+            in: [
+              OrderStatus.CONFIRMED,
+              OrderStatus.ROUTED,
+              OrderStatus.IN_PREPARATION,
+              OrderStatus.PARTIALLY_READY,
+              OrderStatus.READY,
+            ],
+          },
+        },
+        data: { status: OrderStatus.CANCELLED, notes: expect.any(String) },
+      });
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['c', 'd'] },
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.DELIVERED] },
+        },
+        data: { status: OrderStatus.DELIVERED },
+      });
+      expect(tx.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['e'] },
+          status: {
+            in: [
+              OrderStatus.DRAFT,
+              OrderStatus.AWAITING_PAYMENT,
+              OrderStatus.PAYMENT_FAILED,
+            ],
+          },
+        },
+        data: { status: OrderStatus.CANCELLED },
+      });
+      expect(tx.billItem.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.billItem.updateMany).toHaveBeenCalledWith({
+        where: {
+          billId: 'bill-1',
+          orderItemId: { in: ['a-item', 'b-item', 'f-item'] },
+          status: BillItemStatus.OPEN,
+        },
+        data: { status: BillItemStatus.VOID },
+      });
+      expect(voidStationTicketPrint).toHaveBeenCalledTimes(1);
+      expect(voidStationTicketPrint).toHaveBeenCalledWith(
+        tx,
+        { orderIds: ['a', 'b', 'f'] },
+        expect.anything(),
+      );
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect((tx.$executeRaw.mock.calls[0][0] as Prisma.Sql).values).toEqual(
+        expect.arrayContaining([
+          ['a', 'b', 'f'],
+          ['a-item', 'b-item', 'f-item'],
+        ]),
+      );
+    });
+
+    it('recomputes the bill once for all the cancelled orders and keeps the debt of the delivered ones', async () => {
+      arrangeMixed();
+      lockBillContextMock.mockResolvedValue(
+        billContext({
+          totalAmount: decimal(10000),
+          remainingAmount: decimal(10000),
+        }),
+      );
+
+      await abandon();
+
+      const recompute = tx.bill.update.mock.calls[0][0] as {
+        data: { totalAmount: Prisma.Decimal; remainingAmount: Prisma.Decimal };
+      };
+
+      expect(tx.bill.update).toHaveBeenCalledTimes(2);
+      expect(recompute.data.totalAmount).toEqual(decimal(4000));
+      expect(recompute.data.remainingAmount).toEqual(decimal(4000));
+    });
+
+    it('takes the bill lock once and does not repeat any query per order', async () => {
+      arrangeMixed();
+      await abandon();
+      const mixedStatements = statementsOf();
+
+      jest.clearAllMocks();
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('a', OrderStatus.ROUTED),
+        liveOrder('c', OrderStatus.IN_PREPARATION),
+        liveOrder('e', OrderStatus.AWAITING_PAYMENT, PaymentPolicy.PREPAID),
+      ]);
+      tx.billItem.findMany.mockResolvedValue(
+        ['a', 'c'].map((id) => lineFor(id)),
+      );
+      await abandon();
+      const smallStatements = statementsOf();
+
+      expect(lockBillContextMock).toHaveBeenCalledTimes(1);
+      expect(mixedStatements).toBe(smallStatements);
+    });
+
+    it('issues the same statements for one cancellable order as for six', async () => {
+      tx.order.findMany.mockResolvedValue([liveOrder('a', OrderStatus.ROUTED)]);
+      tx.billItem.findMany.mockResolvedValue([lineFor('a')]);
+      await abandon();
+      const single = statementsOf();
+
+      jest.clearAllMocks();
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+      tx.order.findMany.mockResolvedValue(
+        ids.map((id) => liveOrder(id, OrderStatus.ROUTED)),
+      );
+      tx.billItem.findMany.mockResolvedValue(ids.map((id) => lineFor(id)));
+      await abandon();
+
+      expect(statementsOf()).toBe(single);
+    });
+
+    it('refuses the whole abandon when one unstarted order is paid and not refunded, cancelling none', async () => {
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('a', OrderStatus.ROUTED),
+        liveOrder('b', OrderStatus.ROUTED, PaymentPolicy.PREPAID),
+        liveOrder('c', OrderStatus.ROUTED),
+      ]);
+      tx.billItem.findMany.mockResolvedValue(
+        ['a', 'b', 'c'].map((id) => lineFor(id)),
+      );
+
+      const error = await abandon().catch((caught: unknown) => caught);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'REFUND_REQUIRED',
+        billId: 'bill-1',
+      });
+      expect(tx.order.updateMany).not.toHaveBeenCalled();
+      expect(tx.billItem.updateMany).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(tx.tableSession.update).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when any of the orders left the cancellable states after the read', async () => {
+      tx.order.findMany.mockResolvedValue([
+        liveOrder('a', OrderStatus.ROUTED),
+        liveOrder('b', OrderStatus.ROUTED),
+      ]);
+      tx.billItem.findMany.mockResolvedValue(
+        ['a', 'b'].map((id) => lineFor(id)),
+      );
+      tx.order.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(abandon()).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.billItem.updateMany).not.toHaveBeenCalled();
       expect(tx.tableSession.update).not.toHaveBeenCalled();
     });
   });

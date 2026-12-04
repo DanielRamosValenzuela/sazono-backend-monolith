@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   PrintJobKind,
@@ -13,38 +14,33 @@ import {
 import { jobIdempotencyKey } from './enqueue-station-ticket-print';
 import { runIsolated } from './isolated';
 
-export type VoidTarget = { stationTicketId: string } | { orderId: string };
+export type VoidTarget =
+  { stationTicketId: string } | { orderId: string } | { orderIds: string[] };
 
 export type VoidInput = {
   reason: string | null;
   actorStaffUserId: string | null;
 };
 
-async function voidUnsafe(
-  tx: Prisma.TransactionClient,
-  target: VoidTarget,
-  input: VoidInput,
-): Promise<void> {
-  const tickets = await tx.stationTicket.findMany({
-    where:
-      'stationTicketId' in target
-        ? { id: target.stationTicketId }
-        : {
-            orderId: target.orderId,
-            status: { not: StationTicketStatus.CANCELLED },
-          },
-    select: { id: true, branchId: true },
-  });
+const logger = new Logger('PrintingHooks');
 
-  if (tickets.length === 0) {
-    return;
+const ticketFilter = (target: VoidTarget): Prisma.StationTicketWhereInput => {
+  if ('stationTicketId' in target) {
+    return { id: target.stationTicketId };
   }
 
-  const jobs = await tx.printJob.findMany({
+  return {
+    orderId: 'orderIds' in target ? { in: target.orderIds } : target.orderId,
+    status: { not: StationTicketStatus.CANCELLED },
+  };
+};
+
+const comandaJobs = (tx: Prisma.TransactionClient, target: VoidTarget) =>
+  tx.printJob.findMany({
     where: {
-      stationTicketId: { in: tickets.map((t) => t.id) },
       kind: PrintJobKind.COMANDA,
       reprintOfId: null,
+      stationTicket: { is: ticketFilter(target) },
     },
     include: {
       printer: true,
@@ -52,17 +48,33 @@ async function voidUnsafe(
     },
   });
 
-  if (jobs.length === 0) {
-    return;
-  }
+type ComandaJob = Awaited<ReturnType<typeof comandaJobs>>[number];
 
-  const droppable = jobs
+const planVoid = (jobs: ComandaJob[]) => ({
+  droppable: jobs
     .filter(
       (job) =>
         job.status === PrintJobStatus.PENDING ||
         job.status === PrintJobStatus.FAILED,
     )
-    .map((job) => job.id);
+    .map((job) => job.id),
+  slipJobs: jobs.filter(
+    (job) =>
+      (job.status === PrintJobStatus.PRINTED ||
+        job.status === PrintJobStatus.CLAIMED) &&
+      job.printer.printVoidSlips &&
+      job.printer.active &&
+      job.stationTicketId &&
+      isReceiptDocument(job.document),
+  ),
+});
+
+async function voidUnsafe(
+  tx: Prisma.TransactionClient,
+  plan: ReturnType<typeof planVoid>,
+  input: VoidInput,
+): Promise<void> {
+  const { droppable, slipJobs } = plan;
 
   if (droppable.length > 0) {
     await tx.printJob.updateMany({
@@ -77,16 +89,6 @@ async function voidUnsafe(
       },
     });
   }
-
-  const slipJobs = jobs.filter(
-    (job) =>
-      (job.status === PrintJobStatus.PRINTED ||
-        job.status === PrintJobStatus.CLAIMED) &&
-      job.printer.printVoidSlips &&
-      job.printer.active &&
-      job.stationTicketId &&
-      isReceiptDocument(job.document),
-  );
 
   if (slipJobs.length === 0) {
     return;
@@ -128,7 +130,25 @@ export async function voidStationTicketPrint(
   target: VoidTarget,
   input: VoidInput,
 ): Promise<void> {
+  let plan: ReturnType<typeof planVoid>;
+
+  try {
+    plan = planVoid(await comandaJobs(tx, target));
+  } catch (error) {
+    logger.warn(
+      `Anular comanda impresa fallo y se omitio sin afectar el pedido: ${
+        error instanceof Error ? error.message : 'error desconocido'
+      }`,
+    );
+
+    return;
+  }
+
+  if (plan.droppable.length === 0 && plan.slipJobs.length === 0) {
+    return;
+  }
+
   await runIsolated(tx, 'Anular comanda impresa', () =>
-    voidUnsafe(tx, target, input),
+    voidUnsafe(tx, plan, input),
   );
 }

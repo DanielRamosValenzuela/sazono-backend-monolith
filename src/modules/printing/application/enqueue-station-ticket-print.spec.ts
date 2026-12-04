@@ -498,6 +498,71 @@ describe('voidStationTicketPrint', () => {
     expect(created[0].document.banners).toContain('Anulado por: PEREZ, ANA');
   });
 
+  it('reads the comanda jobs of all the cancelled orders in one query and opens no savepoint when there is none', async () => {
+    const { tx, fake, calls } = makeTx({});
+
+    await voidStationTicketPrint(
+      tx,
+      { orderIds: ['o-1', 'o-2', 'o-3'] },
+      { reason: null, actorStaffUserId: null },
+    );
+
+    expect(fake.printJob.findMany).toHaveBeenCalledTimes(1);
+    expect(fake.printJob.findMany.mock.calls[0][0].where).toEqual({
+      kind: 'COMANDA',
+      reprintOfId: null,
+      stationTicket: {
+        is: {
+          orderId: { in: ['o-1', 'o-2', 'o-3'] },
+          status: { not: 'CANCELLED' },
+        },
+      },
+    });
+    expect(fake.stationTicket.findMany).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it('wraps only the writes in a savepoint and slips the jobs of every order together', async () => {
+    const { tx, fake, calls, created } = makeTx({});
+
+    fake.printJob.findMany.mockResolvedValue([
+      { ...job('a', 'PENDING'), stationTicketId: 'st-1' },
+      { ...job('b', 'PRINTED'), stationTicketId: 'st-2' },
+      { ...job('c', 'CLAIMED'), stationTicketId: 'st-3' },
+    ]);
+
+    await voidStationTicketPrint(
+      tx,
+      { orderIds: ['o-1', 'o-2', 'o-3'] },
+      { reason: null, actorStaffUserId: null },
+    );
+
+    expect(fake.printJob.updateMany).toHaveBeenCalledTimes(1);
+    expect(created.map((j) => j.idempotencyKey)).toEqual([
+      'ST:st-2:P:p-b:VOID',
+      'ST:st-3:P:p-c:VOID',
+    ]);
+    expect(calls).toEqual([
+      'SAVEPOINT print_hook',
+      'RELEASE SAVEPOINT print_hook',
+    ]);
+  });
+
+  it('opens no savepoint when the only jobs are printed ones on printers without void slips', async () => {
+    const { tx, fake, calls } = makeTx({});
+
+    fake.printJob.findMany.mockResolvedValue([job('a', 'PRINTED', false)]);
+
+    await voidStationTicketPrint(
+      tx,
+      { orderId: 'o-1' },
+      { reason: null, actorStaffUserId: null },
+    );
+
+    expect(calls).toEqual([]);
+    expect(fake.printJob.updateMany).not.toHaveBeenCalled();
+  });
+
   it('does nothing and never throws when there are no jobs or the tx is incomplete', async () => {
     const empty = makeTx({});
 
