@@ -61,5 +61,6 @@ import { ReportsController } from './presentation/http/reports.controller';
     JwtAuthGuard,
     ProfileTypeGuard,
   ],
+  exports: [GetDailyZService],
 })
 export class ReportsModule {}

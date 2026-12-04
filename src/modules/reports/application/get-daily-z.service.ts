@@ -46,6 +46,13 @@ export type DailyZCategoryRow = {
   share: number;
 };
 
+export type DailyZItemRow = {
+  name: string;
+  quantity: number;
+  amount: string;
+  share: number;
+};
+
 export type DailyZCashRow = {
   staffUserId: string | null;
   name: string | null;
@@ -113,12 +120,16 @@ export type DailyZResponse = {
   afterRefunds: DailyZAfterRefunds | null;
   byMethod: DailyZMethodRow[];
   byCategory: DailyZCategoryRow[];
+  byItem: DailyZItemRow[];
   cashClosing: {
     rows: DailyZCashRow[];
     expectedCash: string;
     sessions: CashSessionRow[];
   };
 };
+
+export const DAILY_Z_MAX_ITEMS = 200;
+export const DAILY_Z_OTHER_ITEMS_LABEL = '(Otros productos)';
 
 const sum = (values: Prisma.Decimal.Value[]) =>
   values.reduce<Prisma.Decimal>(
@@ -375,6 +386,48 @@ export function buildDailyZCategories(
     );
 }
 
+export function buildDailyZItems(
+  lines: HierarchyLineRecord[],
+): DailyZItemRow[] {
+  const byName = new Map<
+    string,
+    { amount: Prisma.Decimal; quantity: number }
+  >();
+
+  for (const line of lines) {
+    const current = byName.get(line.item_name) ?? { amount: ZERO, quantity: 0 };
+
+    byName.set(line.item_name, {
+      amount: current.amount.add(line.amount),
+      quantity: current.quantity + line.quantity,
+    });
+  }
+
+  const total = sum([...byName.values()].map((entry) => entry.amount));
+  const sorted = [...byName.entries()]
+    .map(([name, entry]) => ({ name, ...entry }))
+    .sort(
+      (a, b) => b.amount.comparedTo(a.amount) || a.name.localeCompare(b.name),
+    );
+  const kept = sorted.slice(0, DAILY_Z_MAX_ITEMS);
+  const rest = sorted.slice(DAILY_Z_MAX_ITEMS);
+
+  if (rest.length > 0) {
+    kept.push({
+      name: DAILY_Z_OTHER_ITEMS_LABEL,
+      amount: sum(rest.map((entry) => entry.amount)),
+      quantity: rest.reduce((acc, entry) => acc + entry.quantity, 0),
+    });
+  }
+
+  return kept.map((entry) => ({
+    name: entry.name,
+    quantity: entry.quantity,
+    amount: money(entry.amount),
+    share: percent(entry.amount, total),
+  }));
+}
+
 type CashAccount = {
   name: string | null;
   cashSales: Prisma.Decimal;
@@ -491,7 +544,10 @@ export class GetDailyZService {
       scope.from >
       businessDateKey(new Date(), scope.timeZone, scope.businessDayStartHour)
     ) {
-      throw new BadRequestException('La fecha no puede ser futura.');
+      throw new BadRequestException({
+        message: 'La fecha no puede ser futura.',
+        code: 'INVALID_DATE',
+      });
     }
 
     const base = {
@@ -539,6 +595,7 @@ export class GetDailyZService {
         afterRefunds: null,
         byMethod: [],
         byCategory: [],
+        byItem: [],
         cashClosing,
       };
     }
@@ -547,6 +604,10 @@ export class GetDailyZService {
     const sales = buildDailyZSales(methods, range, discountRecord);
     const storedRefunds = buildDailyZRefunds(refundRecord);
     const afterRefunds = buildDailyZAfterRefunds(sales, storedRefunds);
+    const allocated = withUnallocatedRemainder(
+      allocateCollectedLines(lines),
+      sales.total,
+    );
 
     return {
       ...base,
@@ -554,9 +615,8 @@ export class GetDailyZService {
       refunds: reconcileRefundVat(sales, storedRefunds, afterRefunds),
       afterRefunds,
       byMethod: buildDailyZMethods(methods),
-      byCategory: buildDailyZCategories(
-        withUnallocatedRemainder(allocateCollectedLines(lines), sales.total),
-      ),
+      byCategory: buildDailyZCategories(allocated),
+      byItem: buildDailyZItems(allocated),
       cashClosing,
     };
   }

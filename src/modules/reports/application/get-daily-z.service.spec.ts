@@ -6,11 +6,14 @@ import {
   buildDailyZAfterRefunds,
   buildDailyZCash,
   buildDailyZCategories,
+  buildDailyZItems,
   buildDailyZRefunds,
   buildDailyZSales,
   buildCollectedHierarchyLines,
   reconcileRefundVat,
   withUnallocatedRemainder,
+  DAILY_Z_MAX_ITEMS,
+  DAILY_Z_OTHER_ITEMS_LABEL,
 } from './get-daily-z.service';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
 
@@ -196,6 +199,72 @@ describe('daily Z builders', () => {
 
     expect(total).toBe(Number(sales.total));
     expect(rows.find((row) => row.category === 'Cafe')?.amount).toBe('9611');
+  });
+
+  describe('buildDailyZItems', () => {
+    const line = (item_name: string, amount: number, quantity: number) => ({
+      category_path: ['Cafe'],
+      item_name,
+      station_name: 's',
+      amount,
+      quantity,
+      cancelled_quantity: 0,
+    });
+
+    it('groups by item name, sorts by amount desc then name asc and computes the share', () => {
+      const rows = buildDailyZItems([
+        line('Te', 1000, 1),
+        line('Cafe', 2000, 2),
+        line('Te', 1000, 1),
+        line('Agua', 2000, 1),
+      ]);
+
+      expect(rows).toEqual([
+        { name: 'Agua', quantity: 1, amount: '2000', share: 33.33 },
+        { name: 'Cafe', quantity: 2, amount: '2000', share: 33.33 },
+        { name: 'Te', quantity: 2, amount: '2000', share: 33.33 },
+      ]);
+    });
+
+    it('returns an empty list without lines', () => {
+      expect(buildDailyZItems([])).toEqual([]);
+    });
+
+    it('keeps the row for money no product explains', () => {
+      const rows = buildDailyZItems(
+        withUnallocatedRemainder([line('Cafe', 3000, 1)], 3500),
+      );
+
+      expect(rows).toEqual([
+        { name: 'Cafe', quantity: 1, amount: '3000', share: 85.71 },
+        {
+          name: '(Sin detalle de productos)',
+          quantity: 0,
+          amount: '500',
+          share: 14.29,
+        },
+      ]);
+    });
+
+    it('caps the list and adds one row with the sum of the rest', () => {
+      const lines = Array.from({ length: DAILY_Z_MAX_ITEMS + 25 }, (_, i) =>
+        line(`P${String(i).padStart(3, '0')}`, 1000 + i, 1),
+      );
+      const rows = buildDailyZItems(lines);
+      const total = lines.reduce((acc, row) => acc + Number(row.amount), 0);
+
+      expect(rows).toHaveLength(DAILY_Z_MAX_ITEMS + 1);
+      expect(rows[0].name).toBe(
+        `P${String(DAILY_Z_MAX_ITEMS + 24).padStart(3, '0')}`,
+      );
+      expect(rows[DAILY_Z_MAX_ITEMS]).toMatchObject({
+        name: DAILY_Z_OTHER_ITEMS_LABEL,
+        quantity: 25,
+      });
+      expect(rows.reduce((acc, row) => acc + Number(row.amount), 0)).toBe(
+        total,
+      );
+    });
   });
 
   describe('withUnallocatedRemainder', () => {
@@ -414,7 +483,7 @@ describe('GetDailyZService', () => {
       dailyZ as never,
     );
 
-    return { service, dailyZ, insights, scopeService };
+    return { service, dailyZ, insights, scopeService, reports };
   }
 
   it('returns the full report for managers', async () => {
@@ -447,6 +516,43 @@ describe('GetDailyZService', () => {
         share: 100,
       },
     ]);
+  });
+
+  it('lists the products of the collected lines with the same allocation as the categories', async () => {
+    const { service, reports } = build(baseScope);
+
+    reports.findCollectedBillLines.mockResolvedValue([
+      {
+        bill_id: 'x',
+        collected: 35700,
+        category_path: ['Cafe'],
+        item_name: 'Latte',
+        station_name: 's',
+        amount: 20000,
+        quantity: 2,
+        cancelled_quantity: 0,
+      },
+      {
+        bill_id: 'x',
+        collected: 35700,
+        category_path: ['Cafe'],
+        item_name: 'Te',
+        station_name: 's',
+        amount: 10000,
+        quantity: 1,
+        cancelled_quantity: 0,
+      },
+    ]);
+
+    const result = await service.execute(authUser, 'b1', '2026-11-17');
+    const items = result.byItem.reduce(
+      (total, row) => total + Number(row.amount),
+      0,
+    );
+
+    expect(items).toBe(Number(result.sales?.total));
+    expect(result.byItem.map((row) => row.name)).toEqual(['Latte', 'Te']);
+    expect(result.byItem[0]).toMatchObject({ quantity: 2, amount: '23800' });
   });
 
   it('defaults a missing date to today in the branch timezone', async () => {
@@ -514,9 +620,16 @@ describe('GetDailyZService', () => {
       to: '2026-11-18',
     });
 
-    await expect(service.execute(authUser, 'b1', '2026-11-18')).rejects.toThrow(
-      'La fecha no puede ser futura.',
-    );
+    const rejection = service.execute(authUser, 'b1', '2026-11-18');
+
+    await expect(rejection).rejects.toThrow('La fecha no puede ser futura.');
+    await expect(rejection).rejects.toMatchObject({
+      response: {
+        code: 'INVALID_DATE',
+        message: 'La fecha no puede ser futura.',
+      },
+      status: 400,
+    });
     jest.useRealTimers();
 
     expect(dailyZ.findCashSales).not.toHaveBeenCalled();
@@ -541,6 +654,7 @@ describe('GetDailyZService', () => {
     const result = await service.execute(authUser, 'b1', undefined);
 
     expect(result.sales).toBeNull();
+    expect(result.byItem).toEqual([]);
     expect(result.cashClosing.rows[0].staffUserId).toBe('s9');
     expect(insights.findMethodBreakdown).not.toHaveBeenCalled();
     expect(dailyZ.findCashSales).toHaveBeenCalledWith(
