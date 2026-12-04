@@ -142,7 +142,7 @@ Eso es intencional por el flujo de negocio:
 `POST /api/v1/branches` sigue siendo autoservicio (lo dispara el propio staff, no `platform_admin`), pero ahora esta acotado:
 
 - se permite si el staff aun no tiene ningun rol por sucursal (primera sucursal), o si ya es `ADMIN` de alguna sucursal del mismo restaurante
-- ademas, se valida que `branches.count() < restaurant.branchQuota` — si el restaurante ya alcanzo su cupo, responde 403 con un mensaje claro pidiendo contactar a Sazono para aumentarlo
+- ademas, se valida que `branches.count() < restaurant.branchQuota` — si el restaurante ya alcanzo su cupo, responde 403 con el codigo `BRANCH_QUOTA_REACHED` y un mensaje claro pidiendo contactar a Sazono para aumentarlo
 - no hay flujo de solicitud de aumento automatizado en el MVP: el aumento de cupo es una accion manual de `platform_admin` via `PATCH /restaurants/:id`
 - `PATCH /restaurants/:id` rechaza con 400 `BRANCH_QUOTA_BELOW_COUNT` (trae `branchCount`) un `branchQuota` menor que la cantidad de sucursales existentes (activas e inactivas, las mismas que cuenta `POST /branches`); la comprobacion corre bajo el mismo candado de la fila del restaurante que usa la creacion de sucursales
 

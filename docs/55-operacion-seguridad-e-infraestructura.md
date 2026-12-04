@@ -15,7 +15,7 @@ El mensaje nombra las variables, nunca imprime sus valores, y junta los problema
 Validaciones que cortan el arranque en cualquier entorno:
 
 - `NODE_ENV`, si se define, debe ser `development`, `test` o `production`; otro valor (por ejemplo `staging`) no arranca.
-- `PROXY_SHARED_SECRET` y `PRINTING_PAIRING_SECRET` son opcionales, pero si la variable existe debe tener al menos 32 caracteres. Una línea vacía (`PROXY_SHARED_SECRET=`) cuenta como definida y falla con `minLength`: para dejarlas apagadas hay que quitar o comentar la línea. El `.env.example` trae las dos en blanco (`PROXY_SHARED_SECRET=` y `PRINTING_PAIRING_SECRET=`), de modo que copiado sin cambios no pasa la validación hasta comentarlas.
+- Las variables opcionales con una línea vacía o solo con espacios (`PROXY_SHARED_SECRET=`, `PRINTING_PAIRING_SECRET=`, `MERCADOPAGO_ENVIRONMENT=`...) se tratan como no definidas: `validateEnvironment` descarta todo valor en blanco antes de validar, de modo que el `.env.example` copiado sin cambios, o una variable de Render dejada vacía, arranca igual que si faltara. Un valor no vacío sí se valida (`PROXY_SHARED_SECRET` y `PRINTING_PAIRING_SECRET`, si existen, necesitan al menos 32 caracteres) y los chequeos de producción siguen intactos.
 - `MERCADOPAGO_ENABLED=true` exige `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET`, `MERCADOPAGO_OAUTH_REDIRECT_URI`, `MERCADOPAGO_WEBHOOK_URL`, `MERCADOPAGO_WEBHOOK_SECRET`, `PAYMENTS_OAUTH_UI_RETURN_URL` y `PAYMENTS_ENCRYPTION_KEY`, que debe decodificar a 32 bytes en base64 (`openssl rand -base64 32`).
 - `TRANSBANK_ENABLED=true` exige `TRANSBANK_MALL_COMMERCE_CODE`, `TRANSBANK_API_KEY` y `TRANSBANK_RETURN_URL`.
 - Un número o un booleano que no se puede interpretar (`PORT=abc`) no corta el arranque: toma el valor por defecto de la variable. Los booleanos aceptan `true`, `1`, `yes`, `on`, `false`, `0`, `no` y `off`, sin distinguir mayúsculas.
@@ -45,7 +45,7 @@ El navegador nunca llama al backend directo: todo pasa por `/api/backend` de saz
 
 1. Definir el mismo valor aleatorio de al menos 32 caracteres en el backend (`PROXY_SHARED_SECRET`) y en la UI (`BACKEND_PROXY_SECRET`). Si `PROXY_SHARED_SECRET` existe con menos de 32 caracteres, el backend no arranca.
 2. La UI agrega `X-Sazono-Client-Ip` y `X-Sazono-Proxy-Secret` solo cuando conoce la IP y tiene el secreto.
-3. El backend reemplaza `req.ip` únicamente si el secreto coincide (comparación en tiempo constante) y la IP es válida; el header del secreto se elimina de la petición y se redacta en los logs. Sin `PROXY_SHARED_SECRET` (variable ausente: una línea vacía hace fallar el arranque) el mecanismo está apagado y se usa la IP del socket. Al arrancar con el mecanismo activo se registra `Forwarded client IP enabled`.
+3. El backend reemplaza `req.ip` únicamente si el secreto coincide (comparación en tiempo constante) y la IP es válida; el header del secreto se elimina de la petición y se redacta en los logs. Sin `PROXY_SHARED_SECRET` (variable ausente o en blanco) el mecanismo está apagado y se usa la IP del socket. Al arrancar con el mecanismo activo se registra `Forwarded client IP enabled`.
 
 `TRUST_PROXY_HOPS` sigue disponible pero no se recomienda para una URL de backend pública (cualquiera podría enviar su propio `X-Forwarded-For`).
 

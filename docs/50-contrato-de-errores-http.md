@@ -46,6 +46,7 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `LEAD_NOT_FOUND`                | 404    | `PATCH /leads/:leadId`                                                                                                                                                                  |                     |
 | `CASH_OUT_EXCEEDS_DRAWER`       | 409    | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado                                                                                                                        | `available` (pesos) |
 | `CASH_SESSION_ROLE_CANNOT_OPEN` | 409    | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja                                                                                                       |                     |
+| `BRANCH_QUOTA_REACHED`          | 403    | `POST /branches` cuando el restaurante ya usa todo su cupo de sucursales (el aumento lo hace la plataforma con `PATCH /restaurants/:id`), doc 05                                       |                     |
 | `BRANCH_QUOTA_BELOW_COUNT`      | 400    | `PATCH /restaurants/:id` con un `branchQuota` menor que las sucursales existentes (activas e inactivas), doc 05                                                                        | `branchCount`       |
 | `TIP_CONFIG_UNAVAILABLE`        | 503    | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina                                                                                   |                     |
 | `ORDER_IDEMPOTENCY_KEY_INVALID` | 400    | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]` (doc 11)                                                    |                     |
@@ -60,7 +61,7 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 
 ## Pendiente
 
-Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID`, `PIN_LOCKED`; faltan `attemptsRemaining` y `retryAfterSeconds` en el PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
+Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID`, `PIN_LOCKED` con `retryAfterSeconds` y la cabecera `Retry-After`; falta `attemptsRemaining` en el PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
 
 ## Textos que el backend escribe fuera de los errores
 
