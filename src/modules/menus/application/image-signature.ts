@@ -1,6 +1,7 @@
 export const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 export const IMAGE_TOO_LARGE_MESSAGE = 'La imagen no puede superar los 5MB.';
 export const IMAGE_TYPE_MESSAGE = 'Solo se aceptan imágenes JPEG, PNG o WEBP.';
+export const IMAGE_TYPE_UNSUPPORTED_CODE = 'IMAGE_TYPE_UNSUPPORTED';
 
 export type DetectedImageType = 'image/jpeg' | 'image/png' | 'image/webp';
 

@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -13,6 +13,7 @@ import {
   detectImageType,
   IMAGE_TOO_LARGE_MESSAGE,
   IMAGE_TYPE_MESSAGE,
+  IMAGE_TYPE_UNSUPPORTED_CODE,
   MAX_IMAGE_FILE_SIZE_BYTES,
 } from './image-signature';
 import { mapMenuItemModifierGroups } from './menu-mapper';
@@ -21,8 +22,10 @@ import {
   MENU_MEDIA_CACHE_CONTROL,
   buildMediaStoragePath,
   removeUnsharedMenuItemMedia,
+  storagePathFromPublicUrl,
 } from './menu-media-storage';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { processMenuImage } from './process-menu-image';
 import type { MenuItemResponseDto } from '../presentation/http/dto/menus.dto';
 
 type UploadedFile = {
@@ -52,10 +55,11 @@ export class UploadMenuItemImageService {
       throw new BadRequestException(IMAGE_TOO_LARGE_MESSAGE);
     }
 
-    const contentType = detectImageType(file.buffer);
-
-    if (!contentType) {
-      throw new BadRequestException(IMAGE_TYPE_MESSAGE);
+    if (!detectImageType(file.buffer)) {
+      throw new BadRequestException({
+        code: IMAGE_TYPE_UNSUPPORTED_CODE,
+        message: IMAGE_TYPE_MESSAGE,
+      });
     }
 
     const item = await this.prisma.menuItem.findUnique({
@@ -95,16 +99,18 @@ export class UploadMenuItemImageService {
       );
     }
 
-    const storagePath = buildMediaStoragePath('menu-items', menuItemId, {
-      buffer: file.buffer,
-      mimetype: contentType,
-    });
+    const processed = await processMenuImage(file.buffer);
+    const storagePath = buildMediaStoragePath(
+      'menu-items',
+      menuItemId,
+      processed,
+    );
 
     const { error: uploadError } =
       await this.supabaseService.adminClient.storage
         .from(MENU_MEDIA_BUCKET)
-        .upload(storagePath, file.buffer, {
-          contentType,
+        .upload(storagePath, processed.buffer, {
+          contentType: processed.mimetype,
           cacheControl: MENU_MEDIA_CACHE_CONTROL,
           upsert: true,
         });
@@ -141,7 +147,7 @@ export class UploadMenuItemImageService {
       menuItemId,
       item.media
         .map((row) => row.url)
-        .filter((url) => url !== publicUrlData.publicUrl),
+        .filter((url) => storagePathFromPublicUrl(url) !== storagePath),
     );
 
     const updated = await this.prisma.menuItem.findUniqueOrThrow({

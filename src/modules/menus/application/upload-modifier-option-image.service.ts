@@ -12,9 +12,11 @@ import {
   detectImageType,
   IMAGE_TOO_LARGE_MESSAGE,
   IMAGE_TYPE_MESSAGE,
+  IMAGE_TYPE_UNSUPPORTED_CODE,
   MAX_IMAGE_FILE_SIZE_BYTES,
 } from './image-signature';
 import { mapModifierOption } from './menu-mapper';
+import { processMenuImage } from './process-menu-image';
 import {
   MENU_MEDIA_BUCKET,
   MENU_MEDIA_CACHE_CONTROL,
@@ -50,10 +52,11 @@ export class UploadModifierOptionImageService {
       throw new BadRequestException(IMAGE_TOO_LARGE_MESSAGE);
     }
 
-    const contentType = detectImageType(file.buffer);
-
-    if (!contentType) {
-      throw new BadRequestException(IMAGE_TYPE_MESSAGE);
+    if (!detectImageType(file.buffer)) {
+      throw new BadRequestException({
+        code: IMAGE_TYPE_UNSUPPORTED_CODE,
+        message: IMAGE_TYPE_MESSAGE,
+      });
     }
 
     const option = await this.prisma.modifierOption.findUnique({
@@ -74,17 +77,18 @@ export class UploadModifierOptionImageService {
       [Role.ADMIN],
     );
 
+    const processed = await processMenuImage(file.buffer);
     const storagePath = buildMediaStoragePath(
       'modifier-options',
       modifierOptionId,
-      { buffer: file.buffer, mimetype: contentType },
+      processed,
     );
 
     const { error: uploadError } =
       await this.supabaseService.adminClient.storage
         .from(MENU_MEDIA_BUCKET)
-        .upload(storagePath, file.buffer, {
-          contentType,
+        .upload(storagePath, processed.buffer, {
+          contentType: processed.mimetype,
           cacheControl: MENU_MEDIA_CACHE_CONTROL,
           upsert: true,
         });
