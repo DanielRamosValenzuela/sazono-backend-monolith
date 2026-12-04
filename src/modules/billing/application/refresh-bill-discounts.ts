@@ -18,7 +18,11 @@ export type RefreshPreloaded = {
 export async function refreshBillDiscounts(
   tx: Prisma.TransactionClient,
   billId: string,
-  options: { resetWhenEmpty?: boolean; preloaded?: RefreshPreloaded } = {},
+  options: {
+    resetWhenEmpty?: boolean;
+    preloaded?: RefreshPreloaded;
+    batchItemUpdates?: boolean;
+  } = {},
 ): Promise<Prisma.Decimal> {
   const active =
     options.preloaded?.active ??
@@ -115,13 +119,36 @@ export async function refreshBillDiscounts(
     }
   }
 
-  for (const item of items) {
+  const changedItems = items.flatMap((item) => {
     const allocation = computed.lineAllocation.get(item.id) ?? ZERO;
 
-    if (!allocation.eq(item.discountAmount)) {
+    return allocation.eq(item.discountAmount)
+      ? []
+      : [{ id: item.id, allocation }];
+  });
+
+  if (options.batchItemUpdates && changedItems.length > 0) {
+    await tx.$executeRaw(
+      Prisma.sql`
+        UPDATE bill_items AS bi
+        SET discount_amount = v.amount,
+            updated_at = now()
+        FROM (
+          VALUES ${Prisma.join(
+            changedItems.map(
+              (item) =>
+                Prisma.sql`(${item.id}::uuid, ${item.allocation.toString()}::numeric)`,
+            ),
+          )}
+        ) AS v(id, amount)
+        WHERE bi.id = v.id
+      `,
+    );
+  } else {
+    for (const item of changedItems) {
       await tx.billItem.update({
         where: { id: item.id },
-        data: { discountAmount: allocation },
+        data: { discountAmount: item.allocation },
       });
     }
   }
