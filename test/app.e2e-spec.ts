@@ -56,6 +56,29 @@ describe('HTTP integration (sin base de datos real)', () => {
       });
     });
 
+    it('GET /api/v1/app-config/staff-app es publico y no bloquea por defecto', async () => {
+      const expected = {
+        minVersionCode: 0,
+        latestVersionName: null,
+        downloadUrl: null,
+      };
+
+      const anonymous = await request(server)
+        .get('/api/v1/app-config/staff-app')
+        .expect(200);
+      const badToken = await request(server)
+        .get('/api/v1/app-config/staff-app')
+        .set('Authorization', 'Bearer basura')
+        .expect(200);
+      const withQuery = await request(server)
+        .get('/api/v1/app-config/staff-app?minVersionCode=9')
+        .expect(200);
+
+      expect(anonymous.body).toEqual(expected);
+      expect(badToken.body).toEqual(expected);
+      expect(withQuery.body).toEqual(expected);
+    });
+
     it('una ruta inexistente responde 404', async () => {
       await request(server).get('/api/v1/no-existe').expect(404);
     });

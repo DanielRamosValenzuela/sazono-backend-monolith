@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsUrl,
   Max,
+  MaxLength,
   IsString,
   Min,
   MinLength,
@@ -502,6 +503,25 @@ class EnvironmentVariables {
   @Min(1)
   @Max(720)
   KITCHEN_STALE_TICKET_HOURS = 12;
+
+  @Transform(({ value }) => toNumber(value, 0))
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  STAFF_APP_MIN_VERSION_CODE = 0;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  STAFF_APP_LATEST_VERSION_NAME?: string;
+
+  @IsOptional()
+  @IsUrl({
+    require_protocol: true,
+    require_tld: false,
+    protocols: ['https'],
+  })
+  STAFF_APP_DOWNLOAD_URL?: string;
 }
 
 const MERCADOPAGO_REQUIRED_VARIABLE_NAMES: Array<keyof EnvironmentVariables> = [

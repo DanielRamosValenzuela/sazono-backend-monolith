@@ -79,6 +79,18 @@ Un filtro global (`AllExceptionsFilter`) normaliza toda respuesta de error a:
 - `GET /api/v1/health/ready`: readiness; ejecuta `SELECT 1` con un máximo de 2 s y, si falla, responde 503 con `status: "down"` y `code: DATABASE_UNAVAILABLE` (más `statusCode`, `error`, `message` y `requestId` del contrato de errores). Úsalo para el monitor de uptime y alertas, no para reiniciar la instancia (un bache de la base no debe reiniciar el servicio).
 - `GET /` conserva su respuesta anterior.
 
+## Versión mínima de la app Android
+
+`GET /api/v1/app-config/staff-app` es público (sin token; una cabecera `Authorization` se ignora), no consulta la base de datos, no lleva `Cache-Control` y tiene su propio límite de 60 peticiones por minuto por cliente. Responde `{ minVersionCode, latestVersionName, downloadUrl }` a partir de tres variables de entorno:
+
+- `STAFF_APP_MIN_VERSION_CODE`: entero entre 0 y 1000000. Por defecto `0` = nunca bloquear. Un valor negativo, decimal o mayor a 1000000 hace fallar el arranque; uno no numérico se toma como 0.
+- `STAFF_APP_LATEST_VERSION_NAME`: texto de hasta 20 caracteres, solo informativo.
+- `STAFF_APP_DOWNLOAD_URL`: URL `https` obligatoria si se define. Puede ser un enlace de Play Store (`https://play.google.com/store/apps/details?id=com.sazono.staff`) o un archivo externo; la UI solo pinta el botón si el host es distinto del de la UI.
+
+La versión mínima la aplica solo la UI dentro de la app Android (pantalla Actualiza la app); la web nunca consulta el endpoint y el backend no rechaza peticiones por versión. Cualquier error del endpoint (404 de un backend antiguo, 429, 5xx, red) significa no bloquear.
+
+Orden de despliegue: instalar la versión nueva en TODAS las tabletas antes de subir el mínimo. Para destrabar, poner `STAFF_APP_MIN_VERSION_CODE=0` y redesplegar (cambiar el valor requiere reiniciar). La impresión sigue funcionando mientras se muestra Actualiza la app, porque el cliente de impresión corre fuera del AdminShell. En producción conviene tener `PROXY_SHARED_SECRET` configurado para que el límite sea por cliente y no por la IP del proxy.
+
 ## Jobs en proceso e instancias
 
 Los jobs corren con `setInterval` (`SchedulerRegistry` de `@nestjs/schedule`) dentro de cada instancia, sin bloqueo entre instancias. Cada uno tiene su bandera `*_ENABLED` (por defecto `true`):
