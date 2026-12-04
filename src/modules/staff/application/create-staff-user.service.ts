@@ -215,13 +215,7 @@ export class CreateStaffUserService {
       return this.toResponse(createdStaffUser, normalizedEmail);
     } catch (error) {
       if (createdAuthUserId) {
-        try {
-          await this.authProvider.deleteUser(createdAuthUserId);
-        } catch (cause) {
-          this.logger.error(
-            `No se pudo revertir la identidad ${createdAuthUserId}: ${String(cause)}`,
-          );
-        }
+        await this.rollbackCreatedIdentity(createdAuthUserId);
       }
 
       if (
@@ -268,7 +262,38 @@ export class CreateStaffUserService {
         );
       }
 
+      if (await this.identityExists(email)) {
+        throw new ConflictException(IDENTITY_ALREADY_STAFF_MESSAGE);
+      }
+
       throw error;
+    }
+  }
+
+  private async rollbackCreatedIdentity(authUserId: string): Promise<void> {
+    try {
+      const linkedProfile = await this.prisma.staffUser.findFirst({
+        where: { authUserId },
+        select: { id: true },
+      });
+
+      if (linkedProfile) {
+        return;
+      }
+
+      await this.authProvider.deleteUser(authUserId);
+    } catch (cause) {
+      this.logger.error(
+        `No se pudo revertir la identidad ${authUserId}: ${String(cause)}`,
+      );
+    }
+  }
+
+  private async identityExists(email: string): Promise<boolean> {
+    try {
+      return (await this.authProvider.findUserByEmail(email)) !== null;
+    } catch {
+      return false;
     }
   }
 
