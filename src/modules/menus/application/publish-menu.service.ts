@@ -14,6 +14,7 @@ import {
   type MenuPublishCheck,
 } from './menu-publish-check';
 import { collectModifierWarnings, mapMenuDetail } from './menu-mapper';
+import { diffMenuPrices } from './menu-publish-diff';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PublishMenuResponseDto } from '../presentation/http/dto/menus.dto';
@@ -62,6 +63,38 @@ export class PublishMenuService {
       .$transaction(async (tx) => {
         await acquireMenuLock(tx, `menu-publish:${menu.branchId}`);
 
+        const previousItems = await tx.menuItem.findMany({
+          where: {
+            menuCategory: {
+              menu: {
+                branchId: menu.branchId,
+                status: MenuStatus.PUBLISHED,
+                id: { not: menu.id },
+              },
+            },
+          },
+          select: {
+            name: true,
+            price: true,
+            menuCategory: { select: { name: true } },
+          },
+          relationLoadStrategy: 'join',
+        });
+        const diff = diffMenuPrices(
+          previousItems.map((previous) => ({
+            categoryName: previous.menuCategory.name,
+            name: previous.name,
+            price: previous.price,
+          })),
+          menu.categories.flatMap((category) =>
+            category.items.map((next) => ({
+              categoryName: category.name,
+              name: next.name,
+              price: next.price,
+            })),
+          ),
+        );
+
         await tx.menu.updateMany({
           where: {
             branchId: menu.branchId,
@@ -108,7 +141,11 @@ export class PublishMenuService {
           entityType: 'Menu',
           entityId: menu.id,
           before: { status: menu.status, name: menu.name },
-          after: { status: MenuStatus.PUBLISHED, version: menu.version },
+          after: {
+            status: MenuStatus.PUBLISHED,
+            version: menu.version,
+            ...diff,
+          },
         });
       })
       .catch((error: unknown) => {

@@ -41,6 +41,8 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `DELETE /api/v1/menus/modifier-groups/:modifierGroupId?detach=true|false` — elimina un grupo de modificadores con sus opciones (204)
 - `DELETE /api/v1/menus/modifier-options/:modifierOptionId` — elimina una opción de modificador con sus sub-grupos (204)
 
+`PATCH /menus/modifier-options/:modifierOptionId` (solo `ADMIN`) cambia `name`, `priceDelta`, `isAvailable` y `sortOrder` también en una carta publicada, porque las opciones son compartidas. Solo escribe lo que cambió de verdad (`priceDelta` se compara como decimal, así `1000` y `1000.00` son iguales): si no cambia nada responde con la opción sin abrir transacción, sin auditoría ni invalidar caché. Si cambia algo, el `update` y la fila de auditoría `MODIFIER_OPTION_UPDATED` (`entityType` `MODIFIER_OPTION`, `before`/`after` solo con las claves que cambiaron y el precio como texto) van en una sola transacción, y después de confirmarla se invalida una vez el caché del menú QR de la sucursal (30 s) para que el comensal vea el precio nuevo al instante, porque el pedido toma `priceDelta` de la base de datos. `PATCH .../availability` conserva su acción `MODIFIER_OPTION_AVAILABILITY_CHANGED`.
+
 Los cinco `DELETE` y el detalle de sus conflictos están en "Eliminación de cartas, categorías, items, grupos y opciones".
 
 ## Modificadores de producto
@@ -101,6 +103,7 @@ Los parámetros `cascade` y `detach` aceptan `true` o `false` (`DeleteMenuCatego
 - Dos borradores de la misma sucursal publicados a la vez se serializan por el candado: ambos responden 201 y queda exactamente una carta `PUBLISHED` (la última archiva a la primera).
 - Dos publicaciones simultáneas del mismo borrador: una responde 201 y la otra 409 `MENU_PUBLISH_CONFLICT` (también cuando el `updateMany` no cambia ninguna fila o la base responde `P2002` por el índice parcial único `menus_one_published_per_branch`).
 - Publicar de nuevo una carta que ya está `PUBLISHED` responde 409 sin cambiar nada (ni estados, ni `defaultMenuId`, ni auditoría).
+- La fila `MENU_PUBLISHED` guarda además en `after` el detalle de precios frente a la carta publicada anterior de la sucursal: `priceChangesCount` (total), `priceChanges` (hasta 30, `{ name: "Categoría / Item", from, to }` con los precios como texto y ordenados por nombre), `itemsAdded` e `itemsRemoved`. Los items se comparan por categoría e item (nombres sin mayúsculas ni espacios sobrantes), así que renombrar un item o una categoría cuenta como uno quitado y otro agregado; sin carta anterior todos cuentan como agregados. La carta nueva sale del borrador ya cargado y la anterior se lee con una sola consulta dentro de la transacción, después de tomar el candado y antes de archivarla (items solo se editan en `DRAFT`, por eso publicar es cuando el precio cambia de verdad).
 - Pruebas: `application/publish-menu.concurrency.spec.ts` (base de datos simulada que serializa los escritores, con y sin candado).
 
 ## Reglas activas

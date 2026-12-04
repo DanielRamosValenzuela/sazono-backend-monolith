@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../auth/guards/profile-type.guard';
@@ -12,7 +13,7 @@ import { UpdateRestaurantService } from './application/update-restaurant.service
 import { RestaurantsController } from './presentation/http/restaurants.controller';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AuditModule],
   controllers: [RestaurantsController],
   providers: [
     BootstrapRestaurantService,

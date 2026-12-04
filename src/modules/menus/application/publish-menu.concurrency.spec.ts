@@ -161,6 +161,13 @@ class FakeDatabase {
 
         return 1;
       },
+      menuItem: {
+        findMany: async () => {
+          await tick();
+
+          return [];
+        },
+      },
       menu: {
         updateMany: async ({
           where,

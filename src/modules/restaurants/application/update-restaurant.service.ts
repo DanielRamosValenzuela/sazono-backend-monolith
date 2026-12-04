@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { normalizeRut } from '../../billing/domain/chilean-rut';
@@ -13,16 +14,41 @@ import type { UpdateRestaurantDto } from '../presentation/http/dto/update-restau
 
 export const BRANCH_QUOTA_BELOW_COUNT_CODE = 'BRANCH_QUOTA_BELOW_COUNT';
 
+const AUDITED_SELECT = {
+  name: true,
+  legalName: true,
+  taxId: true,
+  businessActivity: true,
+  legalAddress: true,
+  legalCommune: true,
+  legalCity: true,
+  economicActivityCode: true,
+  slug: true,
+  branchQuota: true,
+  defaultLanguage: true,
+  timezone: true,
+  currency: true,
+  status: true,
+} satisfies Prisma.RestaurantSelect;
+
+const AUDITED_FIELDS = Object.keys(AUDITED_SELECT) as Array<
+  keyof typeof AUDITED_SELECT
+>;
+
+type AuditScalar = string | number | null;
+
 @Injectable()
 export class UpdateRestaurantService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchTimezone: BranchTimezoneService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
     restaurantId: string,
     dto: UpdateRestaurantDto,
+    actorPlatformAdminId: string,
   ): Promise<RestaurantSummaryResponseDto> {
     const data: Prisma.RestaurantUpdateInput = {};
 
@@ -96,35 +122,56 @@ export class UpdateRestaurantService {
       );
     }
 
-    const restaurant = await this.prisma.restaurant.findUnique({
-      where: {
-        id: restaurantId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!restaurant) {
-      throw new NotFoundException('El restaurante no existe.');
-    }
-
     const { branchQuota } = dto;
     let updatedRestaurant;
 
     try {
-      updatedRestaurant =
-        branchQuota === undefined
-          ? await this.persist(this.prisma, restaurantId, data)
-          : await this.prisma.$transaction(async (tx) => {
-              await this.assertQuotaCoversBranches(
-                tx,
-                restaurantId,
-                branchQuota,
-              );
+      updatedRestaurant = await this.prisma.$transaction(async (tx) => {
+        if (branchQuota !== undefined) {
+          await this.assertQuotaCoversBranches(tx, restaurantId, branchQuota);
+        }
 
-              return this.persist(tx, restaurantId, data);
-            });
+        const existing = await tx.restaurant.findUnique({
+          where: {
+            id: restaurantId,
+          },
+          select: AUDITED_SELECT,
+        });
+
+        if (!existing) {
+          throw new NotFoundException('El restaurante no existe.');
+        }
+
+        const updated = await this.persist(tx, restaurantId, data);
+        const before: Record<string, AuditScalar> = {};
+        const after: Record<string, AuditScalar> = {};
+
+        for (const field of AUDITED_FIELDS) {
+          const next = data[field] as AuditScalar | undefined;
+
+          if (next !== undefined && next !== existing[field]) {
+            before[field] = existing[field];
+            after[field] = next;
+          }
+        }
+
+        if (Object.keys(after).length > 0) {
+          await this.auditService.record(tx, {
+            restaurantId,
+            branchId: null,
+            actorStaffUserId: null,
+            actorPlatformAdminId,
+            actorRole: null,
+            action: 'RESTAURANT_UPDATED',
+            entityType: 'Restaurant',
+            entityId: restaurantId,
+            before,
+            after,
+          });
+        }
+
+        return updated;
+      });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
