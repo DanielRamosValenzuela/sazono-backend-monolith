@@ -21,6 +21,7 @@ import {
 import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
+import { billNotPayableException } from './bill-not-payable';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import {
   ChargePaymentService,
@@ -101,7 +102,7 @@ export class PayBillSplitParticipantService {
       bill.status !== BillStatus.OPEN &&
       bill.status !== BillStatus.PARTIALLY_PAID
     ) {
-      throw new ConflictException(
+      throw billNotPayableException(
         'La cuenta asociada al split ya no admite pagos.',
       );
     }

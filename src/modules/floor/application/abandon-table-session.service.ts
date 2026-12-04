@@ -7,6 +7,7 @@
 } from '@nestjs/common';
 import {
   BillStatus,
+  PaymentAttemptStatus,
   Role,
   TableSessionStatus,
   TableStatus,
@@ -26,6 +27,7 @@ import type {
   TableSessionResponseDto,
 } from '../presentation/http/dto/floor.dto';
 import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
+import { PAYMENT_DUPLICATE_WINDOW_MS } from '../../payments/application/reserve-payment-attempt';
 import {
   findLiveSessionOrders,
   settleLiveSessionOrders,
@@ -104,6 +106,25 @@ export class AbandonTableSessionService {
 
         if (bill) {
           assertNoActiveCharge(bill);
+
+          const pendingAttempt = await tx.paymentAttempt.findFirst({
+            where: {
+              billId: bill.id,
+              status: PaymentAttemptStatus.PENDING,
+              createdAt: {
+                gte: new Date(Date.now() - PAYMENT_DUPLICATE_WINDOW_MS),
+              },
+            },
+            select: { id: true },
+          });
+
+          if (pendingAttempt) {
+            throw new ConflictException({
+              message:
+                'Hay un pago en curso sobre esta cuenta. Espera unos segundos e inténtalo de nuevo.',
+              code: 'PAYMENT_IN_PROGRESS',
+            });
+          }
         }
 
         const current = await tx.tableSession.findUniqueOrThrow({

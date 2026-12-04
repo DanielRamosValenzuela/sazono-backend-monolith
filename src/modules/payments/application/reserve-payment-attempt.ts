@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
+import { billNotPayableException } from './bill-not-payable';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 import {
   assertNoActiveCharge,
@@ -105,9 +106,7 @@ async function lockOnly(
 
 export function assertBillAcceptsPayments(bill: BillBalance): void {
   if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
-    throw new ConflictException(
-      'La cuenta indicada no admite pagos en su estado actual.',
-    );
+    throw billNotPayableException();
   }
 }
 

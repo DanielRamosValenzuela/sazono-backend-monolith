@@ -21,6 +21,7 @@ import { assertNever } from '../domain/assert-never';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
+import { billNotPayableException } from './bill-not-payable';
 import { FailPaymentService } from './fail-payment.service';
 import {
   PAYMENT_GATEWAY_RESOLVER,
@@ -223,7 +224,7 @@ export class StartRedirectPaymentService {
       bill.status !== BillStatus.OPEN &&
       bill.status !== BillStatus.PARTIALLY_PAID
     ) {
-      throw new ConflictException(
+      throw billNotPayableException(
         'La cuenta asociada al split ya no admite pagos.',
       );
     }
@@ -291,9 +292,7 @@ export class StartRedirectPaymentService {
     dto: StartRedirectBillPaymentDto,
   ): Promise<RedirectPaymentResponseDto> {
     if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
-      throw new ConflictException(
-        'La cuenta indicada no admite pagos en su estado actual.',
-      );
+      throw billNotPayableException();
     }
 
     const amount = new Prisma.Decimal(dto.amount);

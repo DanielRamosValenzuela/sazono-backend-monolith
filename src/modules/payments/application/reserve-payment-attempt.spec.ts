@@ -173,6 +173,28 @@ describe('reservePaymentAttempt', () => {
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
+    it.each([BillStatus.ABANDONED, BillStatus.VOID])(
+      'rejects a %s bill with BILL_NOT_PAYABLE and the same message as before',
+      async (status) => {
+        billFindUniqueMock.mockResolvedValue({
+          status,
+          remainingAmount: d(5000),
+        });
+
+        await expect(
+          reservePaymentAttempt(prisma, { ...base, principalAmount: d(5000) }),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: {
+            code: 'BILL_NOT_PAYABLE',
+            message: 'La cuenta indicada no admite pagos en su estado actual.',
+          },
+        });
+
+        expect(attemptCreateMock).not.toHaveBeenCalled();
+      },
+    );
+
     it('locks and reads the balance in a single statement, without a separate lock', async () => {
       await reservePaymentAttempt(prisma, {
         ...base,

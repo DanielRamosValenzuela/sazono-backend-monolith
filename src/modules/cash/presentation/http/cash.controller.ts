@@ -27,6 +27,7 @@ import {
   type CashRequestMeta,
 } from '../../application/cash-sessions.service';
 import {
+  CashClosePreviewDto,
   CloseCashSessionDto,
   CreateCashAdjustmentDto,
   CreateCashMovementDto,
@@ -113,6 +114,19 @@ export class CashController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.sessions.detail(authUser, branchId, id);
+  }
+
+  @Get('cash-sessions/:id/close-preview')
+  @ApiOperation({
+    summary:
+      'Vista previa informativa del cierre: cuentas abiertas de la sucursal y cuentas parciales con pagos de esta caja. No bloquea el cierre.',
+  })
+  closePreview(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CashClosePreviewDto> {
+    return this.sessions.closePreview(authUser, branchId, id);
   }
 
   @Post('cash-sessions/:id/close')

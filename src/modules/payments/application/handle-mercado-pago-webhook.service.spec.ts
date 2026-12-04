@@ -430,6 +430,84 @@ describe('HandleMercadoPagoWebhookService', () => {
     });
   });
 
+  it('registers a captured payment on an abandoned bill larger than its balance, keeping it abandoned and auditing it', async () => {
+    paymentWebhookEventFindUniqueMock.mockResolvedValue(null);
+    paymentAttemptFindFirstMock.mockResolvedValue(pendingAttempt);
+    billFindUniqueMock.mockResolvedValue(billWithBranch);
+    getPaymentMock.mockResolvedValue({
+      providerReference: '999999999',
+      outcome: 'APPROVED',
+      rawStatus: 'approved',
+    });
+
+    const txPaymentCreateMock = jest.fn().mockResolvedValue({
+      id: 'payment-1',
+      billId: 'bill-1',
+      amount: new Prisma.Decimal(11800),
+      currency: 'CLP',
+      provider: 'MERCADO_PAGO',
+      providerReference: '999999999',
+      status: 'PAID',
+      paidAt: new Date('2026-07-27T12:00:00.000Z'),
+    });
+    const txBillUpdateMock = jest.fn().mockResolvedValue({
+      branchId: 'branch-1',
+      branch: { restaurantId: 'restaurant-1' },
+    });
+    const txAuditCreateMock = jest.fn().mockResolvedValue({});
+    const txExecuteRawMock = jest.fn().mockResolvedValue(0);
+
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          paymentAttempt: {
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          },
+          payment: { create: txPaymentCreateMock },
+          bill: {
+            findUniqueOrThrow: jest.fn().mockResolvedValue({
+              id: 'bill-1',
+              tableSessionId: 'session-1',
+              status: 'ABANDONED',
+              subtotalAmount: new Prisma.Decimal(4000),
+              discountAmount: new Prisma.Decimal(0),
+              tipAmount: new Prisma.Decimal(0),
+              taxAmount: new Prisma.Decimal(0),
+              totalAmount: new Prisma.Decimal(4000),
+              remainingAmount: new Prisma.Decimal(4000),
+            }),
+            update: txBillUpdateMock,
+          },
+          auditLog: { create: txAuditCreateMock },
+          tableSession: { updateMany: jest.fn() },
+          $executeRaw: txExecuteRawMock,
+        }),
+    );
+
+    const result = await service.execute({
+      body: { id: 558, type: 'payment', data: { id: '999999999' } },
+      dataId: '999999999',
+    });
+
+    expect(result).toEqual({ status: 'PROCESSED' });
+    expect(txPaymentCreateMock).toHaveBeenCalledTimes(1);
+    const data = (
+      txBillUpdateMock.mock.calls[0] as [{ data: Record<string, unknown> }]
+    )[0].data;
+    expect(data).not.toHaveProperty('status');
+    expect(data.remainingAmount).toEqual(new Prisma.Decimal(0));
+    expect(txExecuteRawMock).not.toHaveBeenCalled();
+    expect(txAuditCreateMock).toHaveBeenCalledTimes(1);
+    expect(txAuditCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'PAYMENT_ON_RESOLVED_BILL',
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        entityId: 'bill-1',
+      }),
+    });
+  });
+
   it('treats type order like payment: correlates by the ORD id and reconsults the gateway', async () => {
     paymentWebhookEventFindUniqueMock.mockResolvedValue(null);
     paymentAttemptFindFirstMock.mockResolvedValue({

@@ -465,7 +465,14 @@ export class HandleMercadoPagoWebhookService {
         gatewayMeta: snapshot.gatewayMeta,
       });
 
-      await applyPaymentToBill(tx, billId, amount, NO_REAL_CHARGE_TIP_DELTA);
+      await applyPaymentToBill(
+        tx,
+        billId,
+        amount,
+        NO_REAL_CHARGE_TIP_DELTA,
+        undefined,
+        { allowResolvedBill: true },
+      );
     });
 
     this.logger.warn(

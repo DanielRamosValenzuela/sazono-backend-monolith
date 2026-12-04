@@ -835,3 +835,135 @@ describe('CashSessionsService computeFigures', () => {
     expect(figures.expectedCash.toString()).toBe('59000');
   });
 });
+
+describe('CashSessionsService closePreview', () => {
+  function buildPreview(
+    roles: Role[],
+    session: Record<string, unknown> | null,
+  ) {
+    const built = build(roles);
+    const findFirst = jest.fn().mockResolvedValue(session);
+    (built.prisma.cashSession as Record<string, unknown>).findFirst = findFirst;
+    built.prisma.bill.count.mockResolvedValueOnce(4).mockResolvedValueOnce(1);
+
+    return { ...built, findFirst };
+  }
+
+  const own = { id: 'cs1', status: 'OPEN', cashierStaffUserId: 's1' };
+  const other = { id: 'cs1', status: 'OPEN', cashierStaffUserId: 's2' };
+
+  it('returns both counts for the owner without a transaction or audit', async () => {
+    const { service, prisma, audit, findFirst } = buildPreview(
+      [Role.CASHIER],
+      own,
+    );
+
+    await expect(service.closePreview(authUser, 'b1', 'cs1')).resolves.toEqual({
+      sessionId: 'cs1',
+      openBills: 4,
+      partialBillsCollectedInSession: 1,
+    });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: 'cs1', branchId: 'b1' },
+      select: { id: true, status: true, cashierStaffUserId: true },
+    });
+    expect(prisma.bill.count).toHaveBeenCalledTimes(2);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('counts open bills of the whole branch and partial bills of the session', async () => {
+    const { service, prisma } = buildPreview([Role.CASHIER], own);
+
+    await service.closePreview(authUser, 'b1', 'cs1');
+
+    expect(prisma.bill.count).toHaveBeenNthCalledWith(1, {
+      where: { branchId: 'b1', status: { in: ['OPEN', 'PARTIALLY_PAID'] } },
+    });
+    expect(prisma.bill.count).toHaveBeenNthCalledWith(2, {
+      where: {
+        branchId: 'b1',
+        status: 'PARTIALLY_PAID',
+        payments: { some: { cashSessionId: 'cs1' } },
+      },
+    });
+  });
+
+  it('rejects a cashier asking for someone elses session', async () => {
+    const { service, prisma } = buildPreview([Role.CASHIER], other);
+
+    await expect(
+      service.closePreview(authUser, 'b1', 'cs1'),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'CASH_SESSION_NOT_OWNER' },
+    });
+    expect(prisma.bill.count).not.toHaveBeenCalled();
+  });
+
+  it.each([[Role.ADMIN], [Role.SUPERVISOR]])(
+    'lets %s preview a session of another cashier',
+    async (role) => {
+      const { service } = buildPreview([role], other);
+
+      await expect(
+        service.closePreview(authUser, 'b1', 'cs1'),
+      ).resolves.toMatchObject({ sessionId: 'cs1', openBills: 4 });
+    },
+  );
+
+  it('rejects an already closed session with 409', async () => {
+    const { service } = buildPreview([Role.CASHIER], {
+      ...own,
+      status: 'CLOSED',
+    });
+
+    await expect(
+      service.closePreview(authUser, 'b1', 'cs1'),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CASH_SESSION_ALREADY_CLOSED' },
+    });
+  });
+
+  it('answers 404 when the session is not in that branch', async () => {
+    const { service } = buildPreview([Role.ADMIN], null);
+
+    await expect(
+      service.closePreview(authUser, 'b1', 'cs1'),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'CASH_SESSION_NOT_FOUND' },
+    });
+  });
+
+  it('checks branch access with the cash roles', async () => {
+    const { service, access } = buildPreview([Role.CASHIER], own);
+
+    await service.closePreview(authUser, 'b1', 'cs1');
+
+    expect(access.ensureAccess).toHaveBeenCalledWith(authUser, 'b1', [
+      Role.ADMIN,
+      Role.SUPERVISOR,
+      Role.CASHIER,
+    ]);
+  });
+
+  it('keeps the close warnings inside the transaction', async () => {
+    const { service, tx } = build([Role.CASHIER]);
+    tx.cashSession.findUniqueOrThrow.mockResolvedValue(sessionRecord());
+
+    const result = await service.close(
+      authUser,
+      'b1',
+      'cs1',
+      { countedCash: '65000' },
+      meta,
+    );
+
+    expect(result.warnings).toEqual({
+      openBills: 2,
+      partialBillsCollectedInSession: 2,
+    });
+  });
+});

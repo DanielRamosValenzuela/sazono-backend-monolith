@@ -454,6 +454,29 @@ describe('SettleBillPaymentService', () => {
       expect(attemptCreateManyMock).not.toHaveBeenCalled();
     });
 
+    it.each([BillStatus.ABANDONED, BillStatus.VOID, BillStatus.PAID])(
+      'rejects a %s bill with the stable BILL_NOT_PAYABLE code before any transaction',
+      async (status) => {
+        await expect(
+          service.execute(
+            PaymentChannel.STAFF_OFFLINE,
+            { ...openBill, status },
+            d(1000),
+            d(0),
+          ),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: {
+            code: 'BILL_NOT_PAYABLE',
+            message: 'La cuenta indicada no admite pagos en su estado actual.',
+          },
+        });
+
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(recordMock).not.toHaveBeenCalled();
+      },
+    );
+
     it('rejects when the locked bill is no longer payable', async () => {
       const { paymentCreate } = buildTx({
         bill: { status: BillStatus.PAID, remainingAmount: d(0) },
@@ -819,6 +842,51 @@ describe('SettleBillPaymentService', () => {
 
       afterAll(() => {
         errorSpy.mockRestore();
+      });
+
+      it('refunds a gateway charge approved while the bill got abandoned and leaves the bill untouched', async () => {
+        const { billUpdate, executeRaw } = buildTx({
+          bill: { status: BillStatus.ABANDONED },
+        });
+        const buildService = new SettleBillPaymentService(
+          prisma,
+          offlinePaymentRecorder,
+          {
+            execute: jest.fn().mockResolvedValue({
+              kind: 'SETTLED',
+              approved: true,
+              providerName: 'MERCADO_PAGO',
+              providerReference: 'ORD02',
+            }),
+          } as unknown as ChargePaymentService,
+          finalizePaymentService,
+          failPaymentService,
+          approvedChargeCompensation,
+        );
+
+        await expect(
+          buildService.execute(
+            PaymentChannel.QR_ONLINE,
+            openBill,
+            d(10000),
+            d(0),
+            { cardToken: 't', paymentMethodId: 'visa', installments: 1 },
+          ),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'BILL_NOT_PAYABLE' },
+        });
+
+        expect(billUpdate).not.toHaveBeenCalled();
+        expect(executeRaw).not.toHaveBeenCalled();
+        expect(compensateMock).toHaveBeenCalledTimes(1);
+        expect(compensateMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            attemptId: 'attempt-1',
+            billId: 'bill-1',
+            charge: expect.objectContaining({ providerReference: 'ORD02' }),
+          }),
+        );
       });
 
       it('hands the approved gateway charge to the compensation service and rethrows the original error', async () => {

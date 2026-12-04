@@ -471,21 +471,69 @@ export class CashSessionsService {
     };
   }
 
+  async closePreview(
+    authUser: JwtPayload,
+    branchId: string,
+    sessionId: string,
+  ): Promise<{ sessionId: string } & CashSessionWarnings> {
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      branchId,
+      [Role.ADMIN, Role.SUPERVISOR, Role.CASHIER],
+    );
+    const session = await this.prisma.cashSession.findFirst({
+      where: { id: sessionId, branchId },
+      select: { id: true, status: true, cashierStaffUserId: true },
+    });
+
+    if (!session) {
+      throw new NotFoundException({
+        message: 'La sesión de caja no existe.',
+        code: 'CASH_SESSION_NOT_FOUND',
+      });
+    }
+
+    const isManager = context.roles.some((role) =>
+      MANAGER_ROLES.includes(role),
+    );
+
+    if (!isManager && session.cashierStaffUserId !== context.staffUserId) {
+      throw new ForbiddenException({
+        message: 'Solo el cajero de la sesión o un administrador puede verla.',
+        code: 'CASH_SESSION_NOT_OWNER',
+      });
+    }
+
+    if (session.status !== CashSessionStatus.OPEN) {
+      throw new ConflictException({
+        message: 'La sesión de caja ya está cerrada.',
+        code: 'CASH_SESSION_ALREADY_CLOSED',
+      });
+    }
+
+    return {
+      sessionId: session.id,
+      ...(await this.collectWarnings(this.prisma, branchId, sessionId)),
+    };
+  }
+
   private async collectWarnings(
-    tx: Prisma.TransactionClient,
+    tx: Pick<Prisma.TransactionClient, 'bill'>,
     branchId: string,
     sessionId: string,
   ): Promise<CashSessionWarnings> {
-    const openBills = await tx.bill.count({
-      where: { branchId, status: { in: OPEN_BILL_STATUSES } },
-    });
-    const partialBillsCollectedInSession = await tx.bill.count({
-      where: {
-        branchId,
-        status: BillStatus.PARTIALLY_PAID,
-        payments: { some: { cashSessionId: sessionId } },
-      },
-    });
+    const [openBills, partialBillsCollectedInSession] = await Promise.all([
+      tx.bill.count({
+        where: { branchId, status: { in: OPEN_BILL_STATUSES } },
+      }),
+      tx.bill.count({
+        where: {
+          branchId,
+          status: BillStatus.PARTIALLY_PAID,
+          payments: { some: { cashSessionId: sessionId } },
+        },
+      }),
+    ]);
 
     return { openBills, partialBillsCollectedInSession };
   }

@@ -610,6 +610,8 @@ export class ConfirmRedirectPaymentService {
         billId,
         amount,
         tipDelta,
+        undefined,
+        { allowResolvedBill: true },
       );
 
       return {
@@ -635,6 +637,8 @@ export class ConfirmRedirectPaymentService {
       billId,
       amount,
       tipDelta,
+      undefined,
+      { allowResolvedBill: true },
     );
     const ticketIds = await routeOrderToStations(
       tx,
@@ -690,6 +694,8 @@ export class ConfirmRedirectPaymentService {
       billId,
       amount,
       tipDelta,
+      undefined,
+      { allowResolvedBill: true },
     );
 
     if (participant) {
@@ -742,6 +748,8 @@ export class ConfirmRedirectPaymentService {
       billId,
       amount,
       tipDelta,
+      undefined,
+      { allowResolvedBill: true },
     );
 
     return mapPaymentResult(payment, billAfterPayment, null);

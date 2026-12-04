@@ -16,6 +16,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockAndReadBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
+import { billNotPayableException } from './bill-not-payable';
 import { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import {
@@ -171,9 +172,7 @@ export class SettleBillPaymentService {
     collector?: PaymentCollector,
   ): Promise<PaymentResultResponseDto> {
     if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
-      throw new ConflictException(
-        'La cuenta indicada no admite pagos en su estado actual.',
-      );
+      throw billNotPayableException();
     }
 
     if (amount.lte(0)) {
