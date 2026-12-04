@@ -185,13 +185,23 @@ Cambiar el `transport` de una impresora la desvincula de todos sus dispositivos.
 | `GET /jobs/:jobId` | R | | `PrintJob & { document }` |
 | `GET /jobs/:jobId/preview` | R | | `Preview` del trabajo con la configuracion actual de su impresora |
 | `GET /preview/sample` | R | query `printerId?`, `stationId?`, `columns?` (32|35|42|48), `paperWidthMm?` (58|80) | `Preview` de una comanda de ejemplo (usa el `printCode` de la estacion y el ancho pedido; no guarda nada) |
-| `POST /jobs/:jobId/reprint` | ADMIN, SUPERVISOR, KITCHEN, BAR | | 201 `PrintJob` nuevo (`reprintOfId`, clave `...:R<n+1>`, banner `*** REIMPRESO #n ***`). Solo trabajos `COMANDA`: una hoja `VOID` responde 409 `Las hojas de anulacion no se reimprimen.` y una `TEST` (que no tiene ticket) 409 `Solo se reimprimen comandas.` (el tipo se valida antes que el ticket) |
+| `POST /jobs/:jobId/reprint` | ADMIN, SUPERVISOR, KITCHEN, BAR | | 201 `PrintJob` nuevo (`reprintOfId`, clave `...:R<n+1>`, banner `*** REIMPRESO #n ***`; la mesa del documento se sustituye por la vigente de la sesion). Las hojas de aviso de cambio de mesa (clave `...:MV<epochMs>`) responden 409 `PRINT_NOTICE_NOT_REPRINTABLE`. Solo trabajos `COMANDA`: una hoja `VOID` responde 409 `Las hojas de anulacion no se reimprimen.` y una `TEST` (que no tiene ticket) 409 `Solo se reimprimen comandas.` (el tipo se valida antes que el ticket) |
 | `POST /station-tickets/:stationTicketId/reprint` | ADMIN, SUPERVISOR, KITCHEN, BAR | | 201 `PrintJob[]` (uno por impresora). 404 si el ticket no tiene trabajos |
 | `POST /jobs/:jobId/retry` | ADMIN, SUPERVISOR | | `PrintJob`. 409 `PRINT_JOB_NOT_RETRYABLE` si no esta `FAILED` |
 
 `PrintJob`: `{ id, printerId, printerName, stationTicketId, kind, status (PENDING|CLAIMED|PRINTED|FAILED|CANCELLED), displayNumber ("#01-023"), stationName, attempts, duplicateAcks, reprintOfId, reprintNumber (n de la clave `:R<n>`, null en originales), claimedByDeviceId, lastError, createdAt, nextAttemptAt, printedAt }`.
 
 `Preview`: `{ jobId | null, status | null, columns, paperWidthMm, text, html, htmlDocument, document }`. `text` es el render ASCII, `html` el fragmento `<div class="receipt">` (el contenido viene escapado), `htmlDocument` una pagina completa con `@page` lista para un iframe, y `document` el `ReceiptDocument` JSON (panel de soporte). No incluye precios ni medios de pago.
+
+### 9.4.1 Hoja de aviso de cambio de mesa
+
+Cuando una cuenta cambia de mesa (`POST /floor/table-sessions/:id/move`) o se une a otra (`.../merge`, doc 08) la comanda impresa conserva la mesa vieja porque `print_jobs.document` es una copia congelada. Sin cambiar el esquema ni el enum `PrintJobKind`:
+
+- las comandas `COMANDA` en `PENDING` o `FAILED` de los pedidos que siguen en cocina se corrigen en su lugar (`jsonb_set` de `meta.placeLabel`, incluye reimpresiones pendientes `:R<n>` y excluye los avisos)
+- para los tickets `PENDING` o `IN_PROGRESS` cuya comanda ya salio (`PRINTED` o `CLAIMED`) se crea UNA hoja corta de aviso por impresora activa con `printVoidSlips` (el mismo flag de los avisos de anulacion): `kind COMANDA`, `reprintOfId` = primera comanda original del grupo, `idempotencyKey` `ST:<ticket>:P:<impresora>:MV<epochMs>` (el epoch distingue mover A a B y luego B a C), `copies 1`, sin lineas, con los banners `CAMBIO DE MESA`, `MESA A -> MESA B`, `Comanda #01-023, ...` y `Cambiado por: <apellido, nombre>`, sin notas del pedido, cliente ni mesero copiados. Un ticket `READY`, `DELIVERED` o `CANCELLED` no genera aviso
+- todo corre en un savepoint (`runIsolated`): un fallo se registra con `logger.warn` y nunca revierte el movimiento. La carrera "el dispositivo reclama justo antes del parche" solo produce un aviso redundante
+- el aviso se reclama como una comanda mas y el panel de impresion lo muestra con la insignia de reimpresion (limitacion aceptada). No se puede reimprimir (409 `PRINT_NOTICE_NOT_REPRINTABLE`)
+- las reimpresiones de comandas usan siempre la etiqueta de mesa vigente de la sesion (`MESA <codigo>`, `#<n>` o `MOSTRADOR`)
 
 ### 9.5 Dispositivos de impresion
 
