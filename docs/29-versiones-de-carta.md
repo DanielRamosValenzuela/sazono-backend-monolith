@@ -24,7 +24,7 @@ Copia, con ids nuevos:
 
 La carta original no se toca. Todo ocurre en una sola transacción, con un `createMany` por tabla (categorías, items, imágenes, vínculos de modificadores y traducciones), así que el costo no crece con la cantidad de filas. Las categorías se insertan en un único `INSERT` multi-fila; Postgres valida la llave foránea de `parentId` al final de la sentencia, por eso el padre y el hijo pueden ir en el mismo lote.
 
-Una consecuencia de compartir imágenes: la imagen de un item se guarda siempre en la ruta `menu-items/{menuItemId}/primary`. Si en la copia se sube una imagen nueva, el item copiado usa su propio id y por lo tanto su propia ruta, así que no pisa la del original. Quitar la imagen en la copia solo borra la fila de la copia.
+Una consecuencia de compartir imágenes: la imagen de un item se guarda en la ruta `menu-items/{menuItemId}/{hash}.webp` (hash de los bytes procesados, doc 10). Si en la copia se sube una imagen nueva, el item copiado usa su propio id y por lo tanto su propia ruta, así que no pisa la del original. Quitar la imagen en la copia solo borra la fila de la copia.
 
 ## Eliminar
 

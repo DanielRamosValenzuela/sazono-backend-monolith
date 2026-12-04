@@ -16,7 +16,6 @@ type TransactionClient = {
   $executeRaw: jest.Mock;
   menu: {
     updateMany: jest.Mock<Promise<unknown>, [unknown]>;
-    findUniqueOrThrow: jest.Mock<Promise<unknown>, [unknown]>;
   };
   branchSettings: {
     update: jest.Mock<Promise<unknown>, [unknown]>;
@@ -25,10 +24,12 @@ type TransactionClient = {
 
 describe('PublishMenuService', () => {
   const findUniqueMock = jest.fn();
+  const findUniqueOrThrowMock = jest.fn();
   const transactionMock = jest.fn();
   const prisma = {
     menu: {
       findUnique: findUniqueMock,
+      findUniqueOrThrow: findUniqueOrThrowMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -100,47 +101,45 @@ describe('PublishMenuService', () => {
     const updateBranchSettingsMock = jest
       .fn<Promise<unknown>, [unknown]>()
       .mockResolvedValue({});
-    const findUniqueOrThrowMock = jest
-      .fn<Promise<unknown>, [unknown]>()
-      .mockResolvedValue({
-        id: 'menu-1',
-        branchId: 'branch-1',
-        name: 'Carta principal',
-        status: MenuStatus.PUBLISHED,
-        version: 1,
-        defaultLanguage: 'es',
-        publishedAt: new Date('2026-07-07T12:00:00.000Z'),
-        categories: [
-          {
-            id: 'category-1',
-            name: 'Fondos',
-            sortOrder: 0,
-            status: MenuCategoryStatus.ACTIVE,
-            items: [
-              {
-                id: 'item-1',
-                name: 'Lomo saltado',
-                description: null,
-                price: {
-                  toString: () => '11900',
-                },
-                sku: null,
-                itemType: 'FOOD',
-                isAvailable: true,
-                sortOrder: 0,
-                media: [],
-                preparationStation: {
-                  id: 'station-1',
-                  name: 'Cocina',
-                  stationType: PreparationStationType.KITCHEN,
-                  status: PreparationStationStatus.ACTIVE,
-                },
-                modifierGroups: [],
+    findUniqueOrThrowMock.mockResolvedValue({
+      id: 'menu-1',
+      branchId: 'branch-1',
+      name: 'Carta principal',
+      status: MenuStatus.PUBLISHED,
+      version: 1,
+      defaultLanguage: 'es',
+      publishedAt: new Date('2026-07-07T12:00:00.000Z'),
+      categories: [
+        {
+          id: 'category-1',
+          name: 'Fondos',
+          sortOrder: 0,
+          status: MenuCategoryStatus.ACTIVE,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo saltado',
+              description: null,
+              price: {
+                toString: () => '11900',
               },
-            ],
-          },
-        ],
-      });
+              sku: null,
+              itemType: 'FOOD',
+              isAvailable: true,
+              sortOrder: 0,
+              media: [],
+              preparationStation: {
+                id: 'station-1',
+                name: 'Cocina',
+                stationType: PreparationStationType.KITCHEN,
+                status: PreparationStationStatus.ACTIVE,
+              },
+              modifierGroups: [],
+            },
+          ],
+        },
+      ],
+    });
 
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
@@ -148,7 +147,6 @@ describe('PublishMenuService', () => {
           $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
             updateMany: updateManyMock,
-            findUniqueOrThrow: findUniqueOrThrowMock,
           },
           branchSettings: {
             update: updateBranchSettingsMock,
@@ -248,22 +246,22 @@ describe('PublishMenuService', () => {
       branchId: 'branch-1',
       restaurantId: 'restaurant-1',
     });
+    findUniqueOrThrowMock.mockResolvedValue({
+      id: 'menu-1',
+      branchId: 'branch-1',
+      name: 'Carta',
+      status: MenuStatus.PUBLISHED,
+      version: 1,
+      defaultLanguage: 'es',
+      publishedAt: new Date('2026-07-07T12:00:00.000Z'),
+      categories,
+    });
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-            findUniqueOrThrow: jest.fn().mockResolvedValue({
-              id: 'menu-1',
-              branchId: 'branch-1',
-              name: 'Carta',
-              status: MenuStatus.PUBLISHED,
-              version: 1,
-              defaultLanguage: 'es',
-              publishedAt: new Date('2026-07-07T12:00:00.000Z'),
-              categories,
-            }),
           },
           branchSettings: { update: jest.fn().mockResolvedValue({}) },
         }),
@@ -359,22 +357,22 @@ describe('PublishMenuService', () => {
       categories,
     });
     ensureAccessMock.mockResolvedValue({});
+    findUniqueOrThrowMock.mockResolvedValue({
+      id: 'menu-1',
+      branchId: 'branch-1',
+      name: 'Carta',
+      status: MenuStatus.PUBLISHED,
+      version: 1,
+      defaultLanguage: 'es',
+      publishedAt: new Date('2026-07-07T12:00:00.000Z'),
+      categories,
+    });
     transactionMock.mockImplementation(
       (callback: (transactionClient: TransactionClient) => Promise<unknown>) =>
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
           menu: {
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-            findUniqueOrThrow: jest.fn().mockResolvedValue({
-              id: 'menu-1',
-              branchId: 'branch-1',
-              name: 'Carta',
-              status: MenuStatus.PUBLISHED,
-              version: 1,
-              defaultLanguage: 'es',
-              publishedAt: new Date('2026-07-07T12:00:00.000Z'),
-              categories,
-            }),
           },
           branchSettings: { update: jest.fn().mockResolvedValue({}) },
         }),
@@ -480,6 +478,10 @@ describe('PublishMenuService', () => {
     });
 
     it('takes the branch publish lock before archiving or publishing', async () => {
+      findUniqueOrThrowMock.mockResolvedValue({
+        ...draft,
+        status: MenuStatus.PUBLISHED,
+      });
       const updateManyMock = jest.fn().mockImplementation(() => {
         calls.push('updateMany');
         return Promise.resolve({ count: 1 });
@@ -493,9 +495,6 @@ describe('PublishMenuService', () => {
             }),
             menu: {
               updateMany: updateManyMock,
-              findUniqueOrThrow: jest
-                .fn()
-                .mockResolvedValue({ ...draft, status: MenuStatus.PUBLISHED }),
             },
             branchSettings: { update: jest.fn().mockResolvedValue({}) },
           }),

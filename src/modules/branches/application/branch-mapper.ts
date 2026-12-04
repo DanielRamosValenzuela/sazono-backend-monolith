@@ -1,4 +1,5 @@
 import type { Branch, BranchSettings } from '@prisma/client';
+import { isQrOrderingEnabled } from '../../floor/domain/qr-branch-availability';
 import type { BranchResponseDto } from '../presentation/http/dto/branch.dto';
 import type { TipConfig } from './branch-tip-config.service';
 
@@ -17,7 +18,7 @@ export function mapBranchToResponse(
     address: branch.address,
     status: branch.status,
     settings: {
-      qrOrderingEnabled: branch.settings?.qrOrderingEnabled ?? true,
+      qrOrderingEnabled: isQrOrderingEnabled(branch.settings),
       qrPaymentMode: branch.settings?.qrPaymentMode ?? 'prepaid_order',
       splitBillEnabled: branch.settings?.splitBillEnabled ?? true,
       partialDeliveryEnabled: branch.settings?.partialDeliveryEnabled ?? true,

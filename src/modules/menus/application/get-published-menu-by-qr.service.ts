@@ -9,7 +9,10 @@ import {
 import { CACHE_STORE } from '../../../common/cache/cache-store';
 import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { isQrBranchAvailable } from '../../floor/domain/qr-branch-availability';
+import {
+  isQrBranchAvailable,
+  isQrOrderingEnabled,
+} from '../../floor/domain/qr-branch-availability';
 import { keepReachableCategories } from './menu-category-tree';
 import {
   groupTranslationsByEntity,
@@ -82,7 +85,7 @@ export class GetPublishedMenuByQrService {
     }
 
     const qrContext = {
-      qrOrderingEnabled: table.branch.settings?.qrOrderingEnabled ?? true,
+      qrOrderingEnabled: isQrOrderingEnabled(table.branch.settings),
       table: { code: table.code, name: table.name },
       restaurantName: table.branch.restaurant.name,
       branchName: table.branch.name,

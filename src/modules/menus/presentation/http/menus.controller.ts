@@ -486,7 +486,7 @@ export class MenusController {
   @ImageUpload()
   @ApiOperation({
     summary:
-      'Sube (o reemplaza) la foto de una opcion de modificador. Campo multipart "file", JPEG/PNG/WEBP hasta 5MB.',
+      'Sube (o reemplaza) la foto de una opcion de modificador. Campo multipart "file", JPEG/PNG/WEBP hasta 5MB; se guarda como WebP de hasta 1200 px, sin metadatos.',
   })
   uploadModifierOptionImage(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -582,7 +582,7 @@ export class MenusController {
   @ImageUpload()
   @ApiOperation({
     summary:
-      'Sube (o reemplaza) la imagen principal de un item en una carta draft. Campo multipart "file", JPEG/PNG/WEBP hasta 5MB.',
+      'Sube (o reemplaza) la imagen principal de un item en una carta draft. Campo multipart "file", JPEG/PNG/WEBP hasta 5MB; se guarda como WebP de hasta 1200 px, sin metadatos.',
   })
   uploadMenuItemImage(
     @CurrentAuthUser() authUser: JwtPayload,
