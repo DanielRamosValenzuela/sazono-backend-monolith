@@ -1,15 +1,3 @@
-// Genera un comando curl firmado para probar POST /api/v1/webhooks/payments/mercado-pago
-// contra un backend local. Usa el mismo manifest y algoritmo HMAC-SHA256 que
-// src/modules/payments/infrastructure/mercado-pago/mercado-pago-signature.verifier.ts
-// y la doc oficial:
-// https://www.mercadopago.com.ar/developers/en/docs/your-integrations/notifications/webhooks
-//
-// Uso:
-//   MERCADOPAGO_WEBHOOK_SECRET=tu-secreto node scripts/mp-webhook-curl.mjs [dataId] [baseUrl] [payment|order]
-//
-// Ejemplo:
-//   MERCADOPAGO_WEBHOOK_SECRET=test-secret node scripts/mp-webhook-curl.mjs 999999999 http://localhost:5000
-
 import { createHmac, randomUUID } from 'node:crypto';
 
 const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;

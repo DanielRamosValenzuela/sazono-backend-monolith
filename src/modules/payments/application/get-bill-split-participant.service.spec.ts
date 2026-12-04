@@ -7,6 +7,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { BranchTipConfigService } from '../../branches/application/branch-tip-config.service';
 import { GetBillSplitParticipantService } from './get-bill-split-participant.service';
 import type { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
 
@@ -26,11 +27,21 @@ describe('GetBillSplitParticipantService', () => {
     get: (provider: PaymentGatewayProvider) => gateways[provider],
   } as unknown as PaymentGatewayRegistry;
 
+  const readTipConfigMock = jest.fn();
+  const tipConfigService = {
+    readOne: readTipConfigMock,
+  } as unknown as BranchTipConfigService;
+
   let service: GetBillSplitParticipantService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new GetBillSplitParticipantService(prisma, registry);
+    readTipConfigMock.mockResolvedValue(null);
+    service = new GetBillSplitParticipantService(
+      prisma,
+      registry,
+      tipConfigService,
+    );
   });
 
   const participantWith = (paymentAccounts: unknown[]) => ({
@@ -41,6 +52,7 @@ describe('GetBillSplitParticipantService', () => {
     status: BillSplitParticipantStatus.PENDING,
     billSplit: {
       bill: {
+        branchId: 'branch-1',
         status: BillStatus.PARTIALLY_PAID,
         totalAmount: new Prisma.Decimal(35400),
         remainingAmount: new Prisma.Decimal(11800),
@@ -157,6 +169,33 @@ describe('GetBillSplitParticipantService', () => {
     const result = await service.execute('participant-token-1');
 
     expect(result).toEqual({ ...expectedDetail, options: [] });
+  });
+
+  it('returns the branch tip configuration so the split page does not hard-code the presets', async () => {
+    findUniqueMock.mockResolvedValue(participantWith([]));
+    readTipConfigMock.mockResolvedValue({
+      tipDefaultPercent: 10,
+      tipPresets: [0, 10, 15],
+    });
+
+    const result = await service.execute('participant-token-1');
+
+    expect(readTipConfigMock).toHaveBeenCalledWith('branch-1');
+    expect(result).toEqual({
+      ...expectedDetail,
+      options: [],
+      tipDefaultPercent: 10,
+      tipPresets: [0, 10, 15],
+    });
+  });
+
+  it('omits the tip fields while the tip configuration columns are not available', async () => {
+    findUniqueMock.mockResolvedValue(participantWith([]));
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result).not.toHaveProperty('tipDefaultPercent');
+    expect(result).not.toHaveProperty('tipPresets');
   });
 
   it('reads the participant, the bill status, the currency and the connected accounts in a single query', async () => {

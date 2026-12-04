@@ -32,7 +32,7 @@ import {
 } from '../domain/retry-policy';
 import { buildSnapshotEmitter, isTaxSnapshot } from '../domain/tax-snapshot';
 import {
-  TAX_DOCUMENT_BILL_LABEL_INCLUDE,
+  TAX_DOCUMENT_LIST_SELECT,
   billLabelOf,
   isRetryable,
   mapTaxDocument,
@@ -128,7 +128,7 @@ export class TaxDocumentsService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit ?? DEFAULT_LIST_LIMIT,
       relationLoadStrategy: 'join',
-      include: TAX_DOCUMENT_BILL_LABEL_INCLUDE,
+      select: TAX_DOCUMENT_LIST_SELECT,
     });
 
     return documents.map(({ bill, ...document }) =>

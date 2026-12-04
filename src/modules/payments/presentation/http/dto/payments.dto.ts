@@ -413,6 +413,21 @@ export class BillSplitParticipantDetailResponseDto {
       'Pasarelas conectadas y disponibles para pagar, ordenadas por prioridad. Vacio si el participante solo puede pagar de forma manual.',
   })
   options!: QrPaymentConfigOptionResponseDto[];
+
+  @ApiPropertyOptional({
+    example: 10,
+    description:
+      'Propina sugerida (porcentaje) de la sucursal, la misma que entrega la configuracion de pago QR. Se omite si el servidor aún no la tiene configurada.',
+  })
+  tipDefaultPercent?: number;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [0, 5, 10],
+    description:
+      'Botones de propina (porcentajes) de la sucursal, los mismos que entrega la configuracion de pago QR.',
+  })
+  tipPresets?: number[];
 }
 
 export class BillSplitResponseDto {
