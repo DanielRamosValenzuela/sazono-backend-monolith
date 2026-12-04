@@ -74,6 +74,8 @@ export class GetRestaurantDetailService {
       economicActivityCode: restaurant.economicActivityCode,
       slug: restaurant.slug,
       branchQuota: restaurant.branchQuota,
+      branchCount: restaurant.branches.length,
+      platformFeeBps: restaurant.platformFeeBps,
       status: restaurant.status,
       currency: restaurant.currency,
       timezone: restaurant.timezone,

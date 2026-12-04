@@ -5,6 +5,8 @@ import { UpdateRestaurantService } from './update-restaurant.service';
 
 describe('UpdateRestaurantService tax data', () => {
   const findUnique = jest.fn().mockResolvedValue({ id: 'r1' });
+  const queryRaw = jest.fn().mockResolvedValue([]);
+  const branchCount = jest.fn().mockResolvedValue(0);
   const update = jest.fn().mockResolvedValue({
     id: 'r1',
     name: 'N',
@@ -19,10 +21,16 @@ describe('UpdateRestaurantService tax data', () => {
     _count: { branches: 0, staffUsers: 0 },
   });
   const invalidateRestaurant = jest.fn().mockResolvedValue(undefined);
+  const prismaClient = {
+    restaurant: { findUnique, update },
+    branch: { count: branchCount },
+    $queryRaw: queryRaw,
+  };
+  const transaction = jest.fn((callback: (tx: unknown) => unknown) =>
+    callback(prismaClient),
+  );
   const service = new UpdateRestaurantService(
-    {
-      restaurant: { findUnique, update },
-    } as unknown as PrismaService,
+    { ...prismaClient, $transaction: transaction } as unknown as PrismaService,
     { invalidateRestaurant } as unknown as BranchTimezoneService,
   );
 
@@ -59,6 +67,45 @@ describe('UpdateRestaurantService tax data', () => {
     await service.execute('r1', { timezone: 'America/Punta_Arenas' });
 
     expect(invalidateRestaurant).toHaveBeenCalledWith('r1');
+  });
+
+  it('rejects a branch quota below the number of existing branches with a stable code', async () => {
+    branchCount.mockResolvedValueOnce(3);
+
+    const error = await service
+      .execute('r1', { branchQuota: 2 })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toEqual(
+      expect.objectContaining({
+        code: 'BRANCH_QUOTA_BELOW_COUNT',
+        branchCount: 3,
+      }),
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('counts branches under the restaurant row lock, inactive ones included, and accepts a quota equal to the count', async () => {
+    branchCount.mockResolvedValueOnce(2);
+
+    await service.execute('r1', { branchQuota: 2 });
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(String(queryRaw.mock.calls[0][0].sql)).toContain(
+      'FOR NO KEY UPDATE',
+    );
+    expect(branchCount).toHaveBeenCalledWith({
+      where: { restaurantId: 'r1' },
+    });
+    expect(update.mock.calls[0][0].data).toEqual({ branchQuota: 2 });
+  });
+
+  it('does not open a transaction when the quota is not part of the change', async () => {
+    await service.execute('r1', { name: 'Nuevo' });
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(branchCount).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid RUT', async () => {

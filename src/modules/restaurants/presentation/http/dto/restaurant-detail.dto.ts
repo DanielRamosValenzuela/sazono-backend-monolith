@@ -85,6 +85,19 @@ export class RestaurantDetailResponseDto {
   @ApiProperty({ example: 1 })
   branchQuota!: number;
 
+  @ApiProperty({
+    example: 1,
+    description: 'Sucursales existentes del restaurante (activas e inactivas).',
+  })
+  branchCount!: number;
+
+  @ApiProperty({
+    example: 100,
+    description:
+      'Comision de plataforma en puntos base (100 = 1%) que se cobra sobre las ventas netas.',
+  })
+  platformFeeBps!: number;
+
   @ApiProperty({ enum: RestaurantStatus, enumName: 'RestaurantStatus' })
   status!: RestaurantStatus;
 
