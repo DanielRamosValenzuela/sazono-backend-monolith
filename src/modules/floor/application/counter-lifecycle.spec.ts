@@ -76,7 +76,8 @@ describe('counter session lifecycle', () => {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
 
-  const auditService = { record: jest.fn() } as unknown as AuditService;
+  const auditRecord = jest.fn();
+  const auditService = { record: auditRecord } as unknown as AuditService;
 
   const tx = {
     tableSession: {
@@ -111,6 +112,7 @@ describe('counter session lifecycle', () => {
         status: BillStatus.OPEN,
       },
     });
+    tx.tableSession.updateMany.mockResolvedValue({ count: 1 });
     tx.order.findMany.mockResolvedValue([]);
     tx.order.updateMany.mockResolvedValue({ count: 0 });
     tx.orderItem.updateMany.mockResolvedValue({ count: 0 });
@@ -195,9 +197,17 @@ describe('counter session lifecycle', () => {
       tableSession: { findMany: sweepFindManyMock },
       $transaction: transactionMock,
     } as unknown as PrismaService;
-    const service = new AbandonStaleCounterSessionsService(prismaWithSweep);
+    const service = new AbandonStaleCounterSessionsService(
+      prismaWithSweep,
+      auditService,
+    );
 
-    const candidate = (id: string) => ({ id, bill: { id: `bill-${id}` } });
+    const candidate = (id: string) => ({
+      id,
+      branchId: 'branch-1',
+      branch: { restaurantId: 'restaurant-1' },
+      bill: { id: `bill-${id}` },
+    });
 
     beforeEach(() => {
       sweepFindManyMock.mockReset();
@@ -221,7 +231,12 @@ describe('counter session lifecycle', () => {
             },
           },
         },
-        select: { id: true, bill: { select: { id: true } } },
+        select: {
+          id: true,
+          branchId: true,
+          branch: { select: { restaurantId: true } },
+          bill: { select: { id: true } },
+        },
       });
       expect(transactionMock).not.toHaveBeenCalled();
     });
@@ -258,6 +273,67 @@ describe('counter session lifecycle', () => {
           closedAt: now,
         },
       });
+    });
+
+    it('audits the automatic abandon without an actor', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s1')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.PARTIALLY_PAID },
+      });
+
+      await service.execute(now);
+
+      expect(auditRecord).toHaveBeenCalledTimes(1);
+      expect(auditRecord).toHaveBeenCalledWith(tx, {
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        actorStaffUserId: null,
+        actorRole: null,
+        action: 'TABLE_SESSION_ABANDONED',
+        entityType: 'TableSession',
+        entityId: 's1',
+        before: {
+          status: TableSessionStatus.OPEN,
+          billId: 'bill-s1',
+          billStatus: BillStatus.PARTIALLY_PAID,
+          isCounter: true,
+        },
+        after: { status: TableSessionStatus.ABANDONED, automatic: true },
+        reason: 'auto-expired',
+      });
+    });
+
+    it('audits the automatic close of a paid ticket as TABLE_SESSION_CLOSED', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s2')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.PAYMENT_COMPLETED,
+        bill: { status: BillStatus.PAID },
+      });
+
+      await service.execute(now);
+
+      expect(auditRecord).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          action: 'TABLE_SESSION_CLOSED',
+          after: { status: TableSessionStatus.CLOSED, automatic: true },
+          reason: 'auto-closed',
+        }),
+      );
+    });
+
+    it('does not audit when somebody else closed the session first', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s7')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.OPEN },
+      });
+      tx.tableSession.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.execute(now);
+
+      expect(auditRecord).not.toHaveBeenCalled();
     });
 
     it('closes a fully paid ticket instead of marking it abandoned and keeps the bill PAID', async () => {

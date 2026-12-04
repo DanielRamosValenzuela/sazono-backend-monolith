@@ -5,6 +5,7 @@ import {
   TableSessionStatus,
   type Prisma,
 } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import {
@@ -20,6 +21,8 @@ import {
 
 type StaleSession = {
   id: string;
+  branchId: string;
+  branch: { restaurantId: string };
   bill: { id: string } | null;
 };
 
@@ -27,7 +30,10 @@ type StaleSession = {
 export class AbandonStaleCounterSessionsService {
   private readonly logger = new Logger(AbandonStaleCounterSessionsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditService: AuditService,
+  ) {}
 
   async execute(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(
@@ -46,7 +52,12 @@ export class AbandonStaleCounterSessionsService {
           },
         },
       },
-      select: { id: true, bill: { select: { id: true } } },
+      select: {
+        id: true,
+        branchId: true,
+        branch: { select: { restaurantId: true } },
+        bill: { select: { id: true } },
+      },
     });
 
     let swept = 0;
@@ -104,16 +115,39 @@ export class AbandonStaleCounterSessionsService {
       },
     );
 
-    await tx.tableSession.updateMany({
+    const nextStatus = paidAndFinished
+      ? TableSessionStatus.CLOSED
+      : TableSessionStatus.ABANDONED;
+    const { count } = await tx.tableSession.updateMany({
       where: { id: session.id, status: { in: ACTIVE_TABLE_SESSION_STATUSES } },
       data: {
-        status: paidAndFinished
-          ? TableSessionStatus.CLOSED
-          : TableSessionStatus.ABANDONED,
+        status: nextStatus,
         closeReason,
         closedAt: now,
       },
     });
+
+    if (count > 0) {
+      await this.auditService.record(tx, {
+        restaurantId: session.branch.restaurantId,
+        branchId: session.branchId,
+        actorStaffUserId: null,
+        actorRole: null,
+        action: paidAndFinished
+          ? 'TABLE_SESSION_CLOSED'
+          : 'TABLE_SESSION_ABANDONED',
+        entityType: 'TableSession',
+        entityId: session.id,
+        before: {
+          status: current.status,
+          billId: session.bill?.id ?? null,
+          billStatus: current.bill?.status ?? null,
+          isCounter: true,
+        },
+        after: { status: nextStatus, automatic: true },
+        reason: closeReason,
+      });
+    }
 
     await tx.bill.updateMany({
       where: paidAndFinished

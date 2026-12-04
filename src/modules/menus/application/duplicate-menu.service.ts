@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { MenuStatus, Role, TranslationEntityType } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -20,6 +21,7 @@ export class DuplicateMenuService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly getMenuDetailService: GetMenuDetailService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -50,9 +52,11 @@ export class DuplicateMenuService {
       });
     }
 
-    await this.branchAccessService.ensureAccess(authUser, source.branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      source.branchId,
+      [Role.ADMIN],
+    );
 
     const categoryIds = new Map(
       source.categories.map((category) => [category.id, randomUUID()]),
@@ -172,6 +176,28 @@ export class DuplicateMenuService {
             skipDuplicates: true,
           });
         }
+
+        await this.auditService.record(tx, {
+          restaurantId: context.restaurantId,
+          branchId: source.branchId,
+          actorStaffUserId: context.staffUserId,
+          actorRole: Role.ADMIN,
+          action: 'MENU_DUPLICATED',
+          entityType: 'Menu',
+          entityId: created.id,
+          before: {
+            sourceMenuId: source.id,
+            sourceName: source.name,
+            sourceStatus: source.status,
+          },
+          after: {
+            status: MenuStatus.DRAFT,
+            name,
+            version,
+            categories: source.categories.length,
+            items: items.length,
+          },
+        });
 
         return created.id;
       })

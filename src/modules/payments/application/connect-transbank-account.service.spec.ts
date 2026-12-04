@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
 import { ConnectTransbankAccountService } from './connect-transbank-account.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -20,6 +21,9 @@ describe('ConnectTransbankAccountService', () => {
     upsertManualConnection: upsertManualConnectionMock,
   } as unknown as RestaurantPaymentAccountRepository;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let transbankConfig: TransbankConfigService;
   let service: ConnectTransbankAccountService;
 
@@ -35,6 +39,7 @@ describe('ConnectTransbankAccountService', () => {
       branchAccessService,
       restaurantPaymentAccountRepository,
       transbankConfig,
+      auditService,
     );
   });
 
@@ -47,6 +52,7 @@ describe('ConnectTransbankAccountService', () => {
       branchAccessService,
       restaurantPaymentAccountRepository,
       transbankConfig,
+      auditService,
     );
 
     await expect(
@@ -69,6 +75,7 @@ describe('ConnectTransbankAccountService', () => {
       service.execute(authUser, { childCommerceCode: '597055555536' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(upsertManualConnectionMock).not.toHaveBeenCalled();
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   it('rejects an ADMIN of only some of the restaurant branches', async () => {
@@ -122,6 +129,20 @@ describe('ConnectTransbankAccountService', () => {
     );
     expect(result.childCommerceCode).toBe('597055555536');
     expect(result.status).toBe(PaymentAccountStatus.CONNECTED);
+    expect(auditRecordMock).toHaveBeenCalledWith(null, {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'PAYMENT_ACCOUNT_CONNECTED',
+      entityType: 'PaymentAccount',
+      entityId: 'TRANSBANK',
+      after: {
+        provider: 'TRANSBANK',
+        environment: 'integration',
+        childCommerceCode: '597055555536',
+      },
+    });
   });
 
   it('prefers the environment sent in the request over the configured default', async () => {

@@ -6,6 +6,7 @@ function makeState(overrides: Record<string, unknown> = {}) {
   return {
     id: 'state-1',
     restaurantId: 'restaurant-1',
+    createdByStaffUserId: 'staff-1',
     codeVerifier: 'verifier-1',
     consumedAt: null,
     expiresAt: FUTURE,
@@ -29,13 +30,15 @@ function setup() {
     upsertFromOAuthTokens: jest.fn().mockResolvedValue(undefined),
     markError: jest.fn().mockResolvedValue(undefined),
   };
+  const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const service = new CompletePaymentAccountConnectionService(
     prisma as never,
     oauth as never,
     accounts as never,
+    audit as never,
   );
 
-  return { service, prisma, oauth, accounts };
+  return { service, prisma, oauth, accounts, audit };
 }
 
 describe('CompletePaymentAccountConnectionService', () => {
@@ -115,6 +118,51 @@ describe('CompletePaymentAccountConnectionService', () => {
       { accessToken: 'a' },
     );
     expect(accounts.markError).not.toHaveBeenCalled();
+  });
+
+  it('audita la conexion con el staff que inicio el flujo', async () => {
+    const { service, oauth, audit } = setup();
+    oauth.exchangeAuthorizationCode.mockResolvedValue({
+      accessToken: 'a',
+      userId: 4455,
+      liveMode: false,
+    });
+
+    await service.execute({ state: 's', code: 'c' });
+
+    expect(audit.record).toHaveBeenCalledWith(null, {
+      restaurantId: 'restaurant-1',
+      branchId: null,
+      actorStaffUserId: 'staff-1',
+      actorRole: 'ADMIN',
+      action: 'PAYMENT_ACCOUNT_CONNECTED',
+      entityType: 'PaymentAccount',
+      entityId: 'MERCADO_PAGO',
+      after: {
+        provider: 'MERCADO_PAGO',
+        externalAccountId: '4455',
+        liveMode: false,
+      },
+    });
+  });
+
+  it('si falla la auditoria la cuenta sigue conectada', async () => {
+    const { service, accounts, audit } = setup();
+    audit.record.mockRejectedValue(new Error('db down'));
+
+    await expect(service.execute({ state: 's', code: 'c' })).resolves.toBe(
+      'connected',
+    );
+    expect(accounts.markError).not.toHaveBeenCalled();
+  });
+
+  it('no audita cuando el intercambio falla', async () => {
+    const { service, oauth, audit } = setup();
+    oauth.exchangeAuthorizationCode.mockRejectedValue(new Error('invalid'));
+
+    await service.execute({ state: 's', code: 'c' });
+
+    expect(audit.record).not.toHaveBeenCalled();
   });
 
   it('sin verificador PKCE intercambia el codigo sin el', async () => {

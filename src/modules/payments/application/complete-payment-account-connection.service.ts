@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { PaymentGatewayProvider, Role } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { MercadoPagoOAuthClient } from '../infrastructure/mercado-pago/mercado-pago-oauth.client';
 import { RestaurantPaymentAccountRepository } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -13,10 +15,15 @@ export type CompletePaymentAccountConnectionResult = 'connected' | 'error';
 
 @Injectable()
 export class CompletePaymentAccountConnectionService {
+  private readonly logger = new Logger(
+    CompletePaymentAccountConnectionService.name,
+  );
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly oauthClient: MercadoPagoOAuthClient,
     private readonly restaurantPaymentAccountRepository: RestaurantPaymentAccountRepository,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -65,6 +72,13 @@ export class CompletePaymentAccountConnectionService {
         tokens,
       );
 
+      await this.recordConnection(
+        oauthState.restaurantId,
+        oauthState.createdByStaffUserId,
+        tokens.userId !== undefined ? String(tokens.userId) : null,
+        tokens.liveMode,
+      );
+
       return 'connected';
     } catch (error) {
       const message =
@@ -78,6 +92,36 @@ export class CompletePaymentAccountConnectionService {
       );
 
       return 'error';
+    }
+  }
+
+  private async recordConnection(
+    restaurantId: string,
+    staffUserId: string,
+    externalAccountId: string | null,
+    liveMode: boolean | undefined,
+  ): Promise<void> {
+    try {
+      await this.auditService.record(null, {
+        restaurantId,
+        branchId: null,
+        actorStaffUserId: staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'PAYMENT_ACCOUNT_CONNECTED',
+        entityType: 'PaymentAccount',
+        entityId: PaymentGatewayProvider.MERCADO_PAGO,
+        after: {
+          provider: PaymentGatewayProvider.MERCADO_PAGO,
+          externalAccountId,
+          liveMode: liveMode ?? null,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo registrar la conexión de Mercado Pago del restaurante ${restaurantId}: ${
+          error instanceof Error ? error.message : 'error desconocido'
+        }`,
+      );
     }
   }
 }
