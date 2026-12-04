@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Bill, PaymentAttempt } from '@prisma/client';
 import {
@@ -26,6 +26,7 @@ import {
   GENERIC_REJECTED_FAILURE_REASON,
   MISSING_ADAPTER_FAILURE_REASON,
   MISSING_PROVIDER_REFERENCE_FAILURE_REASON,
+  NETWORK_ERROR_FAILURE_REASON,
   NOT_FOUND_AT_PROVIDER_FAILURE_REASON,
   TIMEOUT_FAILURE_REASON,
   UNEXPECTED_REDIRECT_FAILURE_REASON,
@@ -142,11 +143,16 @@ export class ConfirmRedirectPaymentService {
     }
 
     const attempt = await this.findAttemptByToken(token);
-    const result = input.tokenWs
-      ? await this.confirmToken(token, attempt)
-      : await this.abortToken(attempt);
 
-    return this.withReturnInfo(result, attempt);
+    try {
+      const result = input.tokenWs
+        ? await this.confirmToken(token, attempt)
+        : await this.abortToken(attempt);
+
+      return this.withReturnInfo(result, attempt);
+    } catch (error) {
+      return this.resolveAfterConflict(error, token, attempt);
+    }
   }
 
   async reconcilePendingAttempt(
@@ -308,6 +314,31 @@ export class ConfirmRedirectPaymentService {
       payment: null,
       failureReason: ABORTED_FAILURE_REASON,
     };
+  }
+
+  private async resolveAfterConflict(
+    error: unknown,
+    token: string,
+    attempt: AttemptWithBill | null,
+  ): Promise<ConfirmRedirectPaymentResult> {
+    if (!(error instanceof ConflictException) || !attempt) {
+      throw error;
+    }
+
+    const refreshed = await this.findAttemptByToken(token);
+    const reused = refreshed
+      ? await this.reuseResolvedAttempt(refreshed)
+      : null;
+
+    if (!refreshed || !reused) {
+      throw error;
+    }
+
+    this.logger.log(
+      `El retorno del intento ${attempt.id} ya fue resuelto por otra solicitud concurrente.`,
+    );
+
+    return this.withReturnInfo(reused, refreshed);
   }
 
   private withReturnInfo(
@@ -522,6 +553,10 @@ export class ConfirmRedirectPaymentService {
       case 'APPROVED':
         return this.approve(attempt, outcome);
       case 'REJECTED': {
+        if (outcome.failureReason === NETWORK_ERROR_FAILURE_REASON) {
+          return this.resolveNetworkError(attempt);
+        }
+
         const failureReason =
           outcome.failureReason ?? GENERIC_REJECTED_FAILURE_REASON;
 
@@ -538,6 +573,37 @@ export class ConfirmRedirectPaymentService {
       }
       default:
         return assertNever(outcome.result);
+    }
+  }
+
+  private async resolveNetworkError(
+    attempt: AttemptWithBill,
+  ): Promise<ConfirmRedirectPaymentResult> {
+    const reconciled = await this.reconcilePendingAttempt(attempt, {
+      rejectWhenMissingAtProvider: false,
+    });
+
+    this.logger.warn(
+      `Error de red al confirmar el intento ${attempt.id}; resultado de la reconciliacion: ${reconciled.kind}.`,
+    );
+
+    switch (reconciled.kind) {
+      case 'APPROVED':
+        return { status: 'APPROVED', payment: reconciled.payment };
+      case 'REJECTED':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: reconciled.failureReason,
+        };
+      case 'STILL_PENDING':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: NETWORK_ERROR_FAILURE_REASON,
+        };
+      default:
+        return assertNever(reconciled);
     }
   }
 
