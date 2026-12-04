@@ -1,4 +1,10 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  THROTTLER_LIMIT,
+  THROTTLER_SKIP,
+  THROTTLER_TTL,
+} from '@nestjs/throttler/dist/throttler.constants';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { AppController } from './app.controller';
@@ -8,15 +14,18 @@ import { PrismaService } from './common/prisma/prisma.service';
 describe('AppController', () => {
   let appController: AppController;
   const queryRaw = jest.fn();
+  const configGet = jest.fn();
 
   beforeEach(async () => {
     queryRaw.mockReset();
+    configGet.mockReset();
 
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
       providers: [
         AppService,
         { provide: PrismaService, useValue: { $queryRaw: queryRaw } },
+        { provide: ConfigService, useValue: { get: configGet } },
       ],
     }).compile();
 
@@ -73,6 +82,66 @@ describe('AppController', () => {
 
       await jest.advanceTimersByTimeAsync(2000);
       await assertion;
+    });
+  });
+
+  describe('staff app config', () => {
+    it('defaults to never blocking when nothing is configured', () => {
+      configGet.mockReturnValue(undefined);
+
+      expect(appController.getStaffAppConfig()).toEqual({
+        minVersionCode: 0,
+        latestVersionName: null,
+        downloadUrl: null,
+      });
+      expect(queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('returns the configured values with a numeric minimum', () => {
+      const values: Record<string, unknown> = {
+        STAFF_APP_MIN_VERSION_CODE: 5,
+        STAFF_APP_LATEST_VERSION_NAME: '1.2',
+        STAFF_APP_DOWNLOAD_URL: 'https://x.cl/app.apk',
+      };
+      configGet.mockImplementation((key: string) => values[key]);
+
+      expect(appController.getStaffAppConfig()).toEqual({
+        minVersionCode: 5,
+        latestVersionName: '1.2',
+        downloadUrl: 'https://x.cl/app.apk',
+      });
+    });
+
+    it('coerces numeric strings and falls back to 0 for garbage', () => {
+      configGet.mockImplementation((key: string) =>
+        key === 'STAFF_APP_MIN_VERSION_CODE' ? '7' : undefined,
+      );
+      expect(appController.getStaffAppConfig().minVersionCode).toBe(7);
+
+      configGet.mockImplementation((key: string) =>
+        key === 'STAFF_APP_MIN_VERSION_CODE' ? 'abc' : undefined,
+      );
+      expect(appController.getStaffAppConfig().minVersionCode).toBe(0);
+    });
+
+    it('is public with its own 60 per minute throttle', () => {
+      const handler = Reflect.get(
+        AppController.prototype,
+        'getStaffAppConfig',
+      ) as object;
+
+      expect(Reflect.getMetadata(THROTTLER_LIMIT + 'default', handler)).toBe(
+        60,
+      );
+      expect(Reflect.getMetadata(THROTTLER_TTL + 'default', handler)).toBe(
+        60000,
+      );
+      expect(
+        Reflect.getMetadata(THROTTLER_SKIP + 'default', handler),
+      ).toBeUndefined();
+      expect(Reflect.getMetadata('path', handler)).toBe(
+        'v1/app-config/staff-app',
+      );
     });
   });
 });

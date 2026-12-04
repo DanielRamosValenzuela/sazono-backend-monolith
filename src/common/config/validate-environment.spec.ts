@@ -163,3 +163,69 @@ describe('validateEnvironment background job flags', () => {
     }
   });
 });
+
+describe('validateEnvironment staff app version gate', () => {
+  it('never blocks by default', () => {
+    const config = validateEnvironment({});
+
+    expect(config.STAFF_APP_MIN_VERSION_CODE).toBe(0);
+    expect(config.STAFF_APP_LATEST_VERSION_NAME).toBeUndefined();
+    expect(config.STAFF_APP_DOWNLOAD_URL).toBeUndefined();
+  });
+
+  it('accepts a valid minimum as a number', () => {
+    expect(
+      validateEnvironment({ STAFF_APP_MIN_VERSION_CODE: '7' })
+        .STAFF_APP_MIN_VERSION_CODE,
+    ).toBe(7);
+  });
+
+  it('rejects negative, decimal and oversized minimums', () => {
+    for (const value of ['-1', '1.5', '1000001']) {
+      expect(() =>
+        validateEnvironment({ STAFF_APP_MIN_VERSION_CODE: value }),
+      ).toThrow();
+    }
+  });
+
+  it('normalizes a non numeric minimum to 0 and blank values to the default', () => {
+    expect(
+      validateEnvironment({ STAFF_APP_MIN_VERSION_CODE: 'abc' })
+        .STAFF_APP_MIN_VERSION_CODE,
+    ).toBe(0);
+    expect(
+      validateEnvironment({
+        STAFF_APP_MIN_VERSION_CODE: '  ',
+        STAFF_APP_LATEST_VERSION_NAME: '  ',
+        STAFF_APP_DOWNLOAD_URL: '  ',
+      }),
+    ).toMatchObject({
+      STAFF_APP_MIN_VERSION_CODE: 0,
+      STAFF_APP_LATEST_VERSION_NAME: undefined,
+      STAFF_APP_DOWNLOAD_URL: undefined,
+    });
+  });
+
+  it('limits the latest version name to 20 characters', () => {
+    expect(
+      validateEnvironment({ STAFF_APP_LATEST_VERSION_NAME: 'v'.repeat(20) })
+        .STAFF_APP_LATEST_VERSION_NAME,
+    ).toHaveLength(20);
+    expect(() =>
+      validateEnvironment({ STAFF_APP_LATEST_VERSION_NAME: 'v'.repeat(21) }),
+    ).toThrow();
+  });
+
+  it('only accepts an https download url', () => {
+    expect(
+      validateEnvironment({ STAFF_APP_DOWNLOAD_URL: 'https://x.cl/app.apk' })
+        .STAFF_APP_DOWNLOAD_URL,
+    ).toBe('https://x.cl/app.apk');
+
+    for (const value of ['http://x.cl/app.apk', 'javascript:alert(1)']) {
+      expect(() =>
+        validateEnvironment({ STAFF_APP_DOWNLOAD_URL: value }),
+      ).toThrow();
+    }
+  });
+});
