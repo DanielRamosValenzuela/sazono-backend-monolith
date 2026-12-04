@@ -13,7 +13,7 @@ No agrega tablas nuevas al esquema Prisma. Todo es lectura/agregacion sobre dato
 - `POST /api/v1/restaurants/bootstrap` (ya existia)
 - `GET /api/v1/restaurants` — lista todos los restaurantes, con `branchCount`/`staffCount`
 - `GET /api/v1/restaurants/platform-metrics` — totales de plataforma, ventas netas por mes (ultimos 12) y top 5 restaurantes por ventas netas. Las ventas netas son pagos `PAID` sin propinas menos reembolsos `SUCCEEDED`, con el mes calculado en la zona horaria de cada restaurante (misma base que los estados de cuenta). Los totales incluyen ademas `lastClosedMonthPeriod`, `lastClosedMonthFee` (comision de Sazono del ultimo mes cerrado: estados DRAFT, ISSUED o PAID), `pendingStatementsCount` (estados ISSUED sin cobrar) y `newLeadsCount` (leads NEW)
-- `GET /api/v1/restaurants/:restaurantId` — detalle: datos del restaurante, sus `branches` y su `staff` completo (con email resuelto contra Supabase Auth, igual que `GET /staff`)
+- `GET /api/v1/restaurants/:restaurantId` — detalle: datos del restaurante (incluye `branchQuota`, `branchCount` con todas sus sucursales y `platformFeeBps`, la comisión de plataforma en puntos base), sus `branches` y su `staff` completo (con email resuelto contra Supabase Auth, igual que `GET /staff`)
 - `PATCH /api/v1/restaurants/:restaurantId` — edita `name`, `legalName`, `defaultLanguage`, `timezone`, `currency`, `status` (`ACTIVE`/`INACTIVE`)
 
 Orden de rutas importante: `platform-metrics` esta declarada antes que `:restaurantId` en el controller para que no la capture el param dinamico.

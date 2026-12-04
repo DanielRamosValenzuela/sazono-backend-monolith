@@ -60,6 +60,7 @@ Endpoint público, sin JWT: el `participantToken` que entrega el personal en el 
 | `payableAmount` | Lo que puede pagar ahora (ver abajo) |
 | `outOfSync` | `true` si la cuenta cambió después de dividirla (ver abajo) |
 | `options[]` | Pasarelas disponibles para pagar (ver abajo) |
+| `tipDefaultPercent`, `tipPresets` | Propina sugerida y botones de propina de la sucursal, los mismos valores que `GET /qr/tables/:qrToken/payment-config`; se omiten mientras el servidor no tenga la configuración de propina |
 
 - `payableAmount` es `min(parte pendiente, saldo de la cuenta)`. La parte pendiente es `allocatedAmount - paidAmount` (nunca menor que 0) solo si el participante está en `PENDING`, `PARTIALLY_PAID` o `FAILED`; en `PAID` o `CANCELLED` es 0.
 - `outOfSync` es `true` cuando la parte pendiente supera el saldo real de la cuenta (la cuenta cambió después de dividirla). El pago se rechaza con 409 `SPLIT_OUT_OF_SYNC` (trae `remainingAmount`) y hay que pedir un enlace nuevo al personal.

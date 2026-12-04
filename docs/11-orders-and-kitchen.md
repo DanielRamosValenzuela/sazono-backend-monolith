@@ -24,7 +24,7 @@ Este slice conecta la carta publicada con la operacion real de la mesa:
 ## Endpoints publicos QR
 
 - `GET /api/v1/qr/tables/:qrToken/menu`
-- `POST /api/v1/qr/tables/:qrToken/orders` — también acepta `Idempotency-Key`
+- `POST /api/v1/qr/tables/:qrToken/orders` — también acepta `Idempotency-Key`; hasta 30 líneas por pedido (31 responde 400; el pedido de staff admite hasta 50)
 - `GET /api/v1/qr/tables/:qrToken/orders`
 
 ## Reglas activas
