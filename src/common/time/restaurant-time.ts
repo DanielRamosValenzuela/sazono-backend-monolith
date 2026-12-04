@@ -1,4 +1,5 @@
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -14,17 +15,30 @@ type ZonedParts = {
   second: number;
 };
 
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zonedFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = zonedFormatters.get(timeZone);
+
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    zonedFormatters.set(timeZone, formatter);
+  }
+
+  return formatter;
+}
+
 function readZonedParts(date: Date, timeZone: string): ZonedParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(date);
+  const parts = zonedFormatter(timeZone).formatToParts(date);
   const read = (type: string): number =>
     Number(parts.find((part) => part.type === type)?.value ?? 0);
 
@@ -56,11 +70,17 @@ const pad = (value: number): string => String(value).padStart(2, '0');
 
 export function isValidTimeZone(timeZone: string): boolean {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
+    zonedFormatter(timeZone);
     return true;
   } catch {
     return false;
   }
+}
+
+export function safeTimeZone(timeZone: string | null | undefined): string {
+  return timeZone && isValidTimeZone(timeZone)
+    ? timeZone
+    : DEFAULT_RESTAURANT_TIMEZONE;
 }
 
 export function isDateKey(value: string): boolean {
@@ -111,13 +131,36 @@ export function zonedStartOfDay(dateKey: string, timeZone: string): Date {
   return new Date(instant);
 }
 
+export function zonedWeekdayMinute(
+  date: Date,
+  timeZone: string,
+): { isoDay: number; minute: number; dateKey: string } {
+  const parts = readZonedParts(date, timeZone);
+  const dateKey = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+  const utcDay = new Date(`${dateKey}T00:00:00.000Z`).getUTCDay();
+
+  return {
+    isoDay: utcDay === 0 ? 7 : utcDay,
+    minute: parts.hour * 60 + parts.minute,
+    dateKey,
+  };
+}
+
 export function zonedInstantAt(
   dateKey: string,
   hour: number,
   timeZone: string,
 ): Date {
+  return zonedInstantAtMinute(dateKey, hour * 60, timeZone);
+}
+
+export function zonedInstantAtMinute(
+  dateKey: string,
+  minute: number,
+  timeZone: string,
+): Date {
   const wallClockAsUtc =
-    new Date(`${dateKey}T00:00:00.000Z`).getTime() + hour * HOUR_MS;
+    new Date(`${dateKey}T00:00:00.000Z`).getTime() + minute * MINUTE_MS;
   const firstGuess =
     wallClockAsUtc - zonedOffsetMs(new Date(wallClockAsUtc), timeZone);
   let instant = wallClockAsUtc - zonedOffsetMs(new Date(firstGuess), timeZone);

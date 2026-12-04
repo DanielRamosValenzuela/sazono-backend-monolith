@@ -4,9 +4,12 @@ import {
   daysBetweenDateKeys,
   formatZonedDateTime,
   isDateKey,
+  safeTimeZone,
   zonedDateKey,
   zonedInstantAt,
+  zonedInstantAtMinute,
   zonedStartOfDay,
+  zonedWeekdayMinute,
 } from './restaurant-time';
 
 const SANTIAGO = 'America/Santiago';
@@ -131,6 +134,100 @@ describe('restaurant-time', () => {
       expect(
         businessDateKey(new Date('2026-12-01T05:00:00.000Z'), SANTIAGO, 4),
       ).toBe('2026-11-30');
+    });
+  });
+
+  describe('safeTimeZone', () => {
+    it('keeps a valid zone and falls back to Santiago for null, empty or invalid zones', () => {
+      expect(safeTimeZone('America/Bogota')).toBe('America/Bogota');
+      expect(safeTimeZone(SANTIAGO)).toBe(SANTIAGO);
+      expect(safeTimeZone(null)).toBe(SANTIAGO);
+      expect(safeTimeZone(undefined)).toBe(SANTIAGO);
+      expect(safeTimeZone('')).toBe(SANTIAGO);
+      expect(safeTimeZone('Mars/Olympus')).toBe(SANTIAGO);
+    });
+  });
+
+  describe('zonedWeekdayMinute', () => {
+    it('reads the ISO weekday, the minute of the day and the date key in one call', () => {
+      expect(
+        zonedWeekdayMinute(new Date('2026-12-07T03:00:00.000Z'), SANTIAGO),
+      ).toEqual({ isoDay: 1, minute: 0, dateKey: '2026-12-07' });
+      expect(
+        zonedWeekdayMinute(new Date('2026-12-14T02:59:00.000Z'), SANTIAGO),
+      ).toEqual({ isoDay: 7, minute: 23 * 60 + 59, dateKey: '2026-12-13' });
+    });
+
+    it('follows the zone, not UTC, when the day changes', () => {
+      const instant = new Date('2026-12-05T01:30:00.000Z');
+
+      expect(zonedWeekdayMinute(instant, SANTIAGO)).toEqual({
+        isoDay: 5,
+        minute: 22 * 60 + 30,
+        dateKey: '2026-12-04',
+      });
+      expect(zonedWeekdayMinute(instant, 'Asia/Tokyo')).toEqual({
+        isoDay: 6,
+        minute: 10 * 60 + 30,
+        dateKey: '2026-12-05',
+      });
+    });
+
+    it('keeps the local wall clock around the spring daylight saving jump of Chile', () => {
+      expect(
+        zonedWeekdayMinute(new Date('2026-09-06T03:59:00.000Z'), SANTIAGO),
+      ).toEqual({ isoDay: 6, minute: 23 * 60 + 59, dateKey: '2026-09-05' });
+      expect(
+        zonedWeekdayMinute(new Date('2026-09-06T04:00:00.000Z'), SANTIAGO),
+      ).toEqual({ isoDay: 7, minute: 60, dateKey: '2026-09-06' });
+    });
+  });
+
+  describe('zonedInstantAtMinute', () => {
+    it('resolves minutes of the day in summer and winter', () => {
+      expect(
+        zonedInstantAtMinute('2026-01-15', 90, SANTIAGO).toISOString(),
+      ).toBe('2026-01-15T04:30:00.000Z');
+      expect(
+        zonedInstantAtMinute('2026-07-15', 90, SANTIAGO).toISOString(),
+      ).toBe('2026-07-15T05:30:00.000Z');
+    });
+
+    it('accepts minutes past 1440 for windows that cross midnight', () => {
+      expect(
+        zonedInstantAtMinute('2026-12-01', 1500, SANTIAGO).toISOString(),
+      ).toBe(zonedInstantAtMinute('2026-12-02', 60, SANTIAGO).toISOString());
+      expect(
+        zonedInstantAtMinute('2026-12-01', 1500, SANTIAGO).toISOString(),
+      ).toBe('2026-12-02T04:00:00.000Z');
+    });
+
+    it('matches zonedInstantAt for whole hours on regular and daylight saving days', () => {
+      for (const key of [
+        '2026-01-15',
+        '2026-07-15',
+        '2026-09-05',
+        '2026-09-06',
+        '2026-04-05',
+      ]) {
+        for (const hour of [0, 4, 12, 23]) {
+          expect(
+            zonedInstantAtMinute(key, hour * 60, SANTIAGO).toISOString(),
+          ).toBe(zonedInstantAt(key, hour, SANTIAGO).toISOString());
+        }
+      }
+    });
+
+    it('moves a minute that does not exist in the spring jump to the first valid hour', () => {
+      expect(
+        zonedInstantAtMinute('2026-09-06', 30, SANTIAGO).toISOString(),
+      ).toBe('2026-09-06T04:30:00.000Z');
+      expect(
+        zonedWeekdayMinute(
+          zonedInstantAtMinute('2026-09-06', 30, SANTIAGO),
+          SANTIAGO,
+        ).minute,
+      ).toBe(90);
     });
   });
 });
