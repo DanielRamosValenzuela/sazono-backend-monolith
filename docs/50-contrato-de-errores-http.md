@@ -51,6 +51,10 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `TIP_CONFIG_UNAVAILABLE`        | 503    | `PATCH /branches/:id` con `tipDefaultPercent` o `tipPresets` antes de aplicar la migración de propina                                                                                   |                     |
 | `ORDER_IDEMPOTENCY_KEY_INVALID` | 400    | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]` (doc 11)                                                    |                     |
 | `IDEMPOTENCY_KEY_REUSED`        | 409    | las mismas rutas de pedidos con una clave ya usada por otro pedido o por otra sesión de mesa (staff) u otra mesa (QR) de la sucursal (doc 11); también `POST terminal-charges` (doc 49) |                     |
+| `MENU_PUBLISH_CONFLICT`         | 409    | `POST /menus/:menuId/publish` cuando otra publicación ganó la carrera o la carta ya no es borrador al entrar a la transacción (doc 10)                                                  |                     |
+| `IMAGE_TYPE_UNSUPPORTED`        | 400    | subir imagen de item u opción de modificador cuyo contenido no es JPEG, PNG ni WEBP (se revisa la firma del archivo, no el nombre; GIF no se acepta) (doc 10)                           |                     |
+| `IMAGE_INVALID`                 | 400    | las mismas rutas con una imagen dañada o incompleta que `sharp` no puede decodificar (doc 10)                                                                                           |                     |
+| `IMAGE_DIMENSIONS_TOO_LARGE`    | 400    | las mismas rutas con una imagen de más de 40 millones de píxeles (doc 10)                                                                                                               |                     |
 
 ## Reglas para errores nuevos
 

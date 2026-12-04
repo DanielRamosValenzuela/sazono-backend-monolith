@@ -24,7 +24,7 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `POST /api/v1/menus/categories/:menuCategoryId/items`
 - `PATCH /api/v1/menus/items/:menuItemId` — edita cualquier campo editable de `CreateMenuItemDto` (nombre, descripción, precio, sku, tipo, estación, disponibilidad, `dietaryTags`, `sortOrder`); acepta además `menuCategoryId` para mover el item a otra categoría de la misma carta DRAFT (sin `sortOrder` queda al final)
 - `PATCH /api/v1/menus/categories/:menuCategoryId/items/reorder` — reordena todos los items de la categoria en una transaccion (body `{ orderedItemIds: [] }`, arreglo completo)
-- `POST /api/v1/menus/items/:menuItemId/media` — multipart (`file`), sube/reemplaza la imagen principal del item en el bucket publico `menu-media` de Supabase Storage
+- `POST /api/v1/menus/items/:menuItemId/media` — multipart (`file`), sube/reemplaza la imagen principal del item en el bucket publico `menu-media` de Supabase Storage; la imagen se procesa antes de guardarse (sección "Imágenes de la carta")
 - `DELETE /api/v1/menus/items/:menuItemId/media` — quita la imagen principal
 - `PUT /api/v1/menus/categories/:menuCategoryId/translations/:locale` — crea o reemplaza la traduccion de `name` de la categoria para ese locale
 - `PUT /api/v1/menus/items/:menuItemId/translations/:locale` — crea o reemplaza la traduccion de `name`/`description` del item para ese locale
@@ -83,6 +83,25 @@ Todas exigen rol `ADMIN` en la sucursal y responden 204 sin cuerpo. Un id inexis
 | `DELETE /menus/modifier-options/:modifierOptionId` | Borra la opción con sus sub-grupos. Responde 409 `MODIFIER_OPTION_REQUIRED` si el grupo quedaría con menos opciones que su mínimo (un grupo obligatorio exige al menos una) y el grupo raíz está en la carta publicada: agrega otra opción o márcala como agotada con `PATCH .../availability`. `order_item_modifiers.modifier_option_id` pasa a `NULL` en las órdenes ya hechas |
 
 Los parámetros `cascade` y `detach` aceptan `true` o `false` (`DeleteMenuCategoryQueryDto`, `DeleteModifierGroupQueryDto`); cualquier otro valor responde 400. Los grupos anidados del doc 41 usan las mismas rutas: al eliminar una opción se eliminan en cascada los sub-grupos que cuelgan de ella.
+
+## Imágenes de la carta
+
+`POST /menus/items/:menuItemId/media` y `POST /menus/modifier-options/:modifierOptionId/image` (solo `ADMIN`, la carta debe estar en `DRAFT` en el caso del item) pasan cada archivo por `sharp` antes de guardarlo (`application/process-menu-image.ts`):
+
+- Entrada: campo multipart `file`, hasta 5 MB (413 `PAYLOAD_TOO_LARGE`) y firma real JPEG, PNG o WEBP; el nombre y el `Content-Type` que declara el cliente no cuentan. GIF no se acepta (400 `IMAGE_TYPE_UNSUPPORTED`), como cualquier archivo que no sea una imagen.
+- Un archivo con firma válida pero dañado o incompleto responde 400 `IMAGE_INVALID`; uno de más de 40 millones de píxeles responde 400 `IMAGE_DIMENSIONS_TOO_LARGE` (`limitInputPixels`, protege la memoria).
+- Se aplica la orientación EXIF, se eliminan todos los metadatos (EXIF, GPS, ICC, XMP: ninguna foto sale del servidor con la ubicación), se reduce con `fit: 'inside'` a un máximo de 1200 px en el lado más largo sin agrandar nunca, y se codifica como WebP calidad 80.
+- Se guarda siempre `image/webp` en `menu-items/{menuItemId}/{hash}.webp` o `modifier-options/{modifierOptionId}/{hash}.webp`, donde `hash` son los 16 primeros caracteres del SHA-256 de los bytes ya procesados, con `Cache-Control: public, max-age=31536000` (`MENU_MEDIA_CACHE_CONTROL`). Subir la misma imagen dos veces cae en la misma ruta; al reemplazar se borra el objeto anterior si ninguna otra fila lo usa.
+- Medido en QA con una foto de 4000x3000 (4,7 MB, orientación EXIF 6) y un PNG de 320x200 (1,4 KB): salen un WebP de 900x1200 y 641 KB sin metadatos y un WebP de 320x200 y 202 B. El CDN de Supabase puede seguir entregando unos minutos un objeto ya borrado porque lo cachea un año.
+
+## Publicar una carta
+
+`POST /menus/:menuId/publish` valida la carta (`MENU_NOT_PUBLISHABLE`) y luego abre una transacción que solo contiene las escrituras: toma el candado de aviso `menu-publish:{branchId}`, archiva la carta publicada anterior, publica esta con un `updateMany` condicionado a `status = DRAFT`, actualiza `defaultMenuId` y registra la auditoría. La carta de la respuesta se lee después del commit, así que el candado ya no espera una lectura del árbol completo (5 sentencias dentro de la transacción en lugar de 6; en total la ruta ejecuta 7 sentencias, medido con `$on("query")` de Prisma contra QA).
+
+- Dos borradores de la misma sucursal publicados a la vez se serializan por el candado: ambos responden 201 y queda exactamente una carta `PUBLISHED` (la última archiva a la primera).
+- Dos publicaciones simultáneas del mismo borrador: una responde 201 y la otra 409 `MENU_PUBLISH_CONFLICT` (también cuando el `updateMany` no cambia ninguna fila o la base responde `P2002` por el índice parcial único `menus_one_published_per_branch`).
+- Publicar de nuevo una carta que ya está `PUBLISHED` responde 409 sin cambiar nada (ni estados, ni `defaultMenuId`, ni auditoría).
+- Pruebas: `application/publish-menu.concurrency.spec.ts` (base de datos simulada que serializa los escritores, con y sin candado).
 
 ## Reglas activas
 
