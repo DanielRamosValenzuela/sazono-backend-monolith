@@ -347,6 +347,7 @@ export class UpdateBranchService {
         },
         include: {
           settings: true,
+          restaurant: { select: { timezone: true } },
         },
       });
     });

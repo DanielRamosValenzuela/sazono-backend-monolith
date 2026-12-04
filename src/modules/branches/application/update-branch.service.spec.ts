@@ -20,6 +20,7 @@ import { UpdateBranchService } from './update-branch.service';
 
 type BranchWithSettingsResult = {
   id: string;
+  restaurant?: { timezone: string };
   restaurantId: string;
   name: string;
   address: string | null;
@@ -177,6 +178,7 @@ describe('UpdateBranchService', () => {
         name: 'Providencia Renovada',
         address: null,
         status: BranchStatus.INACTIVE,
+        restaurant: { timezone: 'America/Lima' },
         settings: {
           qrOrderingEnabled: false,
           qrPaymentMode: 'prepaid_order',
@@ -256,6 +258,14 @@ describe('UpdateBranchService', () => {
         discountApprovalAmount: null,
         requireOpenCashSession: false,
         businessDayStartHour: 4,
+        timeZone: 'America/Lima',
+      },
+    });
+    expect(branchFindUniqueOrThrowMock).toHaveBeenCalledWith({
+      where: { id: 'branch-1' },
+      include: {
+        settings: true,
+        restaurant: { select: { timezone: true } },
       },
     });
   });

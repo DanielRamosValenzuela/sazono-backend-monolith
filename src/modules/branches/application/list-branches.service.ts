@@ -36,6 +36,7 @@ export class ListBranchesService {
       },
       include: {
         settings: true,
+        restaurant: { select: { timezone: true } },
       },
       orderBy: {
         name: 'asc',

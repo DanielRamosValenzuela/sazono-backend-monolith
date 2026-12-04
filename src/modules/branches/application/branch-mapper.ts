@@ -1,10 +1,12 @@
 import type { Branch, BranchSettings } from '@prisma/client';
+import { DEFAULT_RESTAURANT_TIMEZONE } from '../../../common/time/restaurant-time';
 import { isQrOrderingEnabled } from '../../floor/domain/qr-branch-availability';
 import type { BranchResponseDto } from '../presentation/http/dto/branch.dto';
 import type { TipConfig } from './branch-tip-config.service';
 
 type BranchWithSettings = Branch & {
   settings: BranchSettings | null;
+  restaurant?: { timezone: string } | null;
 };
 
 export function mapBranchToResponse(
@@ -34,6 +36,7 @@ export function mapBranchToResponse(
         branch.settings?.discountApprovalAmount?.toString() ?? null,
       requireOpenCashSession: branch.settings?.requireOpenCashSession ?? false,
       businessDayStartHour: branch.settings?.businessDayStartHour ?? 4,
+      timeZone: branch.restaurant?.timezone ?? DEFAULT_RESTAURANT_TIMEZONE,
       ...(tipConfig ?? {}),
     },
   };
