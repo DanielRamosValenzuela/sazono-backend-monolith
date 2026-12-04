@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsISO8601,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -13,6 +14,10 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+
+export const AUDIT_SOURCES = ['STAFF', 'PLATFORM', 'SYSTEM'] as const;
+
+export type AuditSource = (typeof AUDIT_SOURCES)[number];
 
 export class ListAuditLogsQueryDto {
   @ApiPropertyOptional({
@@ -52,6 +57,15 @@ export class ListAuditLogsQueryDto {
   entityType?: string;
 
   @ApiPropertyOptional({
+    enum: AUDIT_SOURCES,
+    description:
+      'STAFF: acciones de personas del restaurante; PLATFORM: cambios hechos por el equipo de Sazono; SYSTEM: automatismos, comensales sin sesion y dispositivos.',
+  })
+  @IsOptional()
+  @IsIn(AUDIT_SOURCES)
+  source?: AuditSource;
+
+  @ApiPropertyOptional({
     description: 'Valor nextCursor de la pagina anterior.',
   })
   @IsOptional()
@@ -66,6 +80,20 @@ export class ListAuditLogsQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class AuditLogBillResponseDto {
+  @ApiProperty({ nullable: true, type: Number })
+  number!: number | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  tableName!: string | null;
+
+  @ApiProperty()
+  isCounter!: boolean;
+
+  @ApiProperty({ nullable: true, type: Number })
+  ticketNumber!: number | null;
 }
 
 export class AuditLogEntryResponseDto {
@@ -93,6 +121,9 @@ export class AuditLogEntryResponseDto {
   @ApiProperty({ enum: Role, enumName: 'Role', nullable: true })
   actorRole!: Role | null;
 
+  @ApiProperty({ enum: AUDIT_SOURCES })
+  actorKind!: AuditSource;
+
   @ApiProperty({ nullable: true })
   reason!: string | null;
 
@@ -101,6 +132,9 @@ export class AuditLogEntryResponseDto {
 
   @ApiProperty({ nullable: true, type: Object })
   after!: Prisma.JsonValue | null;
+
+  @ApiProperty({ type: AuditLogBillResponseDto, nullable: true })
+  bill!: AuditLogBillResponseDto | null;
 }
 
 export class ListAuditLogsResponseDto {

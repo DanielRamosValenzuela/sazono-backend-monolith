@@ -214,20 +214,22 @@ export class CardTerminalsService {
       );
     }
 
+    const applied = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.externalId !== undefined
+        ? { externalId: dto.externalId.trim() || null }
+        : {}),
+      ...(dto.config !== undefined
+        ? { config: sanitizeTerminalConfig(dto.config) }
+        : {}),
+      ...(dto.active !== undefined ? { active: dto.active } : {}),
+    };
+
     try {
       const terminal = await this.prisma.$transaction(async (tx) => {
         const updated = await tx.cardTerminal.update({
           where: { id: terminalId },
-          data: {
-            ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-            ...(dto.externalId !== undefined
-              ? { externalId: dto.externalId.trim() || null }
-              : {}),
-            ...(dto.config !== undefined
-              ? { config: sanitizeTerminalConfig(dto.config) }
-              : {}),
-            ...(dto.active !== undefined ? { active: dto.active } : {}),
-          },
+          data: applied,
         });
 
         await this.audit.record(tx, {
@@ -238,7 +240,7 @@ export class CardTerminalsService {
           action: 'CARD_TERMINAL_UPDATED',
           entityType: 'CardTerminal',
           entityId: terminalId,
-          after: { ...dto } as Prisma.InputJsonValue,
+          after: applied,
         });
 
         return updated;

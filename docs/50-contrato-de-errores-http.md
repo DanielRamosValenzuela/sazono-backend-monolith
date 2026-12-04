@@ -55,6 +55,9 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `IMAGE_TYPE_UNSUPPORTED`        | 400    | subir imagen de item u opción de modificador cuyo contenido no es JPEG, PNG ni WEBP (se revisa la firma del archivo, no el nombre; GIF no se acepta) (doc 10)                           |                     |
 | `IMAGE_INVALID`                 | 400    | las mismas rutas con una imagen dañada o incompleta que `sharp` no puede decodificar (doc 10)                                                                                           |                     |
 | `IMAGE_DIMENSIONS_TOO_LARGE`    | 400    | las mismas rutas con una imagen de más de 40 millones de píxeles (doc 10)                                                                                                               |                     |
+| `AUDIT_CURSOR_INVALID`          | 400    | `GET /branches/:branchId/audit-logs` con un `cursor` mal formado (doc 07)                                                                                                               |                     |
+| `AUDIT_DATE_INVALID`            | 400    | la misma ruta con una fecha `YYYY-MM-DD` inexistente o un `from`/`to` ISO que no es un instante real (`2026-W10`, `2026-060`) (doc 07)                                                  |                     |
+| `AUDIT_RANGE_INVALID`           | 400    | la misma ruta con `from` posterior a `to` (doc 07)                                                                                                                                      |                     |
 
 ## Reglas para errores nuevos
 

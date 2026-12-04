@@ -151,18 +151,22 @@ export class ApprovalPinService {
       });
     }
 
-    await this.auditService.record(null, {
-      restaurantId: context.restaurantId,
-      branchId,
-      actorStaffUserId: context.staffUserId,
-      actorRole: Role.CASHIER,
-      action: options.failureAction,
-      entityType: 'StaffUser',
-      entityId: approverRole.staffUser.id,
-      after: { ...options.entityContext, reason: result },
-      ip: requestMeta.ip,
-      userAgent: requestMeta.userAgent,
-    });
+    await this.auditService.record(
+      null,
+      {
+        restaurantId: context.restaurantId,
+        branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.CASHIER,
+        action: options.failureAction,
+        entityType: 'StaffUser',
+        entityId: approverRole.staffUser.id,
+        after: { ...options.entityContext, reason: result },
+        ip: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+      },
+      { failClosed: true },
+    );
 
     throw new ForbiddenException({
       message: 'PIN invalido.',

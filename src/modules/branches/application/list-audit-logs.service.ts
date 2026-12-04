@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { isUUID } from 'class-validator';
+import { auditActorKind } from '../../../common/audit/audit.service';
+import { redactAuditPayload } from '../../../common/audit/audit-redaction';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -12,6 +14,8 @@ import {
 } from '../../../common/time/restaurant-time';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
+  AuditLogBillResponseDto,
+  AuditSource,
   ListAuditLogsQueryDto,
   ListAuditLogsResponseDto,
 } from '../presentation/http/dto/audit-logs.dto';
@@ -34,10 +38,73 @@ function decodeCursor(cursor: string): CursorPosition {
   const createdAt = new Date(createdAtRaw ?? '');
 
   if (Number.isNaN(createdAt.getTime()) || !id || !isUUID(id)) {
-    throw new BadRequestException('El cursor indicado no es válido.');
+    throw new BadRequestException({
+      message: 'El cursor indicado no es válido.',
+      code: 'AUDIT_CURSOR_INVALID',
+    });
   }
 
   return { createdAt, id };
+}
+
+function invalidDate(): BadRequestException {
+  return new BadRequestException({
+    message: 'La fecha indicada no es válida.',
+    code: 'AUDIT_DATE_INVALID',
+  });
+}
+
+function sourceClause(source: AuditSource): Prisma.AuditLogWhereInput {
+  if (source === 'STAFF') {
+    return { actorStaffUserId: { not: null } };
+  }
+
+  if (source === 'PLATFORM') {
+    return { actorPlatformAdminId: { not: null } };
+  }
+
+  return { actorStaffUserId: null, actorPlatformAdminId: null };
+}
+
+function billIdOf(value: Prisma.JsonValue | null): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+
+  const billId = value.billId;
+
+  return typeof billId === 'string' && isUUID(billId) ? billId : null;
+}
+
+function billIdsOf(row: {
+  entityType: string;
+  entityId: string;
+  before: Prisma.JsonValue | null;
+  after: Prisma.JsonValue | null;
+}): string[] {
+  const ids = [billIdOf(row.before), billIdOf(row.after)];
+
+  if (row.entityType === 'Bill' && isUUID(row.entityId)) {
+    ids.push(row.entityId);
+  }
+
+  return ids.filter((id): id is string => id !== null);
+}
+
+function omitInternalNotes(
+  value: Prisma.JsonValue | undefined,
+): Prisma.JsonValue | null {
+  if (value === undefined) {
+    return null;
+  }
+
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => key !== 'notes'),
+  );
 }
 
 @Injectable()
@@ -58,13 +125,26 @@ export class ListAuditLogsService {
       branchId,
       [Role.ADMIN],
     );
+    const staffContext =
+      await this.branchAccessService.getStaffContext(authUser);
     const limit = query.limit ?? DEFAULT_LIMIT;
     const { from, to } = await this.resolveRange(branchId, query);
     const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
 
     const and: Prisma.AuditLogWhereInput[] = [
-      { OR: [{ branchId }, { branchId: null }] },
+      {
+        OR: [
+          { branchId },
+          staffContext.isRestaurantOwner
+            ? { branchId: null }
+            : { branchId: null, actorStaffUserId: context.staffUserId },
+        ],
+      },
     ];
+
+    if (query.source) {
+      and.push(sourceClause(query.source));
+    }
 
     if (cursor) {
       and.push({
@@ -98,35 +178,81 @@ export class ListAuditLogsService {
         ),
       ),
     ];
-    const actors = actorIds.length
-      ? await this.prisma.staffUser.findMany({
-          where: { id: { in: actorIds }, restaurantId: context.restaurantId },
-          select: { id: true, firstName: true, lastName: true },
-        })
-      : [];
+    const billIds = [...new Set(page.flatMap((row) => billIdsOf(row)))];
+    const [actors, bills] = await Promise.all([
+      actorIds.length
+        ? this.prisma.staffUser.findMany({
+            where: { id: { in: actorIds }, restaurantId: context.restaurantId },
+            select: { id: true, firstName: true, lastName: true },
+          })
+        : [],
+      billIds.length
+        ? this.prisma.bill.findMany({
+            where: { id: { in: billIds }, branchId },
+            select: {
+              id: true,
+              number: true,
+              tableSession: {
+                select: {
+                  isCounter: true,
+                  ticketNumber: true,
+                  table: { select: { name: true } },
+                },
+              },
+            },
+            relationLoadStrategy: 'join',
+          })
+        : [],
+    ]);
     const actorNames = new Map(
       actors.map((actor) => [
         actor.id,
         `${actor.firstName} ${actor.lastName}`.trim(),
       ]),
     );
+    const billLabels = new Map<string, AuditLogBillResponseDto>(
+      bills.map((bill) => [
+        bill.id,
+        {
+          number: bill.number,
+          tableName: bill.tableSession.isCounter
+            ? null
+            : (bill.tableSession.table?.name ?? null),
+          isCounter: bill.tableSession.isCounter,
+          ticketNumber: bill.tableSession.ticketNumber,
+        },
+      ]),
+    );
 
     return {
-      items: page.map((row) => ({
-        auditLogId: row.id,
-        createdAt: row.createdAt.toISOString(),
-        action: row.action,
-        entityType: row.entityType,
-        entityId: row.entityId,
-        actorStaffUserId: row.actorStaffUserId,
-        actorName: row.actorStaffUserId
-          ? (actorNames.get(row.actorStaffUserId) ?? null)
-          : null,
-        actorRole: row.actorRole,
-        reason: row.reason,
-        before: row.before,
-        after: row.after,
-      })),
+      items: page.map((row) => {
+        const actorKind = auditActorKind(row);
+        const isStaff = actorKind === 'STAFF';
+        const isPlatform = actorKind === 'PLATFORM';
+        const before = redactAuditPayload(row.before);
+        const after = redactAuditPayload(row.after);
+        const reason = redactAuditPayload(row.reason);
+        const billId = billIdsOf(row).find((id) => billLabels.has(id));
+
+        return {
+          auditLogId: row.id,
+          createdAt: row.createdAt.toISOString(),
+          action: row.action,
+          entityType: row.entityType,
+          entityId: row.entityId,
+          actorStaffUserId: isStaff ? row.actorStaffUserId : null,
+          actorName:
+            isStaff && row.actorStaffUserId
+              ? (actorNames.get(row.actorStaffUserId) ?? null)
+              : null,
+          actorRole: isStaff ? row.actorRole : null,
+          actorKind,
+          reason: !isPlatform && typeof reason === 'string' ? reason : null,
+          before: isPlatform ? omitInternalNotes(before) : (before ?? null),
+          after: isPlatform ? omitInternalNotes(after) : (after ?? null),
+          bill: billId ? (billLabels.get(billId) ?? null) : null,
+        };
+      }),
       nextCursor:
         rows.length > limit ? encodeCursor(page[page.length - 1]) : null,
     };
@@ -138,16 +264,11 @@ export class ListAuditLogsService {
   ): Promise<{ from?: Date; to?: Date }> {
     const isDateOnly = (value: string | undefined) =>
       value !== undefined && DATE_ONLY_PATTERN.test(value);
-
-    if (!isDateOnly(query.from) && !isDateOnly(query.to)) {
-      return {
-        from: query.from ? new Date(query.from) : undefined,
-        to: query.to ? new Date(query.to) : undefined,
-      };
-    }
-
     const timeZone =
-      (await this.branchTimezone.find(branchId)) ?? DEFAULT_RESTAURANT_TIMEZONE;
+      isDateOnly(query.from) || isDateOnly(query.to)
+        ? ((await this.branchTimezone.find(branchId)) ??
+          DEFAULT_RESTAURANT_TIMEZONE)
+        : DEFAULT_RESTAURANT_TIMEZONE;
     const bound = (
       value: string | undefined,
       edge: 'start' | 'end',
@@ -161,7 +282,7 @@ export class ListAuditLogsService {
       }
 
       if (!isDateKey(value)) {
-        throw new BadRequestException('La fecha indicada no es válida.');
+        throw invalidDate();
       }
 
       return edge === 'start'
@@ -170,7 +291,23 @@ export class ListAuditLogsService {
             zonedStartOfDay(addDaysToDateKey(value, 1), timeZone).getTime() - 1,
           );
     };
+    const from = bound(query.from, 'start');
+    const to = bound(query.to, 'end');
 
-    return { from: bound(query.from, 'start'), to: bound(query.to, 'end') };
+    if (
+      (from && Number.isNaN(from.getTime())) ||
+      (to && Number.isNaN(to.getTime()))
+    ) {
+      throw invalidDate();
+    }
+
+    if (from && to && from.getTime() > to.getTime()) {
+      throw new BadRequestException({
+        message: 'La fecha inicial no puede ser posterior a la final.',
+        code: 'AUDIT_RANGE_INVALID',
+      });
+    }
+
+    return { from, to };
   }
 }

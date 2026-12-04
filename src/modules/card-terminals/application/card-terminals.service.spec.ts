@@ -14,6 +14,7 @@ describe('CardTerminalsService live terminal verification', () => {
   const createMock = jest.fn();
   const updateMock = jest.fn();
   const findFirstMock = jest.fn();
+  const recordMock = jest.fn();
   const authUser = {} as JwtPayload;
   const tx = { cardTerminal: { create: createMock, update: updateMock } };
   const service = new CardTerminalsService(
@@ -24,7 +25,7 @@ describe('CardTerminalsService live terminal verification', () => {
         callback(tx),
     } as unknown as PrismaService,
     { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
-    { record: jest.fn() } as unknown as AuditService,
+    { record: recordMock } as unknown as AuditService,
     {
       assertAdapterAllowed: jest.fn(),
     } as unknown as CardTerminalsConfigService,
@@ -128,5 +129,32 @@ describe('CardTerminalsService live terminal verification', () => {
         externalId: 'TYPO',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+  it('audits only the applied fields with the sanitized config', async () => {
+    terminalExistsMock.mockResolvedValue(true);
+
+    await service.update(authUser, 'branch-1', 'terminal-1', {
+      name: '  Caja 2  ',
+      config: { delayMs: 5, secretKey: 'x', junk: { a: 1 } },
+    });
+
+    expect(recordMock).toHaveBeenCalledTimes(1);
+    const input = (
+      recordMock.mock.calls[0] as [unknown, { after: unknown; action: string }]
+    )[1];
+    expect(input.action).toBe('CARD_TERMINAL_UPDATED');
+    expect(input.after).toEqual({ name: 'Caja 2', config: { delayMs: 5 } });
+    expect(JSON.stringify(input.after)).not.toContain('secretKey');
+  });
+
+  it('audits a cleared external id as null and the active flag', async () => {
+    await service.update(authUser, 'branch-1', 'terminal-1', {
+      externalId: '   ',
+      active: true,
+    });
+
+    expect(
+      (recordMock.mock.calls[0] as [unknown, { after: unknown }])[1].after,
+    ).toEqual({ externalId: null, active: true });
   });
 });
