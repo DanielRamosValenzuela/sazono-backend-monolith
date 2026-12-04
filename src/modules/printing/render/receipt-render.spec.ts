@@ -1,9 +1,11 @@
 import {
   buildReceiptDocument,
+  buildMoveNoticeDocument,
   buildReprintDocument,
   buildVoidDocument,
   withDeliveryBanners,
 } from '../domain/receipt-builder';
+import { isReceiptDocument } from '../domain/receipt-document';
 import type { ReceiptDocument } from '../domain/receipt-document';
 import { encodeText } from './codepages';
 import { renderEscPos, toHex } from './escpos.renderer';
@@ -395,5 +397,66 @@ describe('HTML renderer', () => {
     });
 
     expect(fragment.split('class="receipt"').length - 1).toBe(2);
+  });
+});
+
+describe('table change notice', () => {
+  const NOW = new Date(SENT_AT.getTime() + 20 * 60_000);
+  const notice = () =>
+    buildMoveNoticeDocument(referenceDocument(), {
+      now: NOW,
+      timezone: 'America/Santiago',
+      fromLabel: 'MESA 4',
+      toLabel: 'MESA 7',
+      byLabel: 'Pérez, Ana',
+      ticketNumbers: ['#01-023', '#01-024'],
+    });
+
+  it('is a valid single copy comanda without lines, notes, customer or waiter', () => {
+    const doc = notice();
+
+    expect(isReceiptDocument(doc)).toBe(true);
+    expect(doc.kind).toBe('COMANDA');
+    expect(doc.copies).toBe(1);
+    expect(doc.lines).toEqual([]);
+    expect(doc.meta.orderNotes).toBeNull();
+    expect(doc.meta.customerLabel).toBeNull();
+    expect(doc.meta.staffLabel).toBe('');
+    expect(doc.meta.placeLabel).toBe('MESA 7');
+    expect(doc.header.number).toBe('#01-023');
+  });
+
+  it('carries the banners and sanitizes arrows and accents', () => {
+    const doc = buildMoveNoticeDocument(referenceDocument(), {
+      now: NOW,
+      timezone: 'America/Santiago',
+      fromLabel: 'MESA 4',
+      toLabel: 'MESA Ñ→7',
+      byLabel: 'Pérez, Ana',
+      ticketNumbers: ['#01-023'],
+    });
+
+    expect(doc.banners).toEqual([
+      'CAMBIO DE MESA',
+      'MESA 4 -> MESA Ñ?7',
+      'Comanda #01-023',
+      'Cambiado por: PÉREZ, ANA',
+    ]);
+  });
+
+  it('is not flagged as late and renders without throwing', () => {
+    const doc = withDeliveryBanners(notice(), {
+      now: new Date(NOW.getTime() + 30_000),
+      attempts: 1,
+      retryUncertain: false,
+      lateMinutes: 10,
+    });
+    const text = renderText(doc, 32);
+
+    expect(doc.banners.some((b) => b.includes('ATRASADA'))).toBe(false);
+    expect(text).toContain('CAMBIO DE MESA');
+    expect(text).toContain('MESA 4 -> MESA 7');
+    expect(text).not.toContain('NOTA PEDIDO');
+    expect(text).not.toContain('Cliente:');
   });
 });

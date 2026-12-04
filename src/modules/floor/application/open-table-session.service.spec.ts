@@ -330,4 +330,45 @@ describe('OpenTableSessionService', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+
+  it('answers a retryable BILL_BUSY instead of a 500 when the transaction loses a deadlock', async () => {
+    findUniqueMock.mockResolvedValue({
+      id: 'table-1',
+      branchId: 'branch-1',
+      status: TableStatus.AVAILABLE,
+    });
+    ensureAccessMock.mockResolvedValue({
+      staffUserId: 'staff-1',
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      roles: [Role.WAITER],
+    });
+    transactionMock.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError(
+        'Raw query failed. Code: `40P01`',
+        { code: 'P2010', clientVersion: 'test' },
+      ),
+    );
+
+    const error = await service
+      .execute(
+        {
+          sub: 'auth-1',
+          profileType: LoginProfileType.STAFF,
+          profileId: 'staff-1',
+          restaurantId: 'restaurant-1',
+        },
+        {
+          tableId: 'table-1',
+          openedBySource: TableSessionOpenedBySource.WAITER,
+          guestCount: 4,
+        },
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      code: 'BILL_BUSY',
+    });
+  });
 });

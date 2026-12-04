@@ -216,4 +216,63 @@ describe('TableAssistanceService', () => {
       expect(ensureAccessMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('relocate and discard', () => {
+    const request = async () => {
+      await service.request('qr-1', 'WAITER');
+    };
+    const cacheOf = (tableId: string) =>
+      service.withRequests([
+        {
+          ...listedTable('session-1'),
+          tableId,
+        },
+      ]);
+
+    it('moves the notice of the session to the new table and clears the old key', async () => {
+      await request();
+
+      await service.relocate('table-1', 'table-2', 'session-1');
+
+      const [onNew] = await cacheOf('table-2');
+      const [onOld] = await cacheOf('table-1');
+
+      expect(onNew.assistanceRequests).toEqual([
+        { type: 'WAITER', requestedAt: '2026-12-01T20:00:00.000Z' },
+      ]);
+      expect(onOld.assistanceRequests).toEqual([]);
+    });
+
+    it('leaves the notice alone when it belongs to another session', async () => {
+      await request();
+
+      await service.relocate('table-1', 'table-2', 'session-other');
+
+      const [onNew] = await cacheOf('table-2');
+      const [onOld] = await cacheOf('table-1');
+
+      expect(onNew.assistanceRequests).toEqual([]);
+      expect(onOld.assistanceRequests).toHaveLength(1);
+    });
+
+    it('does nothing when there is no notice', async () => {
+      await expect(
+        service.relocate('table-1', 'table-2', 'session-1'),
+      ).resolves.toBeUndefined();
+
+      const [onNew] = await cacheOf('table-2');
+
+      expect(onNew.assistanceRequests).toEqual([]);
+    });
+
+    it('discards the notice only when the session matches', async () => {
+      await request();
+
+      await service.discard('table-1', 'session-other');
+      expect((await cacheOf('table-1'))[0].assistanceRequests).toHaveLength(1);
+
+      await service.discard('table-1', 'session-1');
+      expect((await cacheOf('table-1'))[0].assistanceRequests).toEqual([]);
+    });
+  });
 });
