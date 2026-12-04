@@ -166,4 +166,27 @@ export class TableAssistanceService {
 
     return toRequests(remaining);
   }
+
+  async relocate(
+    fromTableId: string,
+    toTableId: string,
+    tableSessionId: string,
+  ): Promise<void> {
+    const entry = await this.cache.get<AssistanceEntry>(cacheKey(fromTableId));
+
+    if (!entry || entry.tableSessionId !== tableSessionId) {
+      return;
+    }
+
+    await this.cache.set(cacheKey(toTableId), entry, ASSISTANCE_TTL_MS);
+    await this.cache.delete(cacheKey(fromTableId));
+  }
+
+  async discard(tableId: string, tableSessionId: string): Promise<void> {
+    const entry = await this.cache.get<AssistanceEntry>(cacheKey(tableId));
+
+    if (entry && entry.tableSessionId === tableSessionId) {
+      await this.cache.delete(cacheKey(tableId));
+    }
+  }
 }

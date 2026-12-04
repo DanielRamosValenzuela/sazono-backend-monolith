@@ -30,6 +30,8 @@ import { DeleteTableZoneService } from '../../application/delete-table-zone.serv
 import { GetCurrentTableSessionService } from '../../application/get-current-table-session.service';
 import { ListBranchStaffService } from '../../application/list-branch-staff.service';
 import { ListTablesService } from '../../application/list-tables.service';
+import { MergeTableSessionsService } from '../../application/merge-table-sessions.service';
+import { MoveTableSessionService } from '../../application/move-table-session.service';
 import { ListTableZonesService } from '../../application/list-table-zones.service';
 import { ListCounterSessionsService } from '../../application/list-counter-sessions.service';
 import { OpenCounterSessionService } from '../../application/open-counter-session.service';
@@ -53,6 +55,10 @@ import {
   CreateTableZoneDto,
   ListCounterSessionsQueryDto,
   ListTablesQueryDto,
+  MergeTableSessionsDto,
+  MergeTableSessionsResponseDto,
+  MoveTableSessionDto,
+  MoveTableSessionResponseDto,
   OpenCounterSessionDto,
   OpenTableSessionDto,
   RenameCounterSessionDto,
@@ -92,6 +98,8 @@ export class FloorController {
     private readonly updateTableService: UpdateTableService,
     private readonly rotateTableQrService: RotateTableQrService,
     private readonly deleteTableService: DeleteTableService,
+    private readonly moveTableSessionService: MoveTableSessionService,
+    private readonly mergeTableSessionsService: MergeTableSessionsService,
   ) {}
 
   @Post('tables')
@@ -193,6 +201,42 @@ export class FloorController {
     @Body() dto: AbandonTableSessionDto,
   ): Promise<TableSessionResponseDto> {
     return this.abandonTableSessionService.execute(
+      authUser,
+      tableSessionId,
+      dto,
+    );
+  }
+
+  @Post('table-sessions/:tableSessionId/move')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Mueve la cuenta de una mesa a otra mesa libre de la misma sucursal sin perder pedidos ni comandas. Admin, supervisor, caja o mesero. Idempotente: si la sesión ya está en la mesa destino responde moved=false.',
+  })
+  moveTableSession(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
+    @Body() dto: MoveTableSessionDto,
+  ): Promise<MoveTableSessionResponseDto> {
+    return this.moveTableSessionService.execute(authUser, tableSessionId, dto);
+  }
+
+  @Post('table-sessions/:tableSessionId/merge')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Une la cuenta de esta mesa (origen, sin pagos ni descuentos) a la cuenta de otra mesa abierta. Solo caja, supervisor o admin. No es reversible. Idempotente: un reintento responde merged=false.',
+  })
+  mergeTableSessions(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('tableSessionId', ParseUUIDPipe) tableSessionId: string,
+    @Body() dto: MergeTableSessionsDto,
+  ): Promise<MergeTableSessionsResponseDto> {
+    return this.mergeTableSessionsService.execute(
       authUser,
       tableSessionId,
       dto,
