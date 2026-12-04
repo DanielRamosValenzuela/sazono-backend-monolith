@@ -20,10 +20,10 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `GET /api/v1/menus/:menuId`
 - `POST /api/v1/menus/:menuId/categories`
 - `PATCH /api/v1/menus/categories/:menuCategoryId` — edita `name`, `sortOrder` o `status` (`ACTIVE`/`HIDDEN`/`ARCHIVED`)
-- `PATCH /api/v1/menus/:menuId/categories/reorder` — reordena todas las categorias de la carta en una transaccion (body `{ orderedCategoryIds: [] }`, arreglo completo)
+- `PATCH /api/v1/menus/:menuId/categories/reorder` — reordena todas las categorias de la carta con un solo `UPDATE` (body `{ orderedCategoryIds: [] }`, arreglo completo sin repetidos; solo cartas en borrador, si no `409 MENU_NOT_DRAFT`; ids ajenos o incompletos `400 MENU_REORDER_MISMATCH`; si la carta cambió a mitad `409 MENU_REORDER_STALE`)
 - `POST /api/v1/menus/categories/:menuCategoryId/items`
 - `PATCH /api/v1/menus/items/:menuItemId` — edita cualquier campo editable de `CreateMenuItemDto` (nombre, descripción, precio, sku, tipo, estación, disponibilidad, `dietaryTags`, `sortOrder`); acepta además `menuCategoryId` para mover el item a otra categoría de la misma carta DRAFT (sin `sortOrder` queda al final)
-- `PATCH /api/v1/menus/categories/:menuCategoryId/items/reorder` — reordena todos los items de la categoria en una transaccion (body `{ orderedItemIds: [] }`, arreglo completo)
+- `PATCH /api/v1/menus/categories/:menuCategoryId/items/reorder` — reordena todos los items de la categoria con un solo `UPDATE` (body `{ orderedItemIds: [] }`, arreglo completo; mismos códigos de error que las categorías). Medido contra QA con 30 items: antes 31 sentencias en 6,9 s, ahora el `UPDATE` es 1 sentencia en 0,22 s y la llamada completa por la API hace 2 sentencias (leer la categoría y el `UPDATE`) en unos 0,45 s
 - `POST /api/v1/menus/items/:menuItemId/media` — multipart (`file`), sube/reemplaza la imagen principal del item en el bucket publico `menu-media` de Supabase Storage; la imagen se procesa antes de guardarse (sección "Imágenes de la carta")
 - `DELETE /api/v1/menus/items/:menuItemId/media` — quita la imagen principal
 - `PUT /api/v1/menus/categories/:menuCategoryId/translations/:locale` — crea o reemplaza la traduccion de `name` de la categoria para ese locale

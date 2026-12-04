@@ -43,6 +43,14 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `TABLE_CODE_RESERVED`           | 400    | código `MOSTRADOR`                                                                                                                                                                      |                     |
 | `TABLE_HAS_ACTIVE_SESSION`      | 409    | deshabilitar o cambiar el código con una cuenta abierta                                                                                                                                 |                     |
 | `TABLE_HAS_HISTORY`             | 409    | `DELETE` de una mesa que ya tuvo cuentas                                                                                                                                                |                     |
+| `TABLE_ASSIGNED_TO_OTHER_STAFF` | 403    | `POST /floor/table-sessions/:id/assign` de un mesero o cajero sobre una mesa que tiene otro responsable activo                                                                          | `assignedStaffUserId`|
+| `TABLE_ASSIGN_SELF_ONLY`        | 403    | la misma ruta cuando un mesero o cajero pide asignar la mesa a otra persona                                                                                                             |                     |
+| `TABLE_ASSIGNMENT_CHANGED`      | 409    | la misma ruta si el responsable cambió entre la lectura y la escritura; reintentar                                                                                                      |                     |
+| `TERMINAL_EXTERNAL_ID_UNKNOWN`  | 422    | `POST` y `PATCH /branches/:branchId/card-terminals` en modo real con un ID que Mercado Pago no lista (antes 400)                                                                        |                     |
+| `TERMINAL_PROVIDER_UNAVAILABLE` | 503    | las mismas rutas si no se puede consultar la lista de terminales de Mercado Pago (cuenta sin conectar o proveedor caído); no se guarda nada                                             | `retryAfterSeconds` |
+| `MENU_NOT_DRAFT`                | 409    | `PATCH` de reordenar categorías o productos de una carta que no es borrador                                                                                                             |                     |
+| `MENU_REORDER_MISMATCH`         | 400    | reordenar con IDs repetidos, de otra carta o categoría, o que no cubren todo el conjunto                                                                                                |                     |
+| `MENU_REORDER_STALE`            | 409    | reordenar si la carta cambió mientras se guardaba el orden; recargar y reintentar                                                                                                       |                     |
 | `LEAD_NOT_FOUND`                | 404    | `PATCH /leads/:leadId`                                                                                                                                                                  |                     |
 | `CASH_OUT_EXCEEDS_DRAWER`       | 409    | `POST cash-movements` con un CASH_OUT mayor al efectivo esperado                                                                                                                        | `available` (pesos) |
 | `CASH_SESSION_ROLE_CANNOT_OPEN` | 409    | cobro en efectivo con `requireOpenCashSession` por un rol que no puede abrir caja                                                                                                       |                     |
@@ -63,9 +71,23 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 - No usar `500` para condiciones esperadas.
 - Los códigos nuevos deben tener su traducción en `messages/es.json` y `messages/en.json` (`ApiErrors.codes`).
 
+## PIN: intentos restantes y bloqueo
+
+`POST /auth/pin/login` y la aprobación con PIN de reembolsos, descuentos y anulaciones comparten la forma de los fallos.
+
+| Código | Estado | Cuándo | Campos extra |
+| --- | --- | --- | --- |
+| `PIN_INVALID` | 401 | PIN incorrecto en el login. Un usuario inexistente, desactivado o sin PIN responde igual pero sin `attemptsRemaining`, para no revelar si existe | `attemptsRemaining` (0 a 4) |
+| `PIN_LOCKED` | 401 | 5 fallos seguidos, o intento con el PIN ya bloqueado (aunque sea el correcto) | `attemptsRemaining: 0`, `retryAfterSeconds`, `lockedUntil` (ISO), cabecera `Retry-After` |
+| `REFUND_PIN_INVALID`, `DISCOUNT_PIN_INVALID` y equivalentes `*_PIN_INVALID` | 403 | PIN del aprobador incorrecto | `attemptsRemaining`; al llegar a 0 también `retryAfterSeconds` |
+| `*_PIN_LOCKED` | 403 | el aprobador está bloqueado (20 fallos globales o 5 en 15 minutos) | `attemptsRemaining: 0`, `retryAfterSeconds`, `lockedUntil` |
+| `*_APPROVAL_BLOCKED` | 403 | el solicitante agotó sus 5 intentos en 15 minutos | `retryAfterSeconds` |
+
+`attemptsRemaining` del login cuenta los 5 intentos del PIN del usuario. En la aprobación es el menor entre los intentos que le quedan al solicitante en la ventana de 15 minutos y los que le quedan al PIN del aprobador. `retryAfterSeconds` es un entero de segundos y también viaja en la cabecera `Retry-After`.
+
 ## Pendiente
 
-Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID`, `PIN_LOCKED` con `retryAfterSeconds` y la cabecera `Retry-After`; falta `attemptsRemaining` en el PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
+Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID` y `PIN_LOCKED`, ver la sección del PIN) y los flujos de caja, descuentos y reembolsos. Quedan excepciones sin `code` en el resto de auth, staff, branches, card-terminals, printing, payments y billing. Se migran por módulo, empezando por las que ve más gente. Mientras no tengan código, la UI muestra el texto en español solo en `es` y una frase genérica por estado en `en`.
 
 ## Textos que el backend escribe fuera de los errores
 

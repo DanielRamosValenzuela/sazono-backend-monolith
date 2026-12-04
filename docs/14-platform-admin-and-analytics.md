@@ -74,6 +74,8 @@ Comisión mensual de Sazono sobre las ventas netas de cada restaurante (módulo 
 | `POST :restaurantId/:period/reissue` | Reemite un estado `VOID` (ver abajo) |
 | `PATCH :restaurantId/:period` | Cuerpo `{ status: PAID \| WAIVED \| VOID, notes? }` (`notes` hasta 500 caracteres). Responde la fila actualizada y audita `PLATFORM_STATEMENT_STATUS_CHANGED` |
 
+La lista incluye los restaurantes `INACTIVE` que tuvieron ventas en el período (`restaurantStatus: INACTIVE`), los mismos que `finalize` congela; comprobado en QA desactivando y reactivando un restaurante de prueba.
+
 Estados: `DRAFT` (calculado en vivo con los datos actuales; la fila que guarda el programador es solo un marcador) → `ISSUED` (congelado) → `PAID`, `WAIVED` o `VOID`. Con `PATCH` solo se permiten `ISSUED` → `PAID`/`WAIVED`/`VOID`, `PAID` → `VOID` y `WAIVED` → `VOID`; cualquier otra transición responde 400 (`Transición no permitida`), una fila inexistente 404, exonerar o anular sin `notes` 400 y una fila que cambió mientras se editaba 409. El neto del mes es ventas brutas menos reembolsos más el arrastre del mes anterior; los descuentos se informan pero no se restan. Un neto negativo da comisión 0 y se arrastra al mes siguiente.
 
 #### Reemisión de un estado anulado

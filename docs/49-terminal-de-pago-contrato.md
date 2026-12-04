@@ -108,6 +108,10 @@ Adaptador `infrastructure/mercado-pago-point.adapter.ts`, lógica pura en `domai
 - Migración `20261201120000_card_terminal_mercado_pago_point` (valor nuevo del enum).
 - Estado: 19 pruebas unitarias con `fetch` simulado y 15 comprobaciones E2E contra la API real de Mercado Pago (aplicación Sazono Orders, token de prueba, dispositivo virtual `NEWLAND_N950__SBX0000001`): crear la orden, aprobar con crédito y con débito, rechazo, cancelar (la orden en `created` se cancela por API), expiración, ID de terminal obligatorio, config saneada y dos pagos registrados sin duplicar. Respuesta real de aprobación: marca `Visa`, `reference_id` como código de autorización, sin últimos 4 dígitos.
 
+### Alta de terminales en modo real
+
+`POST` y `PATCH /branches/:branchId/card-terminals` verifican el `externalId` contra la lista de terminales de la cuenta de Mercado Pago conectada cuando el terminal no está en `testMode`. Falla cerrado: un ID que no aparece responde `422` `TERMINAL_EXTERNAL_ID_UNKNOWN`, y si la lista no se puede leer (cuenta sin conectar, token vencido, Mercado Pago caído) responde `503` `TERMINAL_PROVIDER_UNAVAILABLE` con `retryAfterSeconds: 10`. En ambos casos no se guarda ni se modifica nada. Con `testMode: true` no se consulta al proveedor.
+
 ## 10. Pendiente
 
 - Mercado Pago Point: medición de calidad y salida a producción con un terminal real (el dispositivo virtual no sirve para eso); webhooks opcionales en lugar de consultar cada 4 s; probar el cobro real con la cuenta OAuth conectada del restaurante (hoy desconectada en QA).
