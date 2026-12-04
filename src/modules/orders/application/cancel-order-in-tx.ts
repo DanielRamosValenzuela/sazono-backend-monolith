@@ -6,16 +6,21 @@ import {
   PaymentPolicy,
   StationTicketStatus,
 } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
-import { lockBill } from '../../billing/application/lock-bill';
-import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
+import { Prisma } from '@prisma/client';
+import {
+  assertNoActiveCharge,
+  type BillContext,
+  lockBillContext,
+} from '../../billing/application/lock-bill-context';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 import {
   IN_PRODUCTION_ORDER_STATUSES,
   QUEUED_NOT_STARTED_ORDER_STATUSES,
 } from '../domain/order-status-groups';
 import {
+  type BillLineRow,
   REFUND_REQUIRED_CODE,
+  readBillLines,
   refundRequiredBody,
   voidOrderItemsFromBill,
 } from './void-order-items-from-bill';
@@ -34,25 +39,18 @@ const CANCELLABLE_STATUSES: OrderStatus[] = [
   ...IN_PRODUCTION_ORDER_STATUSES,
 ];
 
-export async function cancelOrderInTx(
-  tx: Prisma.TransactionClient,
+function checkRefundRules(
   order: CancellableOrder,
-  reason: string | null,
-  actorStaffUserId: string | null,
-): Promise<void> {
-  await lockBill(tx, order.billId);
-  await assertNoActiveTerminalCharge(tx, order.billId);
-
-  const orderItemIds = order.orderItems.map((item) => item.id);
-
-  const billLines = await tx.billItem.findMany({
-    where: { billId: order.billId, orderItemId: { in: orderItemIds } },
-    select: { status: true, quantity: true, refundedQuantity: true },
-  });
-  const openLines = billLines.filter(
+  lines: BillLineRow[],
+): boolean {
+  const itemIds = new Set(order.orderItems.map((item) => item.id));
+  const orderLines = lines.filter(
+    (line) => line.orderItemId !== null && itemIds.has(line.orderItemId),
+  );
+  const openLines = orderLines.filter(
     (line) => line.status === BillItemStatus.OPEN,
   );
-  const hasRefunds = billLines.some((line) => line.refundedQuantity > 0);
+  const hasRefunds = orderLines.some((line) => line.refundedQuantity > 0);
   const fullyRefunded =
     openLines.length > 0 &&
     openLines.every((line) => line.refundedQuantity >= line.quantity);
@@ -68,45 +66,90 @@ export async function cancelOrderInTx(
     throw new ConflictException(refundRequiredBody(order.billId));
   }
 
+  return fullyRefunded;
+}
+
+async function cancelKitchenRows(
+  tx: Prisma.TransactionClient,
+  orderIds: string[],
+  orderItemIds: string[],
+): Promise<void> {
+  await tx.$executeRaw(Prisma.sql`
+    WITH cancelled_tickets AS (
+      UPDATE station_tickets
+      SET status = ${StationTicketStatus.CANCELLED}::"StationTicketStatus", updated_at = now()
+      WHERE order_id = ANY(${orderIds}::uuid[])
+        AND status <> ${StationTicketStatus.CANCELLED}::"StationTicketStatus"
+    ), cancelled_ticket_items AS (
+      UPDATE station_ticket_items
+      SET status = ${OrderItemStatus.CANCELLED}::"OrderItemStatus", updated_at = now()
+      WHERE order_item_id = ANY(${orderItemIds}::uuid[])
+    )
+    UPDATE order_items
+    SET status = ${OrderItemStatus.CANCELLED}::"OrderItemStatus", updated_at = now()
+    WHERE order_id = ANY(${orderIds}::uuid[])
+  `);
+}
+
+export async function cancelOrdersInTx(
+  tx: Prisma.TransactionClient,
+  bill: BillContext,
+  orders: CancellableOrder[],
+  reason: string | null,
+  actorStaffUserId: string | null,
+): Promise<void> {
+  if (orders.length === 0) {
+    return;
+  }
+
+  if (orders.some((order) => order.billId !== bill.id)) {
+    throw new Error('Las órdenes a anular deben pertenecer a la cuenta dada.');
+  }
+
+  const lines = await readBillLines(tx, bill.id);
+  const toVoid = orders.filter((order) => !checkRefundRules(order, lines));
+  const orderIds = orders.map((order) => order.id);
+  const orderItemIds = orders.flatMap((order) =>
+    order.orderItems.map((item) => item.id),
+  );
+
   const claim = await tx.order.updateMany({
-    where: { id: order.id, status: { in: CANCELLABLE_STATUSES } },
+    where: { id: { in: orderIds }, status: { in: CANCELLABLE_STATUSES } },
     data: {
       status: OrderStatus.CANCELLED,
       ...(reason ? { notes: reason } : {}),
     },
   });
 
-  if (claim.count === 0) {
+  if (claim.count !== orders.length) {
     throw new ConflictException(
       'La orden indicada ya fue entregada o cancelada.',
     );
   }
 
-  if (!fullyRefunded) {
-    await voidOrderItemsFromBill(tx, order.billId, orderItemIds);
+  if (toVoid.length > 0) {
+    await voidOrderItemsFromBill(
+      tx,
+      bill.id,
+      toVoid.flatMap((order) => order.orderItems.map((item) => item.id)),
+      { bill, lines },
+    );
   }
 
-  await voidStationTicketPrint(
-    tx,
-    { orderId: order.id },
-    { reason, actorStaffUserId },
-  );
+  await voidStationTicketPrint(tx, { orderIds }, { reason, actorStaffUserId });
 
-  await tx.stationTicket.updateMany({
-    where: {
-      orderId: order.id,
-      status: { not: StationTicketStatus.CANCELLED },
-    },
-    data: { status: StationTicketStatus.CANCELLED },
-  });
+  await cancelKitchenRows(tx, orderIds, orderItemIds);
+}
 
-  await tx.stationTicketItem.updateMany({
-    where: { orderItemId: { in: orderItemIds } },
-    data: { status: OrderItemStatus.CANCELLED },
-  });
+export async function cancelOrderInTx(
+  tx: Prisma.TransactionClient,
+  order: CancellableOrder,
+  reason: string | null,
+  actorStaffUserId: string | null,
+): Promise<void> {
+  const bill = await lockBillContext(tx, order.billId);
 
-  await tx.orderItem.updateMany({
-    where: { orderId: order.id },
-    data: { status: OrderItemStatus.CANCELLED },
-  });
+  assertNoActiveCharge(bill);
+
+  await cancelOrdersInTx(tx, bill, [order], reason, actorStaffUserId);
 }

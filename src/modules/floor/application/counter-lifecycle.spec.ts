@@ -16,15 +16,33 @@ import { AbandonStaleCounterSessionsService } from './abandon-stale-counter-sess
 import { AbandonTableSessionService } from './abandon-table-session.service';
 import { CloseTableSessionService } from './close-table-session.service';
 
+const lockBillContextMock = jest.fn();
+
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
 }));
-jest.mock(
-  '../../payments/application/assert-no-active-terminal-charge',
-  () => ({
-    assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
-  }),
-);
+jest.mock('../../billing/application/lock-bill-context', () => ({
+  ...jest.requireActual('../../billing/application/lock-bill-context'),
+  lockBillContext: (...args: unknown[]): unknown =>
+    lockBillContextMock(...args),
+}));
+jest.mock('../../printing/application/void-station-ticket-print', () => ({
+  voidStationTicketPrint: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../../payments/application/reconcile-bill-split', () => ({
+  reconcileBillSplit: jest.fn().mockResolvedValue(false),
+}));
+jest.mock('../../billing/application/refresh-bill-discounts', () => ({
+  refreshBillDiscounts: jest
+    .fn()
+    .mockImplementation(() =>
+      Promise.resolve(
+        new (jest.requireActual<{ Prisma: typeof Prisma }>(
+          '@prisma/client',
+        ).Prisma.Decimal)(0),
+      ),
+    ),
+}));
 
 const authUser = {
   sub: 'auth-1',
@@ -85,6 +103,8 @@ describe('counter session lifecycle', () => {
       updateMany: jest.fn(),
     },
     bill: { update: jest.fn(), updateMany: jest.fn() },
+    billItem: { findMany: jest.fn(), updateMany: jest.fn() },
+    $executeRaw: jest.fn(),
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
     paymentAttempt: { updateMany: jest.fn() },
@@ -114,6 +134,20 @@ describe('counter session lifecycle', () => {
     tx.order.findMany.mockResolvedValue([]);
     tx.order.updateMany.mockResolvedValue({ count: 0 });
     tx.orderItem.updateMany.mockResolvedValue({ count: 0 });
+    tx.billItem.findMany.mockResolvedValue([]);
+    tx.billItem.updateMany.mockResolvedValue({ count: 0 });
+    tx.bill.update.mockResolvedValue({});
+    tx.$executeRaw.mockResolvedValue(0);
+    lockBillContextMock.mockResolvedValue({
+      id: 'bill-1',
+      status: BillStatus.OPEN,
+      tipAmount: new Prisma.Decimal(0),
+      totalAmount: new Prisma.Decimal(5900),
+      remainingAmount: new Prisma.Decimal(5900),
+      activeChargeStatus: null,
+      hasActiveDiscounts: false,
+      hasActiveSplit: false,
+    });
     ensureAccessMock.mockResolvedValue({
       staffUserId: 'staff-1',
       restaurantId: 'restaurant-1',
@@ -325,6 +359,87 @@ describe('counter session lifecycle', () => {
         },
         data: { status: OrderStatus.DELIVERED },
       });
+    });
+
+    it('cancels all the queued orders of an abandoned ticket with one set of writes', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('s7')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.OPEN },
+      });
+      tx.order.findMany.mockResolvedValue([
+        liveOrder(OrderStatus.ROUTED, 'order-1'),
+        liveOrder(OrderStatus.CONFIRMED, 'order-2'),
+        liveOrder(OrderStatus.ROUTED, 'order-3'),
+        liveOrder(OrderStatus.READY, 'order-4'),
+      ]);
+      tx.billItem.findMany.mockResolvedValue(
+        ['order-1', 'order-2', 'order-3', 'order-4'].map((id) => ({
+          id: `${id}-line`,
+          orderItemId: `${id}-item`,
+          status: 'OPEN',
+          quantity: 1,
+          refundedQuantity: 0,
+          totalPrice: new Prisma.Decimal(1000),
+          discountAmount: new Prisma.Decimal(0),
+        })),
+      );
+      tx.order.updateMany.mockImplementation(
+        (args: { where: { id: { in: string[] } } }) =>
+          Promise.resolve({ count: args.where.id.in.length }),
+      );
+
+      expect(await service.execute(now)).toBe(1);
+
+      expect(lockBillContextMock).toHaveBeenCalledTimes(1);
+      expect(tx.billItem.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.billItem.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            orderItemId: {
+              in: ['order-1-item', 'order-2-item', 'order-3-item'],
+            },
+          }),
+        }),
+      );
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.bill.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a session alone while its bill has an active terminal charge and sweeps the next one', async () => {
+      sweepFindManyMock.mockResolvedValue([candidate('busy'), candidate('s8')]);
+      tx.tableSession.findUniqueOrThrow.mockResolvedValue({
+        status: TableSessionStatus.OPEN,
+        bill: { status: BillStatus.OPEN },
+      });
+      tx.order.findMany
+        .mockResolvedValueOnce([liveOrder(OrderStatus.ROUTED, 'order-1')])
+        .mockResolvedValueOnce([]);
+      lockBillContextMock
+        .mockResolvedValueOnce({
+          id: 'bill-1',
+          status: BillStatus.OPEN,
+          tipAmount: new Prisma.Decimal(0),
+          totalAmount: new Prisma.Decimal(1000),
+          remainingAmount: new Prisma.Decimal(1000),
+          activeChargeStatus: 'SENT',
+          hasActiveDiscounts: false,
+          hasActiveSplit: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'bill-2',
+          status: BillStatus.OPEN,
+          tipAmount: new Prisma.Decimal(0),
+          totalAmount: new Prisma.Decimal(0),
+          remainingAmount: new Prisma.Decimal(0),
+          activeChargeStatus: null,
+          hasActiveDiscounts: false,
+          hasActiveSplit: false,
+        });
+
+      expect(await service.execute(now)).toBe(1);
+      expect(tx.billItem.updateMany).not.toHaveBeenCalled();
+      expect(tx.tableSession.updateMany).toHaveBeenCalledTimes(1);
     });
 
     it('delivers the orders of a paid ticket instead of cancelling them', async () => {

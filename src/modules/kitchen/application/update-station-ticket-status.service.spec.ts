@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  BillStatus,
   OrderItemStatus,
   OrderStatus,
   PaymentPolicy,
@@ -13,22 +14,16 @@ import type { BranchAccessService } from '../../../common/branch-access/branch-a
 import { STATION_TICKET_READY_EVENT } from '../domain/station-ticket-events';
 import { UpdateStationTicketStatusService } from './update-station-ticket-status.service';
 
-const mockLockBill = jest.fn();
-const mockAssertNoActiveTerminalCharge = jest.fn();
+const mockLockBillContext = jest.fn();
 const mockVoidOrderItemsFromBill = jest.fn();
 const mockVoidStationTicketPrint = jest.fn();
 const mockLoadTicketPrintStates = jest.fn();
 
-jest.mock('../../billing/application/lock-bill', () => ({
-  lockBill: (...args: unknown[]): unknown => mockLockBill(...args),
+jest.mock('../../billing/application/lock-bill-context', () => ({
+  ...jest.requireActual('../../billing/application/lock-bill-context'),
+  lockBillContext: (...args: unknown[]): unknown =>
+    mockLockBillContext(...args),
 }));
-jest.mock(
-  '../../payments/application/assert-no-active-terminal-charge',
-  () => ({
-    assertNoActiveTerminalCharge: (...args: unknown[]): unknown =>
-      mockAssertNoActiveTerminalCharge(...args),
-  }),
-);
 jest.mock('../../orders/application/void-order-items-from-bill', () => ({
   voidOrderItemsFromBill: (...args: unknown[]): unknown =>
     mockVoidOrderItemsFromBill(...args),
@@ -552,7 +547,16 @@ describe('UpdateStationTicketStatusService', () => {
         ...options,
       });
 
+    const billContext = {
+      id: 'bill-1',
+      status: BillStatus.OPEN,
+      activeChargeStatus: null,
+      hasActiveDiscounts: false,
+      hasActiveSplit: false,
+    };
+
     beforeEach(() => {
+      mockLockBillContext.mockResolvedValue(billContext);
       mockVoidOrderItemsFromBill.mockResolvedValue({
         before: { totalAmount: '6100', remainingAmount: '6100' },
         after: { totalAmount: '3000', remainingAmount: '3000' },
@@ -576,11 +580,14 @@ describe('UpdateStationTicketStatusService', () => {
 
       expect(result.status).toBe(StationTicketStatus.CANCELLED);
       expect(result.refundRequired).toBe(false);
-      expect(mockLockBill).toHaveBeenCalledWith(tx, 'bill-1');
-      expect(mockVoidOrderItemsFromBill).toHaveBeenCalledWith(tx, 'bill-1', [
-        'order-item-1',
-      ]);
-      expect(mockLockBill.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mockLockBillContext).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(mockVoidOrderItemsFromBill).toHaveBeenCalledWith(
+        tx,
+        'bill-1',
+        ['order-item-1'],
+        { bill: billContext },
+      );
+      expect(mockLockBillContext.mock.invocationCallOrder[0]).toBeLessThan(
         tx.order.update.mock.invocationCallOrder[0],
       );
       expect(tx.orderItem.updateMany).toHaveBeenCalledWith({
@@ -609,12 +616,10 @@ describe('UpdateStationTicketStatusService', () => {
 
     it('refuses to cancel while a terminal charge is active on the bill, before touching the ticket', async () => {
       const tx = cancelling({});
-      mockAssertNoActiveTerminalCharge.mockRejectedValueOnce(
-        new ConflictException({
-          message: 'La cuenta tiene un cobro con terminal en curso.',
-          code: 'BILL_HAS_ACTIVE_CHARGE',
-        }),
-      );
+      mockLockBillContext.mockResolvedValue({
+        ...billContext,
+        activeChargeStatus: 'SENT',
+      });
 
       await expect(
         service.execute(authUser, 'ticket-1', {
@@ -622,13 +627,8 @@ describe('UpdateStationTicketStatusService', () => {
         }),
       ).rejects.toMatchObject({ response: { code: 'BILL_HAS_ACTIVE_CHARGE' } });
 
-      expect(mockAssertNoActiveTerminalCharge).toHaveBeenCalledWith(
-        tx,
-        'bill-1',
-      );
-      expect(mockLockBill.mock.invocationCallOrder[0]).toBeLessThan(
-        mockAssertNoActiveTerminalCharge.mock.invocationCallOrder[0],
-      );
+      expect(mockLockBillContext).toHaveBeenCalledWith(tx, 'bill-1');
+      expect(tx.order.update).not.toHaveBeenCalled();
       expect(mockVoidOrderItemsFromBill).not.toHaveBeenCalled();
     });
 
@@ -660,7 +660,7 @@ describe('UpdateStationTicketStatusService', () => {
 
       expect(result.paymentPolicy).toBe(PaymentPolicy.PREPAID);
       expect(result.refundRequired).toBe(true);
-      expect(mockLockBill).not.toHaveBeenCalled();
+      expect(mockLockBillContext).not.toHaveBeenCalled();
       expect(mockVoidOrderItemsFromBill).not.toHaveBeenCalled();
       expect(orderStatusUpdates(tx)).toEqual([
         { status: OrderStatus.CANCELLED },

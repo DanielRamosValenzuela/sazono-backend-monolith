@@ -10,22 +10,19 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
-import { assertNoActiveTerminalCharge } from '../../payments/application/assert-no-active-terminal-charge';
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 import { CancelOrderService } from './cancel-order.service';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
-jest.mock('../../billing/application/lock-bill', () => ({
-  lockBill: jest.fn().mockResolvedValue(undefined),
+const lockBillContextMock = jest.fn();
+
+jest.mock('../../billing/application/lock-bill-context', () => ({
+  ...jest.requireActual('../../billing/application/lock-bill-context'),
+  lockBillContext: (...args: unknown[]): unknown =>
+    lockBillContextMock(...args),
 }));
-jest.mock(
-  '../../payments/application/assert-no-active-terminal-charge',
-  () => ({
-    assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
-  }),
-);
 jest.mock('../../payments/application/reconcile-bill-split', () => ({
   reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));
@@ -48,12 +45,10 @@ const decimal = (value: number) => new Prisma.Decimal(value);
 
 describe('CancelOrderService', () => {
   const orderFindUniqueMock = jest.fn();
-  const orderFindUniqueOrThrowMock = jest.fn();
   const transactionMock = jest.fn();
   const prisma = {
     order: {
       findUnique: orderFindUniqueMock,
-      findUniqueOrThrow: orderFindUniqueOrThrowMock,
     },
     $transaction: transactionMock,
   } as unknown as PrismaService;
@@ -73,32 +68,14 @@ describe('CancelOrderService', () => {
     restaurantId: 'restaurant-1',
   };
 
-  const cancelledOrderRow = (id: string, paymentPolicy: PaymentPolicy) => ({
-    id,
-    tableSessionId: 'session-1',
-    billId: 'bill-1',
-    branchId: 'branch-1',
-    source: 'WAITER',
-    paymentPolicy,
-    status: OrderStatus.CANCELLED,
-    notes: null,
-    submittedAt: new Date('2026-07-08T12:00:00.000Z'),
-    createdAt: new Date('2026-07-08T12:00:00.000Z'),
-    orderItems: [],
-    stationTickets: [],
-  });
-
   const txMocks = {
     orderUpdateMany: jest.fn(),
     orderFindUniqueOrThrow: jest.fn(),
     orderItemUpdateMany: jest.fn(),
-    billItemCount: jest.fn(),
     billItemFindMany: jest.fn(),
     billItemUpdateMany: jest.fn(),
-    billFindUniqueOrThrow: jest.fn(),
     billUpdate: jest.fn(),
-    stationTicketUpdateMany: jest.fn(),
-    stationTicketItemUpdateMany: jest.fn(),
+    executeRaw: jest.fn(),
   };
 
   const useTx = () => {
@@ -111,18 +88,11 @@ describe('CancelOrderService', () => {
           },
           orderItem: { updateMany: txMocks.orderItemUpdateMany },
           billItem: {
-            count: txMocks.billItemCount,
             findMany: txMocks.billItemFindMany,
             updateMany: txMocks.billItemUpdateMany,
           },
-          bill: {
-            findUniqueOrThrow: txMocks.billFindUniqueOrThrow,
-            update: txMocks.billUpdate,
-          },
-          stationTicket: { updateMany: txMocks.stationTicketUpdateMany },
-          stationTicketItem: {
-            updateMany: txMocks.stationTicketItemUpdateMany,
-          },
+          bill: { update: txMocks.billUpdate },
+          $executeRaw: txMocks.executeRaw,
         }),
     );
   };
@@ -140,14 +110,45 @@ describe('CancelOrderService', () => {
     paymentPolicy: PaymentPolicy = PaymentPolicy.POSTPAID,
   ) => ({
     id: 'order-1',
+    tableSessionId: 'session-1',
     branchId: 'branch-1',
+    source: 'WAITER',
     status,
     paymentPolicy,
     billId: 'bill-1',
-    orderItems: [{ id: 'order-item-1' }],
+    notes: null,
+    submittedAt: new Date('2026-07-08T12:00:00.000Z'),
+    createdAt: new Date('2026-07-08T12:00:00.000Z'),
+    orderItems: [
+      {
+        id: 'order-item-1',
+        menuItemId: 'menu-item-1',
+        nameSnapshot: 'Pizza',
+        priceSnapshot: decimal(5900),
+        quantity: 1,
+        status: OrderItemStatus.PENDING,
+        notes: null,
+        preparationStation: {
+          id: 'station-1',
+          name: 'Cocina',
+          stationType: 'KITCHEN',
+          status: 'ACTIVE',
+        },
+        modifiers: [],
+      },
+    ],
+    stationTickets: [
+      {
+        id: 'ticket-1',
+        preparationStationId: 'station-1',
+        status: StationTicketStatus.PENDING,
+        sentAt: new Date('2026-07-08T12:00:01.000Z'),
+        preparationStation: { name: 'Cocina', stationType: 'KITCHEN' },
+      },
+    ],
   });
 
-  const billRow = (
+  const billContext = (
     status: BillStatus,
     totalAmount: number,
     remainingAmount: number,
@@ -157,6 +158,20 @@ describe('CancelOrderService', () => {
     tipAmount: decimal(0),
     totalAmount: decimal(totalAmount),
     remainingAmount: decimal(remainingAmount),
+    activeChargeStatus: null,
+    hasActiveDiscounts: false,
+    hasActiveSplit: false,
+  });
+
+  const billLine = (overrides: Record<string, unknown> = {}) => ({
+    id: 'line-1',
+    orderItemId: 'order-item-1',
+    status: BillItemStatus.OPEN,
+    quantity: 1,
+    refundedQuantity: 0,
+    totalPrice: decimal(5900),
+    discountAmount: decimal(0),
+    ...overrides,
   });
 
   let service: CancelOrderService;
@@ -167,17 +182,12 @@ describe('CancelOrderService', () => {
     useTx();
     txMocks.orderUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.orderItemUpdateMany.mockResolvedValue({ count: 1 });
-    txMocks.billItemCount.mockResolvedValue(0);
-    txMocks.billItemFindMany.mockResolvedValue([]);
+    txMocks.billItemFindMany.mockResolvedValue([billLine()]);
     txMocks.billItemUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.billUpdate.mockResolvedValue({});
-    txMocks.stationTicketUpdateMany.mockResolvedValue({ count: 1 });
-    txMocks.stationTicketItemUpdateMany.mockResolvedValue({ count: 1 });
-    txMocks.billFindUniqueOrThrow.mockResolvedValue(
-      billRow(BillStatus.OPEN, 5900, 5900),
-    );
-    orderFindUniqueOrThrowMock.mockResolvedValue(
-      cancelledOrderRow('order-1', PaymentPolicy.POSTPAID),
+    txMocks.executeRaw.mockResolvedValue(3);
+    lockBillContextMock.mockResolvedValue(
+      billContext(BillStatus.OPEN, 5900, 5900),
     );
   });
 
@@ -191,6 +201,7 @@ describe('CancelOrderService', () => {
       const result = await service.execute(authUser, 'order-1', {});
 
       expect(result.status).toBe(OrderStatus.CANCELLED);
+      expect(lockBillContextMock).not.toHaveBeenCalled();
       expect(txMocks.orderUpdateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
@@ -275,7 +286,7 @@ describe('CancelOrderService', () => {
       expect(result.status).toBe(OrderStatus.CANCELLED);
       expect(txMocks.orderUpdateMany).toHaveBeenCalledWith({
         where: {
-          id: 'order-1',
+          id: { in: ['order-1'] },
           status: {
             in: [
               OrderStatus.CONFIRMED,
@@ -303,10 +314,7 @@ describe('CancelOrderService', () => {
       expect(txMocks.billUpdate.mock.calls[0][0]).toMatchObject({
         data: { status: BillStatus.OPEN },
       });
-      expect(reconcileBillSplit).toHaveBeenCalledWith(
-        expect.anything(),
-        'bill-1',
-      );
+      expect(reconcileBillSplit).not.toHaveBeenCalled();
       expect(auditRecordMock).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -317,15 +325,43 @@ describe('CancelOrderService', () => {
           reason: 'cliente cambio de opinion',
         }),
       );
-      expect(voidStationTicketPrint).toHaveBeenCalled();
-      expect(txMocks.stationTicketUpdateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: { status: StationTicketStatus.CANCELLED },
-        }),
+      expect(voidStationTicketPrint).toHaveBeenCalledWith(
+        expect.anything(),
+        { orderIds: ['order-1'] },
+        { reason: 'cliente cambio de opinion', actorStaffUserId: 'staff-1' },
       );
-      expect(txMocks.orderItemUpdateMany).toHaveBeenCalledWith({
-        where: { orderId: 'order-1' },
-        data: { status: OrderItemStatus.CANCELLED },
+      expect(txMocks.executeRaw).toHaveBeenCalledTimes(1);
+
+      const kitchenWrite = txMocks.executeRaw.mock.calls[0][0] as Prisma.Sql;
+
+      expect(kitchenWrite.sql).toContain('UPDATE station_tickets');
+      expect(kitchenWrite.sql).toContain('UPDATE station_ticket_items');
+      expect(kitchenWrite.sql).toContain('UPDATE order_items');
+      expect(kitchenWrite.values).toEqual(
+        expect.arrayContaining([['order-1'], ['order-item-1']]),
+      );
+    });
+
+    it('answers from the order it read: cancelled order, items and tickets, with the reason as note', async () => {
+      orderFindUniqueMock.mockResolvedValue(orderRow(OrderStatus.ROUTED));
+      asRole('CASHIER');
+
+      const result = await service.execute(authUser, 'order-1', {
+        reason: 'cliente cambio de opinion',
+      });
+
+      expect(orderFindUniqueMock).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({
+        orderId: 'order-1',
+        status: OrderStatus.CANCELLED,
+        notes: 'cliente cambio de opinion',
+        items: [{ orderItemId: 'order-item-1', status: 'CANCELLED' }],
+        stationTickets: [
+          {
+            stationTicketId: 'ticket-1',
+            status: StationTicketStatus.CANCELLED,
+          },
+        ],
       });
     });
 
@@ -362,12 +398,10 @@ describe('CancelOrderService', () => {
         orderRow(OrderStatus.IN_PREPARATION),
       );
       asRole('ADMIN');
-      jest.mocked(assertNoActiveTerminalCharge).mockRejectedValueOnce(
-        new ConflictException({
-          message: 'La cuenta tiene un cobro con terminal en curso.',
-          code: 'BILL_HAS_ACTIVE_CHARGE',
-        }),
-      );
+      lockBillContextMock.mockResolvedValue({
+        ...billContext(BillStatus.OPEN, 5900, 5900),
+        activeChargeStatus: 'SENT',
+      });
 
       await expect(
         service.execute(authUser, 'order-1', { reason: 'Error de cocina' }),
@@ -375,6 +409,7 @@ describe('CancelOrderService', () => {
 
       expect(txMocks.billUpdate).not.toHaveBeenCalled();
       expect(txMocks.orderUpdateMany).not.toHaveBeenCalled();
+      expect(txMocks.billItemFindMany).not.toHaveBeenCalled();
     });
 
     it('still blocks a CASHIER from cancelling an order that is IN_PREPARATION', async () => {
@@ -410,8 +445,7 @@ describe('CancelOrderService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
       expect(txMocks.billUpdate).not.toHaveBeenCalled();
       expect(txMocks.billItemUpdateMany).not.toHaveBeenCalled();
-      expect(txMocks.stationTicketUpdateMany).not.toHaveBeenCalled();
-      expect(txMocks.orderItemUpdateMany).not.toHaveBeenCalled();
+      expect(txMocks.executeRaw).not.toHaveBeenCalled();
     });
 
     it('rejects a delivered order without opening a transaction', async () => {
@@ -427,8 +461,8 @@ describe('CancelOrderService', () => {
     it('answers REFUND_REQUIRED when the bill payments already cover the order', async () => {
       orderFindUniqueMock.mockResolvedValue(orderRow(OrderStatus.CONFIRMED));
       asRole('ADMIN');
-      txMocks.billFindUniqueOrThrow.mockResolvedValue(
-        billRow(BillStatus.PAID, 5900, 0),
+      lockBillContextMock.mockResolvedValue(
+        billContext(BillStatus.PAID, 5900, 0),
       );
 
       const error = await service
@@ -448,8 +482,8 @@ describe('CancelOrderService', () => {
         orderRow(OrderStatus.IN_PREPARATION),
       );
       asRole('SUPERVISOR');
-      txMocks.billFindUniqueOrThrow.mockResolvedValue(
-        billRow(BillStatus.ABANDONED, 5900, 5900),
+      lockBillContextMock.mockResolvedValue(
+        billContext(BillStatus.ABANDONED, 5900, 5900),
       );
 
       await service.execute(authUser, 'order-1', {});
@@ -468,12 +502,17 @@ describe('CancelOrderService', () => {
         orderRow(OrderStatus.IN_PREPARATION),
       );
       asRole('SUPERVISOR');
-      txMocks.billFindUniqueOrThrow.mockResolvedValue(
-        billRow(BillStatus.ABANDONED, 5900, 3000),
+      lockBillContextMock.mockResolvedValue(
+        billContext(BillStatus.ABANDONED, 5900, 3000),
       );
-      txMocks.billItemFindMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ totalPrice: decimal(2900) }]);
+      txMocks.billItemFindMany.mockResolvedValue([
+        billLine({ totalPrice: decimal(3000) }),
+        billLine({
+          id: 'line-2',
+          orderItemId: 'other-item',
+          totalPrice: decimal(2900),
+        }),
+      ]);
 
       await service.execute(authUser, 'order-1', {});
 
@@ -485,12 +524,17 @@ describe('CancelOrderService', () => {
     it('keeps the regular status rules on a partially paid open bill', async () => {
       orderFindUniqueMock.mockResolvedValue(orderRow(OrderStatus.ROUTED));
       asRole('ADMIN');
-      txMocks.billFindUniqueOrThrow.mockResolvedValue(
-        billRow(BillStatus.PARTIALLY_PAID, 10000, 6000),
+      lockBillContextMock.mockResolvedValue(
+        billContext(BillStatus.PARTIALLY_PAID, 10000, 6000),
       );
-      txMocks.billItemFindMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ totalPrice: decimal(8000) }]);
+      txMocks.billItemFindMany.mockResolvedValue([
+        billLine({ totalPrice: decimal(2000) }),
+        billLine({
+          id: 'line-2',
+          orderItemId: 'other-item',
+          totalPrice: decimal(8000),
+        }),
+      ]);
 
       await service.execute(authUser, 'order-1', {});
 
@@ -501,14 +545,27 @@ describe('CancelOrderService', () => {
         },
       });
     });
+
+    it('reconciles the split only when the bill has an active one', async () => {
+      orderFindUniqueMock.mockResolvedValue(orderRow(OrderStatus.ROUTED));
+      asRole('ADMIN');
+      lockBillContextMock.mockResolvedValue({
+        ...billContext(BillStatus.OPEN, 5900, 5900),
+        hasActiveSplit: true,
+      });
+
+      await service.execute(authUser, 'order-1', {});
+
+      expect(reconcileBillSplit).toHaveBeenCalledWith(
+        expect.anything(),
+        'bill-1',
+      );
+    });
   });
 
   describe('paid and refunded orders', () => {
-    const line = (refundedQuantity: number, quantity = 2) => ({
-      status: BillItemStatus.OPEN,
-      quantity,
-      refundedQuantity,
-    });
+    const line = (refundedQuantity: number, quantity = 2) =>
+      billLine({ quantity, refundedQuantity });
 
     it('answers REFUND_REQUIRED for a paid order that was not refunded', async () => {
       orderFindUniqueMock.mockResolvedValue(
@@ -531,7 +588,7 @@ describe('CancelOrderService', () => {
       expect(body.billId).toBe('bill-1');
       expect(body.message).toMatch(/reembolsar/i);
       expect(txMocks.orderUpdateMany).not.toHaveBeenCalled();
-      expect(txMocks.stationTicketUpdateMany).not.toHaveBeenCalled();
+      expect(txMocks.executeRaw).not.toHaveBeenCalled();
     });
 
     it('stops the kitchen after a full refund without touching the bill', async () => {
@@ -539,7 +596,10 @@ describe('CancelOrderService', () => {
         orderRow(OrderStatus.IN_PREPARATION, PaymentPolicy.PREPAID),
       );
       asRole('SUPERVISOR');
-      txMocks.billItemFindMany.mockResolvedValue([line(2), line(1, 1)]);
+      txMocks.billItemFindMany.mockResolvedValue([
+        line(2),
+        billLine({ id: 'line-2', quantity: 1, refundedQuantity: 1 }),
+      ]);
 
       const result = await service.execute(authUser, 'order-1', {
         reason: 'pedido equivocado',
@@ -547,23 +607,13 @@ describe('CancelOrderService', () => {
 
       expect(result.status).toBe(OrderStatus.CANCELLED);
       expect(txMocks.billItemUpdateMany).not.toHaveBeenCalled();
-      expect(txMocks.billFindUniqueOrThrow).not.toHaveBeenCalled();
       expect(txMocks.billUpdate).not.toHaveBeenCalled();
       expect(voidStationTicketPrint).toHaveBeenCalledWith(
         expect.anything(),
-        { orderId: 'order-1' },
+        { orderIds: ['order-1'] },
         { reason: 'pedido equivocado', actorStaffUserId: 'staff-1' },
       );
-      expect(txMocks.stationTicketUpdateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: { status: StationTicketStatus.CANCELLED },
-        }),
-      );
-      expect(txMocks.stationTicketItemUpdateMany).toHaveBeenCalled();
-      expect(txMocks.orderItemUpdateMany).toHaveBeenCalledWith({
-        where: { orderId: 'order-1' },
-        data: { status: OrderItemStatus.CANCELLED },
-      });
+      expect(txMocks.executeRaw).toHaveBeenCalledTimes(1);
     });
 
     it('still requires a supervisor to stop an in-production order after the refund', async () => {
@@ -595,7 +645,10 @@ describe('CancelOrderService', () => {
         orderRow(OrderStatus.ROUTED, PaymentPolicy.PREPAID),
       );
       asRole('ADMIN');
-      txMocks.billItemFindMany.mockResolvedValue([line(2), line(0, 1)]);
+      txMocks.billItemFindMany.mockResolvedValue([
+        line(2),
+        billLine({ id: 'line-2', quantity: 1, refundedQuantity: 0 }),
+      ]);
 
       const error = await service
         .execute(authUser, 'order-1', {})

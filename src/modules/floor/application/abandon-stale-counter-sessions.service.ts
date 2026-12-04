@@ -6,7 +6,7 @@ import {
   type Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { lockBill } from '../../billing/application/lock-bill';
+import { lockBillContext } from '../../billing/application/lock-bill-context';
 import {
   COUNTER_STALE_AUTO_ABANDON_REASON,
   COUNTER_STALE_AUTO_CLOSE_REASON,
@@ -74,9 +74,9 @@ export class AbandonStaleCounterSessionsService {
     session: StaleSession,
     now: Date,
   ): Promise<void> {
-    if (session.bill) {
-      await lockBill(tx, session.bill.id);
-    }
+    const bill = session.bill
+      ? await lockBillContext(tx, session.bill.id)
+      : undefined;
 
     const current = await tx.tableSession.findUniqueOrThrow({
       where: { id: session.id },
@@ -101,6 +101,7 @@ export class AbandonStaleCounterSessionsService {
         cancelNotStarted: !paidAndFinished,
         reason: closeReason,
         actorStaffUserId: null,
+        bill,
       },
     );
 

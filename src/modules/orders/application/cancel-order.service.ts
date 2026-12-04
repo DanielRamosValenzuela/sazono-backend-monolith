@@ -4,7 +4,12 @@
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { OrderItemStatus, OrderStatus, Role } from '@prisma/client';
+import {
+  OrderItemStatus,
+  OrderStatus,
+  Role,
+  StationTicketStatus,
+} from '@prisma/client';
 import type { Prisma } from '@prisma/client';
 import { highestRole } from '../../../common/audit/actor-role';
 import {
@@ -20,7 +25,11 @@ import {
   QUEUED_NOT_STARTED_ORDER_STATUSES,
 } from '../domain/order-status-groups';
 import { cancelOrderInTx, refundRequiredBody } from './cancel-order-in-tx';
-import { ORDER_INCLUDE, mapOrder } from './order-mapper';
+import {
+  ORDER_INCLUDE,
+  mapOrder,
+  type OrderWithRelations,
+} from './order-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type {
   CancelOrderDto,
@@ -58,9 +67,7 @@ export class CancelOrderService {
       where: {
         id: orderId,
       },
-      include: {
-        orderItems: true,
-      },
+      include: ORDER_INCLUDE,
     });
 
     if (!order) {
@@ -97,6 +104,8 @@ export class CancelOrderService {
     );
     const isInProduction = IN_PRODUCTION_ORDER_STATUSES.includes(order.status);
 
+    let kitchenCancelled = false;
+
     if (PRE_PRODUCTION_ORDER_STATUSES.includes(order.status)) {
       await this.cancelPreProductionOrder(
         order.id,
@@ -123,20 +132,36 @@ export class CancelOrderService {
           await this.recordCancellation(tx, order.id, audit);
         }),
       );
+      kitchenCancelled = true;
     } else {
       throw new ConflictException(
         'La orden indicada ya fue entregada o cancelada.',
       );
     }
 
-    const cancelledOrder = await this.prisma.order.findUniqueOrThrow({
-      where: {
-        id: order.id,
-      },
-      include: ORDER_INCLUDE,
-    });
+    return mapOrder(this.asCancelled(order, reason, kitchenCancelled));
+  }
 
-    return mapOrder(cancelledOrder);
+  private asCancelled(
+    order: OrderWithRelations,
+    reason: string | null,
+    kitchenCancelled: boolean,
+  ): OrderWithRelations {
+    return {
+      ...order,
+      status: OrderStatus.CANCELLED,
+      notes: reason ?? order.notes,
+      orderItems: order.orderItems.map((item) => ({
+        ...item,
+        status: OrderItemStatus.CANCELLED,
+      })),
+      stationTickets: kitchenCancelled
+        ? order.stationTickets.map((ticket) => ({
+            ...ticket,
+            status: StationTicketStatus.CANCELLED,
+          }))
+        : order.stationTickets,
+    };
   }
 
   private async cancelPreProductionOrder(
