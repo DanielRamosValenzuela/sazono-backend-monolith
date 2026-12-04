@@ -275,6 +275,7 @@ describe('CreateBranchService', () => {
     ).rejects.toMatchObject({
       message:
         'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
+      response: { code: 'BRANCH_QUOTA_REACHED' },
     });
     expect(createBranchMock).not.toHaveBeenCalled();
     expect(createBranchRoleMock).not.toHaveBeenCalled();

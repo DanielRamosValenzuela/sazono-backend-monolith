@@ -356,6 +356,19 @@ export class UpdateBranchService {
       ]);
     }
 
+    if (dto.status !== undefined) {
+      const members = await this.prisma.staffUser.findMany({
+        where: { restaurantId: context.restaurantId },
+        select: { id: true },
+      });
+
+      await Promise.all(
+        members.map((member) =>
+          this.branchAccessService.invalidateStaff(member.id),
+        ),
+      );
+    }
+
     return mapBranchToResponse(
       updatedBranch,
       await this.branchTipConfigService.readOne(branchId),

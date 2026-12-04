@@ -29,6 +29,8 @@ import type {
   CreateBranchResponseDto,
 } from '../presentation/http/dto/create-branch.dto';
 
+export const BRANCH_QUOTA_REACHED_CODE = 'BRANCH_QUOTA_REACHED';
+
 @Injectable()
 export class CreateBranchService {
   constructor(
@@ -149,9 +151,11 @@ export class CreateBranchService {
       }
 
       if (branchCount >= locked[0].branch_quota) {
-        throw new ForbiddenException(
-          'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
-        );
+        throw new ForbiddenException({
+          message:
+            'Alcanzaste el limite de sucursales de tu plan. Contacta a Sazono para aumentarlo.',
+          code: BRANCH_QUOTA_REACHED_CODE,
+        });
       }
 
       const createdBranch = await tx.branch.create({
