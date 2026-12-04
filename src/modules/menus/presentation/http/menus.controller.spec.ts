@@ -9,7 +9,7 @@ const getRoutePaths = (): string[] =>
       (name) =>
         Reflect.getMetadata(
           PATH_METADATA,
-          MenusController.prototype[name as keyof MenusController],
+          Reflect.get(MenusController.prototype, name) as object,
         ) as string | undefined,
     )
     .filter((path): path is string => path !== undefined);
@@ -29,8 +29,7 @@ describe('MenusController route order', () => {
     const deletes = Object.getOwnPropertyNames(MenusController.prototype)
       .filter((name) => name !== 'constructor')
       .map((name) => {
-        const handler =
-          MenusController.prototype[name as keyof MenusController];
+        const handler = Reflect.get(MenusController.prototype, name) as object;
 
         return {
           method: Reflect.getMetadata(METHOD_METADATA, handler) as

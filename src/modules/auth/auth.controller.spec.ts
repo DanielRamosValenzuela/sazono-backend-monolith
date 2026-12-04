@@ -12,7 +12,10 @@ describe('AuthController throttling', () => {
     ['changePassword', 5],
     ['setPin', 5],
   ] as const)('limits %s to %s requests per minute', (handlerName, limit) => {
-    const handler = AuthController.prototype[handlerName];
+    const handler = Reflect.get(
+      AuthController.prototype,
+      handlerName,
+    ) as object;
 
     expect(Reflect.getMetadata(THROTTLER_LIMIT + 'default', handler)).toBe(
       limit,
