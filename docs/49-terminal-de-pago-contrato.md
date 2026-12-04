@@ -66,7 +66,7 @@ Un mesero solo puede cobrar cuentas de mostrador, igual que el cobro manual.
 
 ## 5. Conciliación
 
-`TerminalChargeReconcilerService` corre cada `CARD_TERMINAL_WORKER_INTERVAL_MS` (4 s) y avanza los cobros `PENDING` y `SENT` aunque el cajero haya cerrado la pantalla. Todas las transiciones son `updateMany ... where status in (...)`, por lo que el reconciliador y la consulta del cajero pueden coincidir sin duplicar el pago. Además `Payment` tiene único `(provider, providerReference)`.
+`TerminalChargeReconcilerService` corre con un bucle adaptativo: cada `CARD_TERMINAL_WORKER_INTERVAL_MS` (4 s) mientras haya cobros `PENDING` o `SENT` y durante 30 s despues del ultimo, y cada `CARD_TERMINAL_IDLE_INTERVAL_MS` (20 s) en reposo. Crear un cobro adelanta el siguiente ciclo a unos 25 ms. Avanza los cobros `PENDING` y `SENT` aunque el cajero haya cerrado la pantalla. Todas las transiciones son `updateMany ... where status in (...)`, por lo que el reconciliador y la consulta del cajero pueden coincidir sin duplicar el pago. Además `Payment` tiene único `(provider, providerReference)`.
 
 El pago queda con `provider = TERMINAL_<ADAPTER>`, `method` crédito o débito, `source = CASHIER` y `gatewayMeta` con el id del cobro y los datos de la tarjeta. Los reembolsos de estos pagos son `MANUAL_EXTERNAL` (solo ADMIN, se hace en el terminal).
 
@@ -74,7 +74,7 @@ Una resolución manual queda marcada (`manualResolution`) y en `AuditLog` (`TERM
 
 ## 6. Variables de entorno
 
-`CARD_TERMINAL_WORKER_ENABLED` (true; apagado con `NODE_ENV=test`), `CARD_TERMINAL_WORKER_INTERVAL_MS` (4000), `CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS` (120, mínimo 20), `CARD_TERMINAL_SIMULATOR_DELAY_MS` (4000; un terminal puede traer `config.delayMs`).
+`CARD_TERMINAL_WORKER_ENABLED` (true; apagado con `NODE_ENV=test`), `CARD_TERMINAL_WORKER_INTERVAL_MS` (4000, ritmo ocupado), `CARD_TERMINAL_IDLE_INTERVAL_MS` (20000, 1000-120000; 4000 restaura el ritmo anterior), `CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS` (120, mínimo 20), `CARD_TERMINAL_SIMULATOR_DELAY_MS` (4000; un terminal puede traer `config.delayMs`).
 
 ## 7. Simulador
 

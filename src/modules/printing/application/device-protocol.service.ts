@@ -190,6 +190,7 @@ export class DeviceProtocolService {
     const device = await this.prisma.printDevice.findUnique({
       where: { tokenHash: hashSecret(token) },
       include: { branch: { select: { restaurantId: true } } },
+      relationLoadStrategy: 'join',
     });
 
     if (!device || !device.active) {
@@ -441,7 +442,13 @@ export class DeviceProtocolService {
         return [];
       }
 
-      await woken;
+      const notified = await woken;
+
+      if (!notified && deadline - Date.now() <= 0) {
+        wakeAbort.abort();
+
+        return [];
+      }
     }
   }
 

@@ -80,6 +80,18 @@ Endpoints nuevos, todos bajo `/api/v1/floor`, mismo guard que el resto del modul
 
 Ademas, la regla "una mesa solo puede tener una `TableSession` activa" (salvo la mesa virtual) ahora tiene respaldo de un indice unico parcial a nivel de base de datos (antes solo era un chequeo de aplicacion con una condicion de carrera real entre dos aperturas simultaneas). Detalle completo en doc 20.
 
+## Tablero de mesa virtual (`GET /floor/counter-board`)
+
+Endpoint nuevo, mismos roles que `counter-sessions` (`COUNTER_SESSION_ROLES`: ADMIN, SUPERVISOR, WAITER, CASHIER; 403 para cocina, barra o una sucursal ajena). Devuelve en una sola consulta las secciones, los conteos y la búsqueda que antes calculaba el navegador. Detalle y reglas en doc 26.
+
+- Query: `branchId` (uuid), `mine` (opcional), `q` (opcional, máx. 40), `section` (`ready`, `active` o `done`), `limit` (1 a 200, por defecto 50, para `ready` y `active`) y `doneLimit` (0 a 200, por defecto 10). Valores fuera de rango responden `400 VALIDATION_FAILED`.
+- `GET /floor/counter-sessions` se conserva con su forma de arreglo para la UI antigua y para el respaldo de la UI nueva; ambos usan la misma carga de una sentencia (`relationLoadStrategy: 'join'`) en vez de cuatro.
+- La respuesta no incluye ningún campo de hora: el ETag débil de Express depende del cuerpo, así que un `If-None-Match` repetido recibe 304 mientras no cambien los datos (sin 304 el navegador revalida igual con `cache: no-cache`).
+
+## Abandonar con un pago en curso
+
+`POST /floor/table-sessions/:id/abandon` rechaza con `409 PAYMENT_IN_PROGRESS` si, con el candado de la cuenta ya tomado, existe un `PaymentAttempt` `PENDING` creado hace menos de 30 s (`PAYMENT_DUPLICATE_WINDOW_MS`). Un pago que llega después sobre la cuenta ya abandonada se rechaza con `BILL_NOT_PAYABLE` o, si el dinero ya estaba capturado por redirect o webhook, se registra con la auditoría `PAYMENT_ON_RESOLVED_BILL` (doc 50). El barrido de 12 h de mesas virtuales no hace esta comprobación.
+
 ## Permisos actuales
 
 - crear mesas: `ADMIN` o `SUPERVISOR`

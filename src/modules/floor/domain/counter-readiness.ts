@@ -1,4 +1,4 @@
-import { OrderStatus } from '@prisma/client';
+import { OrderStatus, type Prisma } from '@prisma/client';
 
 export type CounterReadiness =
   'EMPTY' | 'WAITING' | 'PREPARING' | 'PARTIALLY_READY' | 'READY' | 'DELIVERED';
@@ -40,4 +40,28 @@ export function rollupCounterReadiness(
   }
 
   return 'WAITING';
+}
+
+export type CounterSection = 'ready' | 'active' | 'done';
+
+export const COUNTER_FOOD_PENDING_READINESS: CounterReadiness[] = [
+  'WAITING',
+  'PREPARING',
+  'PARTIALLY_READY',
+  'READY',
+];
+
+export function classifyCounterSection(
+  readiness: CounterReadiness,
+  remaining: Prisma.Decimal,
+): CounterSection {
+  if (readiness === 'READY') {
+    return 'ready';
+  }
+
+  if (readiness === 'DELIVERED' && remaining.lte(0)) {
+    return 'done';
+  }
+
+  return 'active';
 }

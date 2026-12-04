@@ -72,6 +72,52 @@ describe('AdvanceTerminalChargeService', () => {
     );
   });
 
+  it('rechaza con BILL_NOT_PAYABLE aprobar a mano un cobro sobre una cuenta abandonada y no registra pago', async () => {
+    const { service, prisma } = setup(makeCharge(), {});
+    const tx = {
+      terminalCharge: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      bill: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          status: 'ABANDONED',
+          remainingAmount: new Prisma.Decimal(5000),
+        }),
+      },
+      payment: { create: jest.fn() },
+      paymentAttempt: { create: jest.fn() },
+    };
+    prisma.$transaction.mockImplementation(
+      (callback: (client: unknown) => Promise<unknown>) => callback(tx),
+    );
+
+    await expect(
+      service.approve(
+        makeCharge() as never,
+        {
+          providerReference: 'ref',
+          authorizationCode: 'a',
+          cardBrand: 'VISA',
+          cardLast4: '4242',
+          paymentMethod: 'CREDIT_CARD',
+        } as never,
+        {
+          from: [TerminalChargeStatus.UNKNOWN],
+          manual: true,
+          resolvedBy: 's1',
+          note: null,
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'BILL_NOT_PAYABLE',
+        message: 'La cuenta ya no admite pagos en su estado actual.',
+      },
+    });
+    expect(tx.paymentAttempt.create).not.toHaveBeenCalled();
+    expect(tx.payment.create).not.toHaveBeenCalled();
+  });
+
   it('sigue esperando si el terminal no responde antes de vencer', async () => {
     const { service, updateMany } = setup(makeCharge(), {
       poll: jest.fn().mockRejectedValue(new Error('sin red')),

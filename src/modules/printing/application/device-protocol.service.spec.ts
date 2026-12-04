@@ -28,7 +28,7 @@ const config = {
   deviceLeaseSeconds: 45,
   lateMinutes: 10,
   longPollMaxSeconds: 25,
-  devicePollFallbackMs: 10000,
+  devicePollFallbackMs: 20000,
   wakePushEnabled: false,
   tcpAllowLocal: false,
   pairingSecret: 'test-pairing-secret-0123456789abcdef',
@@ -126,7 +126,7 @@ function setup() {
     release: jest.fn().mockResolvedValue(0),
   };
   const audit = { record: jest.fn() };
-  const wake = { waitFor: jest.fn().mockResolvedValue(undefined) };
+  const wake = { waitFor: jest.fn().mockResolvedValue(true) };
   const service = new DeviceProtocolService(
     prisma as never,
     queue as unknown as PrintQueueService,
@@ -170,9 +170,11 @@ describe('DeviceProtocolService', () => {
       await expect(service.authenticate(`Device ${token}`)).resolves.toEqual(
         ctx,
       );
+      expect(prisma.printDevice.findUnique).toHaveBeenCalledTimes(1);
       expect(prisma.printDevice.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { tokenHash: hashSecret(token) },
+          relationLoadStrategy: 'join',
         }),
       );
       expect(
@@ -784,7 +786,7 @@ describe('DeviceProtocolService', () => {
         expect(listeners()).toBe(0);
       });
 
-      it('retries on the fallback interval when no notification arrives', async () => {
+      it('retries once on the 20 second fallback and makes no extra claim when the 25 second deadline passes by time', async () => {
         const { queue, service, listeners } = realWakeSetup();
 
         queue.claim.mockResolvedValue([]);
@@ -792,15 +794,56 @@ describe('DeviceProtocolService', () => {
         const pending = service.claimNext(ctx, 25);
 
         await flush();
-        await jest.advanceTimersByTimeAsync(10000);
-        await jest.advanceTimersByTimeAsync(10000);
+        await jest.advanceTimersByTimeAsync(19999);
+        expect(queue.claim).toHaveBeenCalledTimes(1);
 
-        expect(queue.claim).toHaveBeenCalledTimes(3);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(queue.claim).toHaveBeenCalledTimes(2);
 
         await jest.advanceTimersByTimeAsync(5000);
 
         await expect(pending).resolves.toEqual([]);
-        expect(queue.claim.mock.calls.length).toBeLessThanOrEqual(4);
+        expect(queue.claim).toHaveBeenCalledTimes(2);
+        expect(listeners()).toBe(0);
+      });
+
+      it('claims immediately on a notification in the middle of the wait', async () => {
+        const { queue, wake, service } = realWakeSetup();
+
+        queue.claim
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([claimed('j9')]);
+
+        const pending = service.claimNext(ctx, 25);
+
+        await flush();
+        await jest.advanceTimersByTimeAsync(12000);
+        wake.notifyBranch('br-1');
+
+        const jobs = await pending;
+
+        expect(queue.claim).toHaveBeenCalledTimes(2);
+        expect(jobs.map((j) => j.jobId)).toEqual(['j9']);
+      });
+
+      it('claims once more after a notification that lands at the very end of the wait', async () => {
+        const { queue, wake, service, listeners } = realWakeSetup();
+
+        queue.claim
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([claimed('j10')]);
+
+        const pending = service.claimNext(ctx, 25);
+
+        await flush();
+        await jest.advanceTimersByTimeAsync(20000);
+        await jest.advanceTimersByTimeAsync(4999);
+        wake.notifyBranch('br-1');
+
+        const jobs = await pending;
+
+        expect(jobs.map((j) => j.jobId)).toEqual(['j10']);
         expect(listeners()).toBe(0);
       });
 

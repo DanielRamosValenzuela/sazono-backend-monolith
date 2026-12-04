@@ -279,6 +279,28 @@ describe('StartRedirectPaymentService', () => {
       expect(result.attemptId).toBe('attempt-2');
     });
 
+    it('rejects a bill that is no longer payable with BILL_NOT_PAYABLE', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue({
+        ...activeSession,
+        bill: { ...activeSession.bill, status: BillStatus.ABANDONED },
+      });
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: 'BILL_NOT_PAYABLE',
+          message: 'La cuenta indicada no admite pagos en su estado actual.',
+        },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
     it('rejects an amount above the remaining balance', async () => {
       tableFindUniqueMock.mockResolvedValue(table);
       tableSessionFindFirstMock.mockResolvedValue(activeSession);
@@ -349,6 +371,28 @@ describe('StartRedirectPaymentService', () => {
         },
       },
     };
+
+    it('rejects a split whose bill is no longer payable with BILL_NOT_PAYABLE', async () => {
+      billSplitParticipantFindUniqueMock.mockResolvedValue({
+        ...participant,
+        billSplit: {
+          bill: { ...participant.billSplit.bill, status: BillStatus.VOID },
+        },
+      });
+
+      await expect(
+        service.startForSplitParticipant('participant-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: 'BILL_NOT_PAYABLE',
+          message: 'La cuenta asociada al split ya no admite pagos.',
+        },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
 
     it('refuses a stale split link whose share exceeds what the bill still owes', async () => {
       billSplitParticipantFindUniqueMock.mockResolvedValue({

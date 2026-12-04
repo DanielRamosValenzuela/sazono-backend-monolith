@@ -446,6 +446,89 @@ describe('ConfirmRedirectPaymentService', () => {
     });
   });
 
+  describe('confirming a captured payment over an abandoned bill', () => {
+    it('registers the payment, keeps the bill abandoned with a zero balance and audits instead of failing', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-3',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        amount: new Prisma.Decimal(6900),
+        tipAmount: new Prisma.Decimal(0),
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-3',
+        status: PaymentAttemptStatus.PENDING,
+        failureReason: null,
+      });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-3',
+      });
+
+      const txPaymentCreateMock = jest.fn().mockResolvedValue({
+        id: 'payment-3',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(6900),
+        currency: 'CLP',
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-3',
+        status: PaymentStatus.PAID,
+        paidAt: new Date('2026-07-27T12:00:00.000Z'),
+      });
+      const txBillUpdateMock = jest.fn().mockResolvedValue({
+        branchId: 'branch-1',
+        branch: { restaurantId: 'restaurant-1' },
+      });
+      const txAuditCreateMock = jest.fn().mockResolvedValue({});
+      const txExecuteRawMock = jest.fn().mockResolvedValue(0);
+
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            payment: { create: txPaymentCreateMock },
+            bill: {
+              findUniqueOrThrow: jest.fn().mockResolvedValue({
+                id: 'bill-1',
+                tableSessionId: 'session-1',
+                status: BillStatus.ABANDONED,
+                subtotalAmount: new Prisma.Decimal(2000),
+                discountAmount: new Prisma.Decimal(0),
+                tipAmount: new Prisma.Decimal(0),
+                taxAmount: new Prisma.Decimal(0),
+                totalAmount: new Prisma.Decimal(2000),
+                remainingAmount: new Prisma.Decimal(2000),
+              }),
+              update: txBillUpdateMock,
+            },
+            auditLog: { create: txAuditCreateMock },
+            tableSession: { updateMany: jest.fn() },
+            $executeRaw: txExecuteRawMock,
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-3' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(txPaymentCreateMock).toHaveBeenCalledTimes(1);
+      const data = (
+        txBillUpdateMock.mock.calls[0] as [{ data: Record<string, unknown> }]
+      )[0].data;
+      expect(data).not.toHaveProperty('status');
+      expect(data.remainingAmount).toEqual(new Prisma.Decimal(0));
+      expect(txExecuteRawMock).not.toHaveBeenCalled();
+      expect(txAuditCreateMock).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'PAYMENT_ON_RESOLVED_BILL',
+          entityId: 'bill-1',
+        }),
+      });
+    });
+  });
+
   describe('idempotency', () => {
     it('reuses the already-finalized payment without calling confirmRedirect again', async () => {
       attemptFindFirstMock.mockResolvedValue({

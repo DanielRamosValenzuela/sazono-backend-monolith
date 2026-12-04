@@ -28,6 +28,7 @@ import {
   ACTIVE_CHARGE_STATUSES,
   isCancellableCharge,
 } from '../domain/terminal-charge-state';
+import { cardTerminalActivity } from '../domain/card-terminal-activity';
 import { CardTerminalRegistry } from '../infrastructure/card-terminal-registry.service';
 import type {
   CreateTerminalChargeDto,
@@ -244,6 +245,8 @@ export class TerminalChargesService {
 
       throw await this.busyError(bill.id, terminal.id);
     }
+
+    cardTerminalActivity.emit('kick');
 
     const pending = await this.advance.load(created.id);
 

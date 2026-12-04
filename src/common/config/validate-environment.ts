@@ -408,6 +408,12 @@ class EnvironmentVariables {
   @Min(1000)
   CARD_TERMINAL_WORKER_INTERVAL_MS = 4000;
 
+  @Transform(({ value }) => toNumber(value, 20000))
+  @IsInt()
+  @Min(1000)
+  @Max(120000)
+  CARD_TERMINAL_IDLE_INTERVAL_MS = 20000;
+
   @Transform(({ value }) => toNumber(value, 120))
   @IsInt()
   @Min(20)
@@ -422,6 +428,12 @@ class EnvironmentVariables {
   @IsInt()
   @Min(500)
   PRINTING_WORKER_INTERVAL_MS = 2000;
+
+  @Transform(({ value }) => toNumber(value, 10000))
+  @IsInt()
+  @Min(1000)
+  @Max(60000)
+  PRINTING_IDLE_INTERVAL_MS = 10000;
 
   @Transform(({ value }) => toNumber(value, 60000))
   @IsInt()
@@ -471,11 +483,11 @@ class EnvironmentVariables {
   @Max(55)
   PRINTING_LONGPOLL_MAX_SECONDS = 25;
 
-  @Transform(({ value }) => toNumber(value, 10000))
+  @Transform(({ value }) => toNumber(value, 20000))
   @IsInt()
   @Min(500)
   @Max(60000)
-  PRINTING_DEVICE_POLL_FALLBACK_MS = 10000;
+  PRINTING_DEVICE_POLL_FALLBACK_MS = 20000;
 
   @Transform(({ value }) => toNumber(value, 360))
   @IsInt()

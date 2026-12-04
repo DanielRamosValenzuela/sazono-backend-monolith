@@ -278,14 +278,21 @@ describe('ListCounterSessionsService', () => {
 
     expect(findMany).toHaveBeenCalledTimes(1);
     const args = (
-      findMany.mock.calls[0] as [{ include: { bill: { include: unknown } } }]
+      findMany.mock.calls[0] as [
+        {
+          relationLoadStrategy: string;
+          where: object;
+          select: { bill: { select: { terminalCharges: unknown } } };
+        },
+      ]
     )[0];
-    expect(args.include.bill.include).toEqual({
-      terminalCharges: {
-        where: { status: { in: ['PENDING', 'SENT', 'UNKNOWN'] } },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true },
-      },
+    expect(args.relationLoadStrategy).toBe('join');
+    expect(args.where).toMatchObject({ bill: { isNot: null } });
+    expect(args.select.bill.select.terminalCharges).toEqual({
+      where: { status: { in: ['PENDING', 'SENT', 'UNKNOWN'] } },
+      orderBy: { createdAt: 'desc' },
+      take: 1,
+      select: { id: true },
     });
     expect(result[0].activeTerminalChargeId).toBeNull();
   });

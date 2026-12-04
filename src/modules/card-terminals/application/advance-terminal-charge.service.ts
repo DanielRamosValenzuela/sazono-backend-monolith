@@ -10,6 +10,7 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockBill } from '../../billing/application/lock-bill';
 import { applyPaymentToBill } from '../../payments/application/apply-payment-to-bill';
+import { billNotPayableException } from '../../payments/application/bill-not-payable';
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import {
   FinalizePaymentService,
@@ -198,7 +199,7 @@ export class AdvanceTerminalChargeService {
         });
 
         if (!PAYABLE.includes(bill.status)) {
-          throw new ConflictException(
+          throw billNotPayableException(
             'La cuenta ya no admite pagos en su estado actual.',
           );
         }

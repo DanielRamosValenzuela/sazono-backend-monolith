@@ -5,6 +5,7 @@ import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { cardTerminalActivity } from '../domain/card-terminal-activity';
 import type { CardTerminalRegistry } from '../infrastructure/card-terminal-registry.service';
 import type { AdvanceTerminalChargeService } from './advance-terminal-charge.service';
 import type { CardTerminalsConfigService } from './card-terminals-config.service';
@@ -163,6 +164,42 @@ describe('TerminalChargesService.create', () => {
       select: { id: true },
     });
     expect(chargeCreateMock).not.toHaveBeenCalled();
+  });
+
+  describe('reconciler wake-up signal', () => {
+    const seen = jest.fn();
+    let off: () => void;
+
+    beforeEach(() => {
+      seen.mockClear();
+      off = cardTerminalActivity.on(seen);
+    });
+
+    afterEach(() => {
+      off();
+    });
+
+    it('emits one kick once the charge row is committed', async () => {
+      await expect(run()).rejects.toMatchObject({
+        message: 'No se pudo crear el cobro.',
+      });
+
+      expect(seen.mock.calls).toEqual([['kick']]);
+      expect(chargeCreateMock.mock.invocationCallOrder[0]).toBeLessThan(
+        seen.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('emits nothing when the charge cannot be created', async () => {
+      billFindUniqueMock.mockResolvedValue({
+        status: BillStatus.PAID,
+        remainingAmount: d(0),
+      });
+
+      await expect(run()).rejects.toMatchObject({ status: 409 });
+
+      expect(seen).not.toHaveBeenCalled();
+    });
   });
 
   describe('when the active charge unique index rejects the insert', () => {

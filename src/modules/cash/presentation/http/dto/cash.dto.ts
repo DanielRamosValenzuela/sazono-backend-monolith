@@ -155,3 +155,22 @@ export class ListCashMovementsQueryDto {
   @Max(200)
   limit?: number;
 }
+
+export class CashClosePreviewDto {
+  @ApiProperty({ format: 'uuid' })
+  sessionId!: string;
+
+  @ApiProperty({
+    example: 3,
+    description:
+      'Cuentas OPEN o PARTIALLY_PAID de toda la sucursal que seguiran abiertas despues de cerrar la caja.',
+  })
+  openBills!: number;
+
+  @ApiProperty({
+    example: 1,
+    description:
+      'Cuentas PARTIALLY_PAID de la sucursal con pagos registrados en esta sesion de caja.',
+  })
+  partialBillsCollectedInSession!: number;
+}

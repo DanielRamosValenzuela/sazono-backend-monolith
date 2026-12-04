@@ -11,6 +11,7 @@ import {
   isReceiptDocument,
   type ReceiptDocument,
 } from '../domain/receipt-document';
+import { printActivity } from '../domain/print-activity';
 import { jobIdempotencyKey } from './enqueue-station-ticket-print';
 import { runIsolated } from './isolated';
 
@@ -151,4 +152,8 @@ export async function voidStationTicketPrint(
   await runIsolated(tx, 'Anular comanda impresa', () =>
     voidUnsafe(tx, plan, input),
   );
+
+  if (plan.slipJobs.length > 0) {
+    printActivity.emit('hold');
+  }
 }

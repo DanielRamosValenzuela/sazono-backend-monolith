@@ -97,9 +97,9 @@ Los jobs corren con `setInterval` (`SchedulerRegistry` de `@nestjs/schedule`) de
 
 | Bandera | Qué hace | Frecuencia por defecto | Condición adicional |
 | --- | --- | --- | --- |
-| `PRINTING_WORKER_ENABLED` | worker de transportes de impresión y su reconciliador | 2 s (`PRINTING_WORKER_INTERVAL_MS`) y 60 s (`PRINTING_RECONCILE_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `PRINTING_WORKER_ENABLED` | worker de transportes de impresión y su reconciliador | 10 s en reposo (`PRINTING_IDLE_INTERVAL_MS`), 2 s con actividad (`PRINTING_WORKER_INTERVAL_MS`) y 60 s (`PRINTING_RECONCILE_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
 | `TAX_DOCUMENTS_WORKER_ENABLED` | emisión de documentos tributarios (outbox) | 15 s (`TAX_DOCUMENTS_WORKER_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
-| `CARD_TERMINAL_WORKER_ENABLED` | reconciliador de cobros con terminal de tarjeta | 4 s (`CARD_TERMINAL_WORKER_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
+| `CARD_TERMINAL_WORKER_ENABLED` | reconciliador de cobros con terminal de tarjeta | 20 s en reposo (`CARD_TERMINAL_IDLE_INTERVAL_MS`), 4 s con cobros activos (`CARD_TERMINAL_WORKER_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
 | `REFUND_RECONCILIATION_ENABLED` | conciliación de reembolsos de pasarela pendientes | 2 min (`REFUND_RECONCILIATION_INTERVAL_MS`) | siempre apagado con `NODE_ENV=test` |
 | `MERCADOPAGO_RECONCILIATION_ENABLED` | conciliación de intentos de pago `PENDING` en Mercado Pago | 5 min (`MERCADOPAGO_RECONCILIATION_INTERVAL_MS`) | solo con `MERCADOPAGO_ENABLED=true` y `MERCADOPAGO_API_MODE=orders` |
 | `TRANSBANK_RECONCILIATION_ENABLED` | conciliación de intentos de pago `PENDING` en Transbank | 5 min (`TRANSBANK_RECONCILIATION_INTERVAL_MS`) | solo con `TRANSBANK_ENABLED=true` |

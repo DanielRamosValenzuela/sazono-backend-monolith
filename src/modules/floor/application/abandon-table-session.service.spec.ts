@@ -72,7 +72,7 @@ describe('AbandonTableSessionService', () => {
     billItem: { findMany: jest.fn(), updateMany: jest.fn() },
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
-    paymentAttempt: { updateMany: jest.fn() },
+    paymentAttempt: { updateMany: jest.fn(), findFirst: jest.fn() },
     orderItem: { updateMany: jest.fn() },
     $queryRaw: jest.fn((query: { values: unknown[] }) =>
       Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
@@ -136,6 +136,7 @@ describe('AbandonTableSessionService', () => {
       tx.order.findMany,
       tx.order.updateMany,
       tx.paymentAttempt.updateMany,
+      tx.paymentAttempt.findFirst,
       tx.orderItem.updateMany,
       tx.$queryRaw,
       tx.$executeRaw,
@@ -203,6 +204,7 @@ describe('AbandonTableSessionService', () => {
         Promise.resolve({ count: args.where.id.in.length }),
     );
     tx.paymentAttempt.updateMany.mockResolvedValue({ count: 0 });
+    tx.paymentAttempt.findFirst.mockResolvedValue(null);
     tx.orderItem.updateMany.mockResolvedValue({ count: 1 });
     tx.$executeRaw.mockResolvedValue(3);
   });
@@ -265,6 +267,69 @@ describe('AbandonTableSessionService', () => {
     });
     expect(tx.tableSession.findUniqueOrThrow).not.toHaveBeenCalled();
     expect(tx.tableSession.update).not.toHaveBeenCalled();
+  });
+
+  describe('payment in progress', () => {
+    it('refuses with PAYMENT_IN_PROGRESS when a pending attempt is a few seconds old, changing nothing', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-04T15:00:00.000Z'));
+      tx.paymentAttempt.findFirst.mockResolvedValue({ id: 'attempt-1' });
+
+      try {
+        const error = await abandon().catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toEqual({
+          message:
+            'Hay un pago en curso sobre esta cuenta. Espera unos segundos e inténtalo de nuevo.',
+          code: 'PAYMENT_IN_PROGRESS',
+        });
+        expect(tx.paymentAttempt.findFirst).toHaveBeenCalledWith({
+          where: {
+            billId: 'bill-1',
+            status: 'PENDING',
+            createdAt: { gte: new Date('2026-12-04T14:59:30.000Z') },
+          },
+          select: { id: true },
+        });
+        expect(tx.order.findMany).not.toHaveBeenCalled();
+        expect(tx.tableSession.update).not.toHaveBeenCalled();
+        expect(tx.bill.update).not.toHaveBeenCalled();
+        expect(auditRecordMock).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('checks after the account lock and the active charge guard', async () => {
+      await abandon();
+
+      expect(lockBillContextMock.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.paymentAttempt.findFirst.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('proceeds when no recent pending attempt exists', async () => {
+      const result = await abandon();
+
+      expect(result.status).toBe(TableSessionStatus.ABANDONED);
+    });
+
+    it('does not look for attempts when the session has no bill', async () => {
+      tableSessionFindUniqueMock.mockResolvedValue({
+        id: 'session-1',
+        tableId: 'table-1',
+        branchId: 'branch-1',
+        status: TableSessionStatus.OPEN,
+        openedBySource: 'WAITER',
+        openedAt: new Date('2026-07-07T12:00:00.000Z'),
+        isCounter: false,
+        bill: null,
+      });
+
+      await abandon();
+
+      expect(tx.paymentAttempt.findFirst).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects when the bill got paid while waiting for the lock', async () => {

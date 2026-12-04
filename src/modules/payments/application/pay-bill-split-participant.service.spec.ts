@@ -100,6 +100,35 @@ describe('PayBillSplitParticipantService', () => {
     installments: 1,
   } as never;
 
+  it('rejects a participant whose bill was abandoned with BILL_NOT_PAYABLE before charging', async () => {
+    participantFindUniqueMock.mockResolvedValue({
+      id: 'participant-1',
+      billSplitId: 'split-1',
+      status: BillSplitParticipantStatus.PENDING,
+      allocatedAmount: new Prisma.Decimal(5000),
+      paidAmount: new Prisma.Decimal(0),
+      billSplit: {
+        bill: {
+          id: 'bill-1',
+          status: BillStatus.ABANDONED,
+          branch: {
+            restaurantId: 'restaurant-1',
+            restaurant: { currency: 'CLP' },
+          },
+        },
+      },
+    });
+
+    await expect(service.execute('token', dto)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'BILL_NOT_PAYABLE',
+        message: 'La cuenta asociada al split ya no admite pagos.',
+      },
+    });
+    expect(attemptCreateMock).not.toHaveBeenCalled();
+  });
+
   it('keeps the attempt PENDING bound to the participant and credits nothing when the charge is pending', async () => {
     chargeExecuteMock.mockResolvedValue({
       kind: 'PENDING',

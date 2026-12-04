@@ -108,7 +108,7 @@ describe('counter session lifecycle', () => {
     $executeRaw: jest.fn(),
     table: { update: jest.fn() },
     order: { findMany: jest.fn(), updateMany: jest.fn() },
-    paymentAttempt: { updateMany: jest.fn() },
+    paymentAttempt: { updateMany: jest.fn(), findFirst: jest.fn() },
     orderItem: { updateMany: jest.fn() },
     $queryRaw: jest.fn((query: { values: unknown[] }) =>
       Promise.resolve((query.values[0] as string[]).map((id) => ({ id }))),
@@ -139,6 +139,7 @@ describe('counter session lifecycle', () => {
     tx.billItem.findMany.mockResolvedValue([]);
     tx.billItem.updateMany.mockResolvedValue({ count: 0 });
     tx.bill.update.mockResolvedValue({});
+    tx.paymentAttempt.findFirst.mockResolvedValue(null);
     tx.$executeRaw.mockResolvedValue(0);
     lockBillContextMock.mockResolvedValue({
       id: 'bill-1',
