@@ -1,7 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
-import { PushNotificationService } from '../../notifications/application/push-notification.service';
+import {
+  type PushPayloadInput,
+  PushNotificationService,
+} from '../../notifications/application/push-notification.service';
+import {
+  printJobFailed,
+  printerOffline,
+  printerOnline,
+} from '../../notifications/domain/push-text';
 
 type AlertTarget = {
   restaurantId: string;
@@ -24,11 +32,10 @@ export class PrintAlertsService {
     info: { printerName: string; code: string; displayNumber?: string },
   ): Promise<void> {
     await this.record(target, 'PRINT_JOB_FAILED', { code: info.code });
-    await this.notify(target.branchId, {
-      title: 'Comanda sin imprimir',
-      body: `${info.displayNumber ?? 'Comanda'} no se pudo imprimir en ${info.printerName}.`,
+    await this.notify(target.branchId, (locale) => ({
+      ...printJobFailed(locale, info),
       data: { type: 'PRINT_JOB_FAILED', jobId: target.entityId },
-    });
+    }));
   }
 
   async printerOffline(
@@ -38,11 +45,10 @@ export class PrintAlertsService {
     await this.record(target, 'PRINTER_OFFLINE', {
       lastError: info.lastError,
     });
-    await this.notify(target.branchId, {
-      title: 'Impresora sin conexión',
-      body: `${info.printerName} sin conexión. Las comandas siguen en pantalla.`,
+    await this.notify(target.branchId, (locale) => ({
+      ...printerOffline(locale, info),
       data: { type: 'PRINTER_OFFLINE', printerId: target.entityId },
-    });
+    }));
   }
 
   async printerRecovered(
@@ -50,11 +56,10 @@ export class PrintAlertsService {
     info: { printerName: string },
   ): Promise<void> {
     await this.record(target, 'PRINTER_ONLINE', {});
-    await this.notify(target.branchId, {
-      title: 'Impresora de nuevo en línea',
-      body: `${info.printerName} volvió a estar en línea.`,
+    await this.notify(target.branchId, (locale) => ({
+      ...printerOnline(locale, info),
       data: { type: 'PRINTER_ONLINE', printerId: target.entityId },
-    });
+    }));
   }
 
   private async record(
@@ -84,7 +89,7 @@ export class PrintAlertsService {
 
   private async notify(
     branchId: string,
-    payload: { title: string; body: string; data: Record<string, string> },
+    payload: PushPayloadInput,
   ): Promise<void> {
     try {
       await this.push.notifyBranchRoles(

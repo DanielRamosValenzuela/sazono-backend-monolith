@@ -3,12 +3,16 @@ import { Role, StaffUserStatus } from '@prisma/client';
 import type { MulticastMessage, SendResponse } from 'firebase-admin/messaging';
 import { FirebaseAdminService } from '../../../common/firebase/firebase-admin.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { normalizePushLocale, type PushLocale } from '../domain/push-text';
 
 export interface PushNotificationPayload {
   title: string;
   body: string;
   data?: Record<string, string>;
 }
+
+export type PushPayloadInput =
+  PushNotificationPayload | ((locale: PushLocale) => PushNotificationPayload);
 
 const SOUND_CHANNEL_ID = 'sazono_alerts';
 const SILENT_CHANNEL_ID = 'sazono_silent';
@@ -32,7 +36,7 @@ export class PushNotificationService {
   async notifyBranchRoles(
     branchId: string,
     roles: Role[],
-    payload: PushNotificationPayload,
+    payload: PushPayloadInput,
     extraStaffUserIds: string[] = [],
   ): Promise<void> {
     const branchRoles = await this.prisma.staffUserBranchRole.findMany({
@@ -58,7 +62,7 @@ export class PushNotificationService {
 
   async sendToStaffUsers(
     staffUserIds: string[],
-    payload: PushNotificationPayload,
+    payload: PushPayloadInput,
   ): Promise<void> {
     const uniqueStaffUserIds = Array.from(new Set(staffUserIds));
 
@@ -78,6 +82,7 @@ export class PushNotificationService {
         id: true,
         fcmToken: true,
         soundEnabled: true,
+        locale: true,
       },
     });
 
@@ -85,28 +90,55 @@ export class PushNotificationService {
       return;
     }
 
-    const withSound = deviceTokens.filter((token) => token.soundEnabled);
-    const silent = deviceTokens.filter((token) => !token.soundEnabled);
-    const base = {
-      notification: { title: payload.title, body: payload.body },
-      data: payload.data,
-    };
+    const groups = new Map<
+      string,
+      { sound: boolean; locale: PushLocale; tokens: typeof deviceTokens }
+    >();
 
-    const [soundResults, silentResults] = await Promise.all([
-      this.multicast(withSound, {
-        ...base,
-        android: {
-          notification: { sound: 'default', channelId: SOUND_CHANNEL_ID },
-        },
-        apns: { payload: { aps: { sound: 'default' } } },
-      }),
-      this.multicast(silent, {
-        ...base,
-        android: { notification: { channelId: SILENT_CHANNEL_ID } },
-      }),
-    ]);
+    for (const token of deviceTokens) {
+      const locale = normalizePushLocale(token.locale);
+      const key = `${token.soundEnabled ? 1 : 0}:${locale}`;
+      const group = groups.get(key) ?? {
+        sound: token.soundEnabled,
+        locale,
+        tokens: [],
+      };
 
-    await this.cleanUpInvalidTokens([...soundResults, ...silentResults]);
+      group.tokens.push(token);
+      groups.set(key, group);
+    }
+
+    const results = await Promise.all(
+      [...groups.values()].map((group) => {
+        const text =
+          typeof payload === 'function' ? payload(group.locale) : payload;
+        const base = {
+          notification: { title: text.title, body: text.body },
+          data: text.data,
+        };
+
+        return this.multicast(
+          group.tokens,
+          group.sound
+            ? {
+                ...base,
+                android: {
+                  notification: {
+                    sound: 'default',
+                    channelId: SOUND_CHANNEL_ID,
+                  },
+                },
+                apns: { payload: { aps: { sound: 'default' } } },
+              }
+            : {
+                ...base,
+                android: { notification: { channelId: SILENT_CHANNEL_ID } },
+              },
+        );
+      }),
+    );
+
+    await this.cleanUpInvalidTokens(results.flat());
   }
 
   async sendDataToBranchRoles(

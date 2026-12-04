@@ -6,6 +6,12 @@ import {
   ORDER_CREATED_EVENT,
   type OrderCreatedEvent,
 } from '../../orders/domain/order-events';
+import {
+  orderCreated,
+  orderCreatedGeneric,
+  type PushLocale,
+  type PushText,
+} from '../domain/push-text';
 import { PushNotificationService } from './push-notification.service';
 
 const ROLES_BY_STATION_TYPE: Record<PreparationStationType, Role[]> = {
@@ -29,16 +35,15 @@ export class OrderCreatedListener {
   @OnEvent(ORDER_CREATED_EVENT)
   async handle(event: OrderCreatedEvent): Promise<void> {
     try {
-      const { roles, body } = await this.describe(event.orderId);
+      const { roles, text } = await this.describe(event.orderId);
 
       await this.pushNotificationService.notifyBranchRoles(
         event.branchId,
         roles,
-        {
-          title: 'Nueva orden',
-          body,
+        (locale) => ({
+          ...text(locale),
           data: { orderId: event.orderId, type: ORDER_CREATED_EVENT },
-        },
+        }),
       );
     } catch (error) {
       this.logger.error(
@@ -50,8 +55,8 @@ export class OrderCreatedListener {
 
   private async describe(
     orderId: string,
-  ): Promise<{ roles: Role[]; body: string }> {
-    const genericBody = 'Hay una nueva orden en el salón.';
+  ): Promise<{ roles: Role[]; text: (locale: PushLocale) => PushText }> {
+    const generic = (locale: PushLocale) => orderCreatedGeneric(locale);
     const order = await this.prisma.order
       .findUnique({
         where: { id: orderId },
@@ -75,7 +80,7 @@ export class OrderCreatedListener {
       .catch(() => null);
 
     if (!order || order.stationTickets.length === 0) {
-      return { roles: ALL_PRODUCTION_ROLES, body: genericBody };
+      return { roles: ALL_PRODUCTION_ROLES, text: generic };
     }
 
     const roles = new Set<Role>();
@@ -99,11 +104,15 @@ export class OrderCreatedListener {
           .filter(Boolean)
           .join(' ')
       : tableSession.table.code;
-    const items = `${itemCount} ${itemCount === 1 ? 'ítem' : 'ítems'}`;
 
     return {
       roles: [...roles],
-      body: `${label}: ${items} para ${[...stationNames].join(', ')}.`,
+      text: (locale) =>
+        orderCreated(locale, {
+          label,
+          itemCount,
+          stationNames: [...stationNames],
+        }),
     };
   }
 }

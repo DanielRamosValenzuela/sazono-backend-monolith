@@ -3,6 +3,21 @@ import { TABLE_ASSISTANCE_REQUESTED_EVENT } from '../../floor/domain/table-assis
 import type { PushNotificationService } from './push-notification.service';
 import { TableAssistanceListener } from './table-assistance.listener';
 
+type RenderedPush = {
+  title: string;
+  body: string;
+  data?: Record<string, string>;
+};
+
+const renderedCall = (
+  mock: jest.Mock,
+  payloadIndex: number,
+  locale: 'es' | 'en' = 'es',
+): RenderedPush =>
+  (mock.mock.calls[0][payloadIndex] as (l: 'es' | 'en') => RenderedPush)(
+    locale,
+  );
+
 describe('TableAssistanceListener', () => {
   const sendToStaffUsersMock = jest.fn();
   const notifyBranchRolesMock = jest.fn();
@@ -27,14 +42,24 @@ describe('TableAssistanceListener', () => {
       assignedStaffUserId: 'staff-1',
     });
 
-    expect(sendToStaffUsersMock).toHaveBeenCalledWith(['staff-1'], {
+    expect(sendToStaffUsersMock).toHaveBeenCalledWith(
+      ['staff-1'],
+      expect.any(Function),
+    );
+    const data = {
+      type: TABLE_ASSISTANCE_REQUESTED_EVENT,
+      tableId: 'table-1',
+      assistance: 'WAITER',
+    };
+    expect(renderedCall(sendToStaffUsersMock, 1)).toEqual({
       title: 'Llaman al mesero',
       body: 'Mesa 4: el comensal necesita al mesero.',
-      data: {
-        type: TABLE_ASSISTANCE_REQUESTED_EVENT,
-        tableId: 'table-1',
-        assistance: 'WAITER',
-      },
+      data,
+    });
+    expect(renderedCall(sendToStaffUsersMock, 1, 'en')).toEqual({
+      title: 'Waiter called',
+      body: 'Mesa 4: the guest needs a waiter.',
+      data,
     });
     expect(notifyBranchRolesMock).not.toHaveBeenCalled();
   });
@@ -49,11 +74,16 @@ describe('TableAssistanceListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.WAITER, Role.CASHIER],
-      expect.objectContaining({
-        title: 'Piden la cuenta',
-        body: 'Mesa 4: el comensal pide la cuenta.',
-      }),
+      expect.any(Function),
     );
+    expect(renderedCall(notifyBranchRolesMock, 2)).toMatchObject({
+      title: 'Piden la cuenta',
+      body: 'Mesa 4: el comensal pide la cuenta.',
+    });
+    expect(renderedCall(notifyBranchRolesMock, 2, 'en')).toMatchObject({
+      title: 'Bill requested',
+      body: 'Mesa 4: the guest is asking for the bill.',
+    });
     expect(sendToStaffUsersMock).not.toHaveBeenCalled();
   });
 });

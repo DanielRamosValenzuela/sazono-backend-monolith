@@ -27,9 +27,11 @@ export class RegisterDeviceTokenService {
           staffUserId,
           fcmToken: dto.fcmToken,
           platform: dto.platform,
+          locale: dto.locale ?? 'es',
         },
         update: {
           platform: dto.platform,
+          ...(dto.locale ? { locale: dto.locale } : {}),
         },
       });
 

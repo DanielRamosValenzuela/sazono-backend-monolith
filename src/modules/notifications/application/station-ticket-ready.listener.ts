@@ -6,6 +6,7 @@ import {
   STATION_TICKET_READY_EVENT,
   type StationTicketReadyEvent,
 } from '../../kitchen/domain/station-ticket-events';
+import { ticketReady, type PushLocale } from '../domain/push-text';
 import { PushNotificationService } from './push-notification.service';
 
 @Injectable()
@@ -17,16 +18,15 @@ export class StationTicketReadyListener {
     private readonly prisma: PrismaService,
   ) {}
 
-  private buildBody(event: StationTicketReadyEvent): string {
-    if (event.partial && event.stationName) {
-      return event.label
-        ? `${event.label}: ${event.stationName} listo para servir.`
-        : `${event.stationName} listo para servir.`;
-    }
-
-    return event.label
-      ? `${event.label}: tu pedido está listo para servir.`
-      : 'Tu pedido está listo para servir.';
+  private buildPayload(event: StationTicketReadyEvent) {
+    return (locale: PushLocale) => ({
+      ...ticketReady(locale, {
+        label: event.label,
+        stationName: event.stationName,
+        partial: event.partial,
+      }),
+      data: { orderId: event.orderId, type: STATION_TICKET_READY_EVENT },
+    });
   }
 
   @OnEvent(STATION_TICKET_READY_EVENT)
@@ -42,11 +42,7 @@ export class StationTicketReadyListener {
   }
 
   private async notify(event: StationTicketReadyEvent): Promise<void> {
-    const payload = {
-      title: 'Pedido listo',
-      body: this.buildBody(event),
-      data: { orderId: event.orderId, type: STATION_TICKET_READY_EVENT },
-    };
+    const payload = this.buildPayload(event);
 
     if (event.isCounter && event.branchId) {
       await this.pushNotificationService.notifyBranchRoles(

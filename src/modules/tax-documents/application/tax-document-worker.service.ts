@@ -9,6 +9,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { PushNotificationService } from '../../notifications/application/push-notification.service';
+import { taxDocumentStuck } from '../../notifications/domain/push-text';
 import {
   DEDUPE_REVIEW_CODE,
   computeAccountWaitAt,
@@ -556,11 +557,14 @@ export class TaxDocumentWorkerService {
     this.lastStuckAlert.set(doc.branchId, Date.now());
 
     try {
-      await this.push.notifyBranchRoles(doc.branchId, [Role.ADMIN], {
-        title: 'Boleta sin emitir',
-        body: 'Una boleta no se pudo emitir. Revisa Facturación.',
-        data: { type: 'TAX_DOCUMENT_STUCK', documentId: doc.id },
-      });
+      await this.push.notifyBranchRoles(
+        doc.branchId,
+        [Role.ADMIN],
+        (locale) => ({
+          ...taxDocumentStuck(locale),
+          data: { type: 'TAX_DOCUMENT_STUCK', documentId: doc.id },
+        }),
+      );
     } catch (error) {
       this.logger.error(
         `No se pudo avisar de un documento tributario detenido: ${

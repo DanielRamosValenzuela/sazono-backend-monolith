@@ -311,4 +311,147 @@ describe('PushNotificationService', () => {
     expect(staffDeviceTokenFindManyMock).toHaveBeenCalledTimes(2);
     expect(sendEachForMulticastMock).not.toHaveBeenCalled();
   });
+
+  describe('per-device locale', () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    const render = (locale: 'es' | 'en') => ({
+      title: locale === 'en' ? 'Order ready' : 'Pedido listo',
+      body: locale === 'en' ? 'Ready.' : 'Listo.',
+      data: { type: 'x' },
+    });
+
+    beforeEach(() => {
+      service = new PushNotificationService(prisma, firebaseAdminService);
+      sendEachForMulticastMock.mockImplementation(
+        ({ tokens }: { tokens: string[] }) =>
+          Promise.resolve({ responses: tokens.map(() => ({ success: true })) }),
+      );
+    });
+
+    it('sends one multicast per sound and locale group with each text', async () => {
+      staffDeviceTokenFindManyMock.mockResolvedValue([
+        { id: 't1', fcmToken: 'f1', soundEnabled: true, locale: 'es' },
+        { id: 't2', fcmToken: 'f2', soundEnabled: true, locale: 'en' },
+        { id: 't3', fcmToken: 'f3', soundEnabled: false, locale: 'es' },
+        { id: 't4', fcmToken: 'f4', soundEnabled: false, locale: 'en' },
+        { id: 't5', fcmToken: 'f5', soundEnabled: true, locale: 'en' },
+      ]);
+
+      await service.sendToStaffUsers(['staff-1'], render);
+
+      expect(sendEachForMulticastMock).toHaveBeenCalledTimes(4);
+      const byTokens = new Map(
+        sendEachForMulticastMock.mock.calls.map(
+          ([message]: [
+            {
+              tokens: string[];
+              notification: { title: string };
+              android: unknown;
+              data: unknown;
+            },
+          ]) => [message.tokens.join(','), message],
+        ),
+      );
+      expect(byTokens.get('f1')?.notification).toEqual({
+        title: 'Pedido listo',
+        body: 'Listo.',
+      });
+      expect(byTokens.get('f2,f5')?.notification).toEqual({
+        title: 'Order ready',
+        body: 'Ready.',
+      });
+      expect(byTokens.get('f3')?.notification.title).toBe('Pedido listo');
+      expect(byTokens.get('f4')?.notification.title).toBe('Order ready');
+      expect(byTokens.get('f2,f5')?.android).toEqual({
+        notification: { sound: 'default', channelId: 'sazono_alerts' },
+      });
+      expect(byTokens.get('f4')?.android).toEqual({
+        notification: { channelId: 'sazono_silent' },
+      });
+      expect(byTokens.get('f4')?.data).toEqual({ type: 'x' });
+    });
+
+    it('sends a static payload unchanged to every locale', async () => {
+      staffDeviceTokenFindManyMock.mockResolvedValue([
+        { id: 't1', fcmToken: 'f1', soundEnabled: true, locale: 'es' },
+        { id: 't2', fcmToken: 'f2', soundEnabled: true, locale: 'en' },
+      ]);
+
+      await service.sendToStaffUsers(['staff-1'], {
+        title: 'Aviso',
+        body: 'Texto fijo',
+      });
+
+      expect(sendEachForMulticastMock).toHaveBeenCalledTimes(2);
+      for (const [message] of sendEachForMulticastMock.mock.calls) {
+        expect(message.notification).toEqual({
+          title: 'Aviso',
+          body: 'Texto fijo',
+        });
+      }
+    });
+
+    it('treats a missing or unknown locale as Spanish', async () => {
+      staffDeviceTokenFindManyMock.mockResolvedValue([
+        { id: 't1', fcmToken: 'f1', soundEnabled: true, locale: 'fr' },
+        { id: 't2', fcmToken: 'f2', soundEnabled: true, locale: null },
+        { id: 't3', fcmToken: 'f3', soundEnabled: true },
+      ]);
+
+      await service.sendToStaffUsers(['staff-1'], render);
+
+      expect(sendEachForMulticastMock).toHaveBeenCalledTimes(1);
+      expect(sendEachForMulticastMock.mock.calls[0][0].tokens).toEqual([
+        'f1',
+        'f2',
+        'f3',
+      ]);
+      expect(sendEachForMulticastMock.mock.calls[0][0].notification.title).toBe(
+        'Pedido listo',
+      );
+    });
+
+    it('cleans invalid tokens across every locale group', async () => {
+      staffDeviceTokenFindManyMock.mockResolvedValue([
+        { id: 't1', fcmToken: 'f1', soundEnabled: true, locale: 'es' },
+        { id: 't2', fcmToken: 'f2', soundEnabled: true, locale: 'en' },
+      ]);
+      sendEachForMulticastMock.mockImplementation(
+        ({ tokens }: { tokens: string[] }) =>
+          Promise.resolve({
+            responses: tokens.map(() => ({
+              success: false,
+              error: { code: 'messaging/registration-token-not-registered' },
+            })),
+          }),
+      );
+
+      await service.sendToStaffUsers(['staff-1'], render);
+
+      expect(staffDeviceTokenDeleteManyMock).toHaveBeenCalledTimes(1);
+      const ids = staffDeviceTokenDeleteManyMock.mock.calls[0][0].where.id.in;
+      expect([...ids].sort()).toEqual(['t1', 't2']);
+    });
+
+    it('selects the locale column and passes a function through notifyBranchRoles', async () => {
+      staffUserBranchRoleFindManyMock.mockResolvedValue([
+        { staffUserId: 'staff-1' },
+      ]);
+      staffDeviceTokenFindManyMock.mockResolvedValue([
+        { id: 't2', fcmToken: 'f2', soundEnabled: true, locale: 'en' },
+      ]);
+
+      await service.notifyBranchRoles('branch-1', [Role.WAITER], render);
+
+      expect(staffDeviceTokenFindManyMock.mock.calls[0][0].select.locale).toBe(
+        true,
+      );
+      expect(sendEachForMulticastMock.mock.calls[0][0].notification.title).toBe(
+        'Order ready',
+      );
+    });
+  });
 });

@@ -5,6 +5,7 @@ import {
   STATION_TICKET_REPORTED_EVENT,
   type StationTicketReportedEvent,
 } from '../../kitchen/domain/station-ticket-events';
+import { ticketReported } from '../domain/push-text';
 import { PushNotificationService } from './push-notification.service';
 
 @Injectable()
@@ -21,15 +22,18 @@ export class StationTicketReportedListener {
       await this.pushNotificationService.notifyBranchRoles(
         event.branchId,
         [Role.ADMIN, Role.SUPERVISOR],
-        {
-          title: 'Ticket reportado',
-          body: `${event.label} (${event.stationName}): ${event.reason}`,
+        (locale) => ({
+          ...ticketReported(locale, {
+            label: event.label,
+            stationName: event.stationName,
+            reason: event.reason,
+          }),
           data: {
             orderId: event.orderId,
             stationTicketId: event.stationTicketId,
             type: STATION_TICKET_REPORTED_EVENT,
           },
-        },
+        }),
       );
     } catch (error) {
       this.logger.error(
