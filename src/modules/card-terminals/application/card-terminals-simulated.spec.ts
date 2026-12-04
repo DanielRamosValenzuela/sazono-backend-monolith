@@ -61,7 +61,7 @@ function makeService(allowSimulated: boolean) {
     branchAccess as never,
     audit as never,
     configWith(allowSimulated),
-    { terminalExists: jest.fn() } as never,
+    { terminalExists: jest.fn().mockResolvedValue(true) } as never,
   );
 
   return { service, prisma };

@@ -1,4 +1,7 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { CardTerminalAdapter, Role } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -73,10 +76,10 @@ describe('CardTerminalsService live terminal verification', () => {
       (caught: unknown) => caught,
     );
 
-    expect(error).toBeInstanceOf(BadRequestException);
-    expect((error as BadRequestException).getResponse()).toMatchObject({
-      code: 'TERMINAL_EXTERNAL_ID_UNKNOWN',
-    });
+    expect(error).toBeInstanceOf(UnprocessableEntityException);
+    expect((error as UnprocessableEntityException).getResponse()).toMatchObject(
+      { code: 'TERMINAL_EXTERNAL_ID_UNKNOWN' },
+    );
     expect(terminalExistsMock).toHaveBeenCalledWith('restaurant-1', 'TYPO');
     expect(createMock).not.toHaveBeenCalled();
   });
@@ -84,16 +87,40 @@ describe('CardTerminalsService live terminal verification', () => {
   it('treats a missing testMode as live and verifies it', async () => {
     terminalExistsMock.mockResolvedValue(false);
 
-    await expect(create({})).rejects.toBeInstanceOf(BadRequestException);
+    await expect(create({})).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    );
   });
 
-  it('creates the terminal when Mercado Pago knows it or cannot be asked', async () => {
+  it('creates the terminal when Mercado Pago knows it', async () => {
     terminalExistsMock.mockResolvedValueOnce(true);
-    await create({ testMode: false });
-    terminalExistsMock.mockResolvedValueOnce(null);
+
     await create({ testMode: false });
 
-    expect(createMock).toHaveBeenCalledTimes(2);
+    expect(createMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed with 503 when the live terminal list cannot be read', async () => {
+    terminalExistsMock.mockResolvedValue(null);
+
+    const error = await create({ testMode: false }).catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    expect((error as ServiceUnavailableException).getResponse()).toMatchObject({
+      code: 'TERMINAL_PROVIDER_UNAVAILABLE',
+    });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('treats a missing testMode as live and fails closed when the list cannot be read', async () => {
+    terminalExistsMock.mockResolvedValue(null);
+
+    await expect(create({})).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(createMock).not.toHaveBeenCalled();
   });
 
   it('skips verification for test mode, simulated terminals and no external id', async () => {
@@ -127,6 +154,25 @@ describe('CardTerminalsService live terminal verification', () => {
       service.update(authUser, 'branch-1', 'terminal-1', {
         externalId: 'TYPO',
       }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+
+    terminalExistsMock.mockResolvedValue(null);
+    updateMock.mockClear();
+    await expect(
+      service.update(authUser, 'branch-1', 'terminal-1', {
+        externalId: 'OTHER',
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('still lets the admin rename or deactivate a live terminal while Mercado Pago is down', async () => {
+    terminalExistsMock.mockResolvedValue(null);
+
+    await service.update(authUser, 'branch-1', 'terminal-1', { name: 'Otra' });
+    await service.update(authUser, 'branch-1', 'terminal-1', { active: false });
+
+    expect(terminalExistsMock).not.toHaveBeenCalled();
+    expect(updateMock).toHaveBeenCalledTimes(2);
   });
 });
