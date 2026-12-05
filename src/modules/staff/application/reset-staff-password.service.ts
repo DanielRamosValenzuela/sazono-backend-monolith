@@ -16,6 +16,8 @@ import {
   PasswordRejectedError,
 } from '../../auth/application/ports/auth-provider.port';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
+import { SessionRevokeReason } from '../../auth/application/refresh-session.constants';
+import { RefreshSessionService } from '../../auth/application/refresh-session.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
   ResetStaffPasswordDto,
@@ -59,6 +61,7 @@ export class ResetStaffPasswordService {
     private readonly loginAttempts: LoginAttemptsService,
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
+    private readonly refreshSessions: RefreshSessionService,
   ) {}
 
   async execute(
@@ -101,6 +104,11 @@ export class ResetStaffPasswordService {
 
       throw error;
     }
+
+    await this.refreshSessions.revokeAllForAuthUser(
+      target.authUserId,
+      SessionRevokeReason.PASSWORD_RESET,
+    );
 
     const identity = await this.authProvider.getUserById(target.authUserId);
 

@@ -10,6 +10,8 @@ import { LoginProfileType } from '../../modules/auth/dto/login.dto';
 import { InMemoryCacheStore } from '../cache/in-memory-cache.store';
 import type { PrismaService } from '../prisma/prisma.service';
 import {
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
   BranchAccessService,
   STAFF_ACCESS_CACHE_TTL_MS,
 } from './branch-access.service';
@@ -17,8 +19,13 @@ import {
 describe('BranchAccessService', () => {
   const findFirstMock = jest.fn();
   const findManyMock = jest.fn();
+  const findUniqueMock = jest.fn();
   const prisma = {
-    staffUser: { findFirst: findFirstMock, findMany: findManyMock },
+    staffUser: {
+      findFirst: findFirstMock,
+      findMany: findManyMock,
+      findUnique: findUniqueMock,
+    },
   } as unknown as PrismaService;
 
   const authUser = {
@@ -69,6 +76,8 @@ describe('BranchAccessService', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     findFirstMock.mockReset();
+    findUniqueMock.mockReset();
+    findUniqueMock.mockResolvedValue(null);
     service = new BranchAccessService(prisma, new InMemoryCacheStore());
   });
 
@@ -533,6 +542,98 @@ describe('BranchAccessService', () => {
         legacyService.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
       ).resolves.toMatchObject({ branchId: 'branch-1' });
       expect(findFirstMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('disabled staff profile', () => {
+    const disabledRow = (overrides: Record<string, unknown> = {}) => ({
+      status: StaffUserStatus.DISABLED,
+      restaurantId: 'restaurant-1',
+      ...overrides,
+    });
+
+    const caught = async (promise: Promise<unknown>) =>
+      promise.then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    it('answers 401 ACCOUNT_DISABLED from ensureAccess when the profile is disabled', async () => {
+      findFirstMock.mockResolvedValue(null);
+      findUniqueMock.mockResolvedValue(disabledRow());
+
+      const error = await caught(
+        service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+      );
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect((error as UnauthorizedException).getResponse()).toMatchObject({
+        statusCode: 401,
+        code: ACCOUNT_DISABLED_CODE,
+        message: ACCOUNT_DISABLED_MESSAGE,
+      });
+      expect(findUniqueMock).toHaveBeenCalledWith({
+        where: { id: 'staff-1' },
+        select: { status: true, restaurantId: true },
+      });
+    });
+
+    it('answers 401 ACCOUNT_DISABLED from getStaffContext when the profile is disabled', async () => {
+      findFirstMock.mockResolvedValue(null);
+      findUniqueMock.mockResolvedValue(disabledRow());
+
+      const error = await caught(service.getStaffContext(authUser));
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect((error as UnauthorizedException).getResponse()).toMatchObject({
+        code: ACCOUNT_DISABLED_CODE,
+      });
+    });
+
+    it.each([
+      ['missing', null],
+      ['invited', disabledRow({ status: StaffUserStatus.INVITED })],
+      [
+        'active but not visible',
+        disabledRow({ status: StaffUserStatus.ACTIVE }),
+      ],
+      [
+        'from another restaurant',
+        disabledRow({ restaurantId: 'restaurant-2' }),
+      ],
+    ])('keeps the 403 when the profile is %s', async (_label, row) => {
+      findFirstMock.mockResolvedValue(null);
+      findUniqueMock.mockResolvedValue(row);
+
+      const first = await caught(
+        service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),
+      );
+      const second = await caught(service.getStaffContext(authUser));
+
+      expect(first).toBeInstanceOf(ForbiddenException);
+      expect(second).toBeInstanceOf(ForbiddenException);
+      expect((first as ForbiddenException).message).toBe(
+        'El perfil staff autenticado no esta disponible para este restaurante.',
+      );
+    });
+
+    it('does not run the extra lookup when access resolves', async () => {
+      findFirstMock.mockResolvedValue(
+        staffRow([{ branchId: 'branch-1', role: Role.ADMIN }]),
+      );
+
+      await service.ensureAccess(authUser, 'branch-1', [Role.ADMIN]);
+      await service.getStaffContext(authUser);
+
+      expect(findUniqueMock).not.toHaveBeenCalled();
+    });
+
+    it('exposes the error builder for other services', async () => {
+      findUniqueMock.mockResolvedValue(disabledRow());
+
+      await expect(
+        service.unavailableStaffError(authUser),
+      ).resolves.toBeInstanceOf(UnauthorizedException);
     });
   });
 });

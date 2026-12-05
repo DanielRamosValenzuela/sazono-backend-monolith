@@ -13,6 +13,7 @@ import {
   PasswordRejectedError,
   type AuthProvider,
 } from '../../auth/application/ports/auth-provider.port';
+import type { RefreshSessionService } from '../../auth/application/refresh-session.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { ResetStaffPasswordService } from './reset-staff-password.service';
 
@@ -44,6 +45,11 @@ describe('ResetStaffPasswordService', () => {
     updatePassword: updatePasswordMock,
     getUserById: getUserByIdMock,
   } as unknown as AuthProvider;
+
+  const revokeAllForAuthUserMock = jest.fn();
+  const refreshSessions = {
+    revokeAllForAuthUser: revokeAllForAuthUserMock,
+  } as unknown as RefreshSessionService;
 
   const authUser = {
     sub: 'auth-admin',
@@ -77,6 +83,7 @@ describe('ResetStaffPasswordService', () => {
     staffCountMock.mockResolvedValue(0);
     platformCountMock.mockResolvedValue(0);
     updatePasswordMock.mockResolvedValue(undefined);
+    revokeAllForAuthUserMock.mockResolvedValue(1);
     getUserByIdMock.mockResolvedValue({
       authUserId: 'auth-staff-1',
       email: 'ana@resto.cl',
@@ -87,7 +94,41 @@ describe('ResetStaffPasswordService', () => {
       auditService,
       loginAttempts,
       authProvider,
+      refreshSessions,
     );
+  });
+
+  it('revokes every session of the identity with PASSWORD_RESET after the password changed and before the audit', async () => {
+    const order: string[] = [];
+    updatePasswordMock.mockImplementation(() => {
+      order.push('updatePassword');
+      return Promise.resolve();
+    });
+    revokeAllForAuthUserMock.mockImplementation(() => {
+      order.push('revoke');
+      return Promise.resolve(2);
+    });
+    recordMock.mockImplementationOnce(() => {
+      order.push('audit');
+      return Promise.resolve();
+    });
+
+    await service.execute(authUser, 'staff-1', { newPassword: 'Nueva1234' });
+
+    expect(revokeAllForAuthUserMock).toHaveBeenCalledWith(
+      'auth-staff-1',
+      'PASSWORD_RESET',
+    );
+    expect(order).toEqual(['updatePassword', 'revoke', 'audit']);
+  });
+
+  it('does not revoke sessions when the provider rejects the password', async () => {
+    updatePasswordMock.mockRejectedValueOnce(new PasswordRejectedError('weak'));
+
+    await expect(
+      service.execute(authUser, 'staff-1', { newPassword: 'Nueva1234' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(revokeAllForAuthUserMock).not.toHaveBeenCalled();
   });
 
   it('generates a 12 character temporary password, returns it once and audits without it', async () => {
