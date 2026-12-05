@@ -1,4 +1,4 @@
-﻿import { Prisma, Role, TableSessionStatus } from '@prisma/client';
+﻿import { BillStatus, Prisma, Role, TableSessionStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -125,6 +125,104 @@ describe('ListBranchOpenBillsService', () => {
       isCounter: true,
       ticketNumber: 12,
       customerLabel: 'Ana',
+    });
+  });
+
+  describe('activeSplit', () => {
+    const summaryRecord = (
+      overrides: Record<string, unknown> = {},
+      participants: string[] = ['PAID', 'PENDING', 'PENDING'],
+    ) => ({
+      id: 'split-1',
+      status: 'PARTIALLY_PAID',
+      splitMode: 'BY_AMOUNT',
+      createdBySource: 'DINER',
+      participants: participants.map((status) => ({ status })),
+      ...overrides,
+    });
+
+    const sessionWith = (
+      billStatus: BillStatus,
+      billSplits: Array<ReturnType<typeof summaryRecord>>,
+    ) => ({
+      id: 'session-1',
+      isCounter: false,
+      ticketNumber: null,
+      customerLabel: null,
+      status: TableSessionStatus.OPEN,
+      openedAt: new Date('2026-07-08T12:00:00.000Z'),
+      table: { id: 'table-1', code: 'M01', name: 'Mesa 1' },
+      bill: {
+        id: 'bill-1',
+        status: billStatus,
+        totalAmount: new Prisma.Decimal('9000'),
+        remainingAmount: new Prisma.Decimal('9000'),
+        discountAmount: new Prisma.Decimal('0'),
+        billSplits,
+      },
+    });
+
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({ roles: [Role.CASHIER] });
+    });
+
+    it('summarizes the active split created by a diner', async () => {
+      findManyMock.mockResolvedValue([
+        sessionWith(BillStatus.PARTIALLY_PAID, [summaryRecord()]),
+      ]);
+
+      const result = await service.execute(authUser, 'branch-1');
+
+      expect(result[0].activeSplit).toEqual({
+        billSplitId: 'split-1',
+        status: 'PARTIALLY_PAID',
+        splitMode: 'BY_AMOUNT',
+        createdBySource: 'DINER',
+        participantCount: 3,
+        paidCount: 1,
+      });
+    });
+
+    it('returns null when the bill has no active split', async () => {
+      findManyMock.mockResolvedValue([sessionWith(BillStatus.OPEN, [])]);
+
+      const result = await service.execute(authUser, 'branch-1');
+
+      expect(result[0].activeSplit).toBeNull();
+    });
+
+    it('hides an orphan split on a bill that no longer accepts payments', async () => {
+      findManyMock.mockResolvedValue([
+        sessionWith(BillStatus.PAID, [summaryRecord({ status: 'OPEN' })]),
+      ]);
+
+      const result = await service.execute(authUser, 'branch-1');
+
+      expect(result[0].activeSplit).toBeNull();
+    });
+
+    it('loads the bill, the table and the split in a single joined query', async () => {
+      findManyMock.mockResolvedValue([]);
+
+      await service.execute(authUser, 'branch-1');
+
+      expect(findManyMock).toHaveBeenCalledTimes(1);
+      const args = findManyMock.mock.calls[0][0] as {
+        relationLoadStrategy: string;
+        include: {
+          bill: {
+            include: {
+              billSplits: { take: number; select: Record<string, unknown> };
+            };
+          };
+        };
+      };
+
+      expect(args.relationLoadStrategy).toBe('join');
+      expect(args.include.bill.include.billSplits.take).toBe(1);
+      expect(args.include.bill.include.billSplits.select).toMatchObject({
+        participants: { select: { status: true } },
+      });
     });
   });
 });

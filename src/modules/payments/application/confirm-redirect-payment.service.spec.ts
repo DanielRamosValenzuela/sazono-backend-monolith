@@ -813,4 +813,133 @@ describe('ConfirmRedirectPaymentService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('confirming token_ws for a whole bill attempt with an active split', () => {
+    const billAttempt = {
+      id: 'attempt-3',
+      orderId: null,
+      billId: 'bill-1',
+      billSplitParticipantId: null,
+      amount: new Prisma.Decimal(9000),
+      tipAmount: new Prisma.Decimal(0),
+      provider: 'TRANSBANK',
+      providerReference: 'tbk-token-3',
+      status: PaymentAttemptStatus.PENDING,
+      failureReason: null,
+    };
+
+    const runApproved = async (remainingAfterPayment: number) => {
+      attemptFindFirstMock.mockResolvedValue(billAttempt);
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-3',
+      });
+
+      const txBillSplitFindFirstMock = jest.fn().mockResolvedValue({
+        id: 'split-1',
+        participants: [
+          {
+            status: BillSplitParticipantStatus.PENDING,
+            allocatedAmount: new Prisma.Decimal(4500),
+            paidAmount: new Prisma.Decimal(0),
+          },
+          {
+            status: BillSplitParticipantStatus.PENDING,
+            allocatedAmount: new Prisma.Decimal(4500),
+            paidAmount: new Prisma.Decimal(0),
+          },
+        ],
+      });
+      const txBillSplitUpdateMock = jest.fn().mockResolvedValue({});
+      const txParticipantUpdateManyMock = jest
+        .fn()
+        .mockResolvedValue({ count: 2 });
+      const billRow = (remainingAmount: number) => ({
+        id: 'bill-1',
+        tableSessionId: 'session-1',
+        status: BillStatus.OPEN,
+        subtotalAmount: new Prisma.Decimal(9000),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(9000),
+        remainingAmount: new Prisma.Decimal(remainingAmount),
+      });
+      const txBillFindUniqueOrThrowMock = jest
+        .fn()
+        .mockResolvedValueOnce(billRow(9000))
+        .mockResolvedValue(billRow(remainingAfterPayment));
+
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            billSplit: {
+              findFirst: txBillSplitFindFirstMock,
+              update: txBillSplitUpdateMock,
+            },
+            billSplitParticipant: { updateMany: txParticipantUpdateManyMock },
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            payment: {
+              create: jest.fn().mockResolvedValue({
+                id: 'payment-3',
+                billId: 'bill-1',
+                amount: new Prisma.Decimal(9000),
+                currency: 'CLP',
+                provider: 'TRANSBANK',
+                providerReference: 'tbk-token-3',
+                status: PaymentStatus.PAID,
+                paidAt: new Date('2026-07-27T12:00:00.000Z'),
+              }),
+            },
+            bill: {
+              findUniqueOrThrow: txBillFindUniqueOrThrowMock,
+              update: jest.fn().mockResolvedValue({}),
+            },
+            tableSession: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+            $executeRaw: jest.fn().mockResolvedValue(0),
+            orderItem: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-3' });
+
+      return {
+        result,
+        txBillSplitUpdateMock,
+        txParticipantUpdateManyMock,
+      };
+    };
+
+    it('cancels the unpaid shares of the active split when the whole bill was paid', async () => {
+      const { result, txBillSplitUpdateMock, txParticipantUpdateManyMock } =
+        await runApproved(0);
+
+      expect(result.status).toBe('APPROVED');
+      expect(txBillSplitUpdateMock).toHaveBeenCalledWith({
+        where: { id: 'split-1' },
+        data: { status: 'CANCELLED' },
+      });
+      expect(txParticipantUpdateManyMock).toHaveBeenCalledWith({
+        where: {
+          billSplitId: 'split-1',
+          status: { in: expect.arrayContaining(['PENDING']) as string[] },
+        },
+        data: { status: BillSplitParticipantStatus.CANCELLED },
+      });
+    });
+
+    it('keeps the split untouched when what remains matches what the shares owe', async () => {
+      const { result, txBillSplitUpdateMock } = await runApproved(9000);
+
+      expect(result.status).toBe('APPROVED');
+      expect(txBillSplitUpdateMock).not.toHaveBeenCalled();
+    });
+  });
 });
