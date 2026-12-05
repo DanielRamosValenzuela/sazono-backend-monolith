@@ -218,7 +218,7 @@ Todo ocurre en una sola transacción de hasta 30 segundos, con un `createMany` p
 4. Categorías, productos, imágenes, vínculos producto a grupo y traducciones (`skipDuplicates`).
 5. Fila de auditoría.
 
-La respuesta se arma desde el plan, sin volver a leer la base. Una importación de 500 productos con 40 grupos anidados tardó unos 5 segundos contra la base de QA.
+La respuesta se arma desde el plan, sin volver a leer la base. Medido contra la base de QA (unos 215 ms por consulta): importar una carta de 44 productos que reutiliza sus grupos ejecuta 13 sentencias dentro de la transacción (unos 2,9 s en total); con grupos de tres niveles nuevos y una estación nueva el peor caso son 20 sentencias (4 a 5 s). La vista previa hace 3 lecturas.
 
 Auditoría (doc 55): `MENU_IMPORTED` o `MENU_COPIED_TO_BRANCH`, con la sucursal de destino, `entityType: Menu`, `after` con estado, nombre, versión, cantidades, `groupsCreated`, `groupsReused`, `stationsCreated` (hasta 50 nombres), `imagesDropped` y `format` y `fileBytes` (importar) o `sourceMenuId`, `sourceBranchId`, `sourceName` y `sourceStatus` en `before` (copiar). Las previews y las exportaciones no se auditan; quedan en el log del servicio.
 
