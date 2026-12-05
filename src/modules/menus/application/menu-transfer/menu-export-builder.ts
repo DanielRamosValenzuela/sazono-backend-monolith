@@ -16,6 +16,7 @@ import {
   type StationDoc,
   type TransferLocale,
 } from '../../domain/menu-transfer';
+import { parseStoredAvailability } from '../../domain/availability-schedule';
 import { keepReachableCategories } from '../menu-category-tree';
 import {
   groupTranslationsByEntity,
@@ -68,6 +69,7 @@ export type ExportCategory = {
   sortOrder: number;
   status: MenuCategoryStatus;
   parentId: string | null;
+  availability?: unknown;
   items: ExportItem[];
 };
 
@@ -126,7 +128,7 @@ function transferEntries(
   );
 }
 
-function categoryTranslations(
+function nameTranslations(
   entries: TranslationEntry[] | undefined,
 ): CategoryTranslationsDoc {
   const result: CategoryTranslationsDoc = {};
@@ -168,11 +170,13 @@ export function buildTransferDocument(
     minSelect: group.minSelect,
     maxSelect: group.maxSelect,
     isRequired: group.isRequired,
+    translations: nameTranslations(translationsByEntity.get(group.id)),
     options: [...group.options].sort(byOptionOrder).map((option) => ({
       name: option.name,
       priceDelta: wholeNumber(option.priceDelta),
       isAvailable: option.isAvailable,
       imageUrl: option.imageUrl,
+      translations: nameTranslations(translationsByEntity.get(option.id)),
       childGroups: [...(option.childGroups ?? [])]
         .sort(bySortOrderNameId)
         .map((child) => buildGroup(child)),
@@ -246,9 +250,8 @@ export function buildTransferDocument(
       .map((category) => ({
         name: category.name,
         status: category.status,
-        translations: categoryTranslations(
-          translationsByEntity.get(category.id),
-        ),
+        availability: parseStoredAvailability(category.availability),
+        translations: nameTranslations(translationsByEntity.get(category.id)),
         items: [...category.items].sort(bySortOrderNameId).map(buildItem),
         children: buildCategories(category.id),
       }));

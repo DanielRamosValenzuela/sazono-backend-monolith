@@ -193,6 +193,90 @@ describe('CopyMenuToBranchService', () => {
     );
   });
 
+  it('carries the category schedule, the dietary tags and the modifier translations into the draft', async () => {
+    const fixture = sourceMenuFixture();
+    const [category] = fixture.categories;
+    const [item] = category.items;
+    const [link] = item.modifierGroups;
+
+    menuFindUnique.mockResolvedValue(
+      sourceMenuFixture({
+        categories: [
+          {
+            ...category,
+            availability: { days: [1, 2, 3], from: '07:00', until: '12:00' },
+            items: [
+              {
+                ...item,
+                dietaryTags: ['NUTS', 'SPICY'],
+                modifierGroups: [link],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    translationFindMany.mockResolvedValue([
+      {
+        entityId: 'group-1',
+        locale: 'en',
+        fieldName: 'name',
+        translatedValue: 'Doneness',
+      },
+      {
+        entityId: 'option-1',
+        locale: 'en',
+        fieldName: 'name',
+        translatedValue: 'Medium',
+      },
+      {
+        entityId: 'cat-1',
+        locale: 'en',
+        fieldName: 'name',
+        translatedValue: 'Mains',
+      },
+    ]);
+
+    const result = await service.apply(authUser, 'menu-1', dto());
+
+    expect(result.valid).toBe(true);
+    expect(translationFindMany).toHaveBeenCalledTimes(1);
+    expect(translationFindMany.mock.calls[0][0].where.OR[2]).toEqual({
+      entityType: { in: ['MODIFIER_GROUP', 'MODIFIER_OPTION'] },
+      entityId: { in: ['group-1', 'option-1'] },
+    });
+    expect(tx.menuCategory.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          availability: { days: [1, 2, 3], from: '07:00', until: '12:00' },
+        }),
+      ],
+    });
+    expect(tx.menuItem.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ dietaryTags: ['NUTS', 'SPICY'] })],
+    });
+
+    const group = tx.modifierGroup.createMany.mock.calls[0][0].data[0];
+    const option = tx.modifierOption.createMany.mock.calls[0][0].data[0];
+    const written = tx.translation.createMany.mock.calls[0][0].data as Array<{
+      entityType: string;
+      entityId: string;
+      translatedValue: string;
+    }>;
+
+    expect(
+      written
+        .filter((row) => row.entityType.startsWith('MODIFIER_'))
+        .map((row) => [row.entityType, row.entityId, row.translatedValue]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['MODIFIER_GROUP', group.id, 'Doneness'],
+        ['MODIFIER_OPTION', option.id, 'Medium'],
+      ]),
+    );
+    expect(written).toHaveLength(3);
+  });
+
   it('answers 422 when the copy has errors and writes nothing', async () => {
     stationFindMany.mockResolvedValue([]);
 

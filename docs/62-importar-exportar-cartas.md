@@ -47,8 +47,16 @@ La respuesta de `import` y de `copy-to-branch` es el informe más `menu` (`MenuL
       "minSelect": 1,
       "maxSelect": 1,
       "isRequired": true,
+      "translations": { "en": { "name": "Doneness" } },
       "options": [
-        { "name": "Jugoso", "priceDelta": "0", "isAvailable": true, "imageUrl": null, "childGroups": [] }
+        {
+          "name": "Jugoso",
+          "priceDelta": "0",
+          "isAvailable": true,
+          "imageUrl": null,
+          "translations": { "en": { "name": "Juicy" } },
+          "childGroups": []
+        }
       ]
     }
   ],
@@ -56,6 +64,7 @@ La respuesta de `import` y de `copy-to-branch` es el informe más `menu` (`MenuL
     {
       "name": "Fondos",
       "status": "ACTIVE",
+      "availability": { "days": [1, 2, 3, 4, 5], "from": "12:00", "until": "16:00" },
       "translations": { "en": { "name": "Mains" } },
       "items": [
         {
@@ -66,7 +75,7 @@ La respuesta de `import` y de `copy-to-branch` es el informe más `menu` (`MenuL
           "itemType": "FOOD",
           "station": "Cocina",
           "isAvailable": true,
-          "dietaryTags": [],
+          "dietaryTags": ["GLUTEN", "LACTOSE"],
           "imageUrl": null,
           "translations": { "en": { "name": "Strip loin", "description": "With fries" } },
           "modifierGroups": ["g1"]
@@ -81,6 +90,8 @@ La respuesta de `import` y de `copy-to-branch` es el informe más `menu` (`MenuL
 - El archivo no trae ids ni `sortOrder`: el orden es el de los arreglos. Los precios son texto con pesos enteros.
 - Las claves `g1`, `g2`... de `modifierGroups` solo sirven para que los productos las referencien; son únicas dentro del archivo.
 - Las opciones tienen `childGroups` (hasta 3 niveles, doc 41). Los grupos hijos no llevan `key`.
+- `categories[].availability` es la ventana horaria de la categoría (doc r5-d01): `{ days, from, until }` con `days` de 1 (lunes) a 7 (domingo) o `null`, y `from` y `until` en `HH:MM` o `null`. Sin ventana sale `null`. Los grupos y las opciones llevan `translations` (solo `name`, idiomas `es` y `en`, doc r5-d07), siempre presente aunque esté vacío. Los archivos exportados antes de estos campos se siguen importando: lo que falta equivale a `null` o `{}`.
+- `dietaryTags` de cada producto sale con los códigos del catálogo de etiquetas dietéticas (`GLUTEN`, `LACTOSE`, `NUTS`, `EGG`, `SEAFOOD`, `VEGETARIAN`, `VEGAN`, `SPICY`).
 - La exportación es determinista: el mismo menú da el mismo archivo salvo `exportedAt`. Las categorías, los productos, los grupos y las opciones salen ordenados por `sortOrder`, luego nombre y luego id; los idiomas son `es` y `en`.
 - Una categoría `HIDDEN` o `ARCHIVED` se exporta con su estado. Se exportan todas las categorías alcanzables, aunque estén vacías.
 
@@ -119,7 +130,9 @@ Una fila por producto, UTF-8 con BOM, separador `;`. Al importar se acepta `;` o
 - **Estaciones.** Se emparejan por nombre sin distinguir mayúsculas, tildes unificadas y espacios recortados. Resolución por estación: `MATCHED` (existe), `CREATE` (no existe y `createMissingStations`), `FALLBACK` (no existe y hay `defaultStationId`, advertencia `STATION_FALLBACK`) o `MISSING` (error `STATION_NOT_FOUND`). Un producto sin estación usa `defaultStationId` o da `STATION_REQUIRED`. Una estación `INACTIVE` del destino se usa igual con la advertencia `STATION_INACTIVE`. El resumen informa `itemsWithoutStation`. `defaultStationId` debe ser una estación `ACTIVE` de la sucursal de destino; si no, 400 `VALIDATION_FAILED` mencionando `defaultStationId`.
 - **Grupos de modificadores (JSON).** Se reutiliza un grupo raíz del destino con la misma firma estructural: nombre (sin mayúsculas ni tildes), tipo de selección, mínimo, máximo efectivo (`ONE` vale siempre 1), obligatorio y las opciones con su costo adicional y sus grupos hijos, sin importar el orden. Si hay varios iguales gana el más antiguo. Si no hay, se crea el árbol completo. Un grupo `ONE` se guarda con `maxSelect = 1`. Los grupos idénticos del archivo se crean una sola vez. Un grupo que ningún producto usa se omite (`MODIFIER_GROUP_UNUSED`). Un grupo con el mismo nombre pero otra configuración se crea nuevo y avisa `MODIFIER_GROUP_SIMILAR_EXISTS`. Un producto que repite un grupo lo usa una vez (`ITEM_GROUP_DUPLICATE`). El resumen informa `modifierGroupsCreated` y `modifierGroupsReused` (grupos raíz) y `optionsCreated` (todas las opciones nuevas).
 - **Imágenes.** Solo se conserva la URL de un producto si apunta al bucket `menu-media` del mismo proyecto de Supabase, con la forma `<SUPABASE_URL>/storage/v1/object/public/menu-media/menu-items/<uuid>/<archivo>` (archivo de 1 a 120 caracteres `A-Za-z0-9._-`, solo `?v=<dígitos>` como query, sin credenciales ni fragmento, como máximo 2048 caracteres). La URL debe estar en forma canónica y se guarda tal cual, sin reescribirla. Cualquier otra se omite con `IMAGE_URL_NOT_ALLOWED` y el producto se importa sin imagen. Las imágenes de las opciones de modificadores no se copian (`OPTION_IMAGE_SKIPPED`, una advertencia con la cantidad). No se descarga nada: la fila de imagen apunta al mismo archivo, igual que al duplicar (doc 29).
-- **Traducciones.** `es` y `en` para categorías y productos. Un idioma como `EN` o `en-US` cuenta como `en`; si dos claves colapsan al mismo idioma se usa la primera (`TRANSLATION_LOCALE_DUPLICATE`); otros idiomas se omiten (`TRANSLATION_LOCALE_UNSUPPORTED`).
+- **Traducciones.** `es` y `en` para categorías, productos, grupos de modificadores y opciones (los grupos y las opciones solo llevan `name`). El idioma se normaliza con la misma regla que las rutas de traducción (doc r5-d07): `EN` o `en-US` cuentan como `en`; si dos claves colapsan al mismo idioma se usa la primera (`TRANSLATION_LOCALE_DUPLICATE`); otros idiomas se omiten (`TRANSLATION_LOCALE_UNSUPPORTED`). Las traducciones de un grupo se escriben solo cuando el grupo se crea; un grupo reutilizado del destino conserva las suyas y no se toca (la firma estructural no incluye traducciones). Un nombre de traducción vacío se ignora, igual que en categorías y productos.
+- **Ventanas horarias de categoría.** Cada `availability` pasa por la misma validación que `PATCH /menus/categories/:menuCategoryId/availability` (`normalizeCategoryAvailability`): días únicos de 1 a 7, `from` y `until` juntos en `HH:MM` y distintos, y la ventana debe limitar algo (no vale «todos los días y todo el día»). Una ventana inválida es el error `CATEGORY_AVAILABILITY_INVALID` con su ruta; `null` o ausente deja la categoría sin ventana. El importador guarda la ventana normalizada (días ordenados). La hora se interpreta en la zona horaria del restaurante, que es la misma al copiar entre sucursales.
+- **Etiquetas dietéticas.** Cada código se compara sin distinguir mayúsculas contra el catálogo del dominio (`DIETARY_TAGS`); las repetidas se descartan. Un código que no existe es el error `DIETARY_TAG_UNKNOWN` (nunca se pierde una etiqueta de alérgeno en silencio). Se escriben en `menu_items.dietary_tags` igual que al duplicar.
 - **Validación.** Los límites son los de la creación manual: nombre de producto 120, descripción 1000, sku 60, categoría 100, grupo y opción 120, estación 80, precio entero de hasta 9 dígitos, costo adicional entero de -999999999 a 999999999, mínimo y máximo de selección hasta 50. Los textos no pueden tener `U+0000` ni otros caracteres de control. Un test compara cada límite con los DTO de creación.
 - **Tamaños.** 1 MB por archivo, 500 productos, 150 categorías, 3 niveles de categorías, 100 grupos raíz, 300 grupos y 2000 opciones en total, 200 opciones por grupo, 2001 filas y 30 columnas en CSV. Al pasarse sale `LIMIT_EXCEEDED` (con `what` y `limit`) y el análisis se detiene ahí.
 
@@ -145,6 +158,7 @@ Una fila por producto, UTF-8 con BOM, separador `;`. Al importar se acepta `;` o
 ```
 
 - `valid` es `false` si hay al menos un error. Las advertencias no bloquean.
+- `summary.translations` cuenta las filas de traducción que se van a escribir: categorías, productos y los grupos y las opciones que se crean (no las de grupos reutilizados).
 - Cada incidencia trae `code`, `message` (español con tildes), `params` (para armar el mensaje en otro idioma) y su ubicación: `path` en JSON (`categories[1].items[3].price`) o `row` y `column` en CSV. `row` cuenta desde 1 con la cabecera.
 - Se informan hasta 200 errores y 200 advertencias; `totalErrors` y `totalWarnings` traen el total real y `truncated` avisa que se recortó.
 - `targetStationId` es `null` cuando la estación se va a crear.
@@ -165,6 +179,7 @@ Códigos de incidencia:
 | `STATION_NOT_FOUND`               | error       | La estación no existe en el destino (`params.station`).                                      |
 | `CATEGORY_NAME_DUPLICATE`         | error       | Dos categorías con el mismo nombre en el mismo nivel.                                        |
 | `CATEGORY_DEPTH_EXCEEDED`         | error       | Más de 3 niveles de categorías.                                                              |
+| `CATEGORY_AVAILABILITY_INVALID`   | error       | La ventana horaria de una categoría no es válida (ruta `...availability`).                   |
 | `MODIFIER_DEPTH_EXCEEDED`         | error       | Más de 3 niveles de opciones anidadas.                                                       |
 | `MODIFIER_GROUP_KEY_DUPLICATE`    | error       | Clave de grupo repetida (`params.key`).                                                      |
 | `MODIFIER_GROUP_KEY_UNKNOWN`      | error       | Un producto usa una clave que no está definida (`params.key`).                               |
@@ -183,7 +198,6 @@ Códigos de incidencia:
 | `OPTION_IMAGE_SKIPPED`            | advertencia | Opciones con imagen que no se copian (`params.count`).                                       |
 | `TRANSLATION_LOCALE_UNSUPPORTED`  | advertencia | Idioma distinto de `es` y `en`.                                                              |
 | `TRANSLATION_LOCALE_DUPLICATE`    | advertencia | Dos claves del mismo idioma.                                                                 |
-| `MODIFIER_TRANSLATIONS_NOT_COPIED`| advertencia | Reservado para la fase 2 (traducciones de modificadores).                                    |
 | `ITEM_NAME_DUPLICATE`             | advertencia | Dos productos con el mismo nombre en la misma categoría.                                     |
 | `ITEM_PRICE_ZERO`                 | advertencia | Producto con precio 0.                                                                       |
 | `DEFAULT_LANGUAGE_FALLBACK`       | advertencia | Idioma de la carta no soportado; se usa `es`.                                                |
@@ -215,7 +229,7 @@ Todo ocurre en una sola transacción de hasta 30 segundos, con un `createMany` p
 1. Si hay estaciones por crear: bloqueo `menu-import-stations:<branchId>`, se vuelven a leer las estaciones de la sucursal (si alguna apareció mientras tanto se usa esa) y un `createMany`.
 2. Grupos y opciones por nivel: grupos nivel 1, opciones nivel 1, grupos nivel 2, opciones nivel 2, grupos nivel 3, opciones nivel 3.
 3. Número de versión (`menu-version:<branchId>`, el mismo bloqueo que duplicar) justo antes de crear la carta.
-4. Categorías, productos, imágenes, vínculos producto a grupo y traducciones (`skipDuplicates`).
+4. Categorías (con su `availability`), productos (con sus `dietaryTags`), imágenes, vínculos producto a grupo y traducciones de categorías, productos, grupos y opciones (`skipDuplicates`, en bloques de hasta 5000 filas para quedar bajo el máximo de parámetros de PostgreSQL; una carta normal usa un solo bloque).
 5. Fila de auditoría.
 
 La respuesta se arma desde el plan, sin volver a leer la base. Medido contra la base de QA (unos 215 ms por consulta): importar una carta de 44 productos que reutiliza sus grupos ejecuta 13 sentencias dentro de la transacción (unos 2,9 s en total); con grupos de tres niveles nuevos y una estación nueva el peor caso son 20 sentencias (4 a 5 s). La vista previa hace 3 lecturas.
@@ -243,5 +257,8 @@ El CSV reutiliza las estaciones y los grupos de modificadores que ya existen por
 - Decisión del dueño: hoy solo `ADMIN` exporta e importa. Si los supervisores también deben exportar, se agrega `SUPERVISOR` a los roles de `ExportMenuService`.
 - Decisión del dueño: las estaciones creadas desde un CSV quedan en `OTHER`. Se podría deducir el tipo del nombre (por ejemplo «Barra»), pero adivinar sería peor que editarlo después.
 - Dos importaciones simultáneas del mismo archivo a la misma sucursal crean cada una su propia copia de los grupos de modificadores, porque la reutilización se decide antes de la transacción. Las estaciones y las versiones sí quedan bien. Los grupos repetidos son inofensivos y el más antiguo gana en la siguiente importación.
-- Las imágenes de las opciones de modificadores y sus traducciones no se copian; las traducciones de modificadores llegan en la fase 2, cuando existan.
+- Las imágenes de las opciones de modificadores no se copian (`OPTION_IMAGE_SKIPPED`).
+- El CSV no lleva ventanas horarias de categoría ni traducciones de modificadores (solo el JSON y la copia entre sucursales). Al importar un CSV las categorías quedan sin ventana.
+- Una carta exportada con la fase 1 (sin `availability` ni `translations` en grupos) se importa sin esos datos; no hay forma de recuperarlos del archivo.
+- La advertencia `MODIFIER_TRANSLATIONS_NOT_COPIED`, reservada durante la fase 1, se retiró del catálogo: ya no hay traducciones de modificadores que se pierdan al crear grupos nuevos. Sí se ignoran las del archivo cuando el grupo se reutiliza (el destino conserva las suyas).
 - Un menú de 500 productos con textos muy largos puede exportar más de 1 MB en JSON y no se podría importar de vuelta; en ese caso se puede dividir el archivo o usar `copy-to-branch`, que no pasa por el archivo.

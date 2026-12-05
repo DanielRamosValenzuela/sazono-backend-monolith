@@ -82,6 +82,68 @@ describe('ExportMenuService', () => {
     expect(file.content).not.toContain('group-1');
   });
 
+  it('exports the category schedule, the dietary tags and the modifier translations', async () => {
+    const fixture = sourceMenuFixture();
+    const [category] = fixture.categories;
+    const [item] = category.items;
+
+    menuFindUnique.mockResolvedValue(
+      sourceMenuFixture({
+        categories: [
+          {
+            ...category,
+            availability: { days: [6, 7], from: '08:00', until: '13:00' },
+            items: [{ ...item, dietaryTags: ['GLUTEN', 'VEGAN'] }],
+          },
+        ],
+      }),
+    );
+    translationFindMany.mockResolvedValue([
+      {
+        entityId: 'group-1',
+        locale: 'en',
+        fieldName: 'name',
+        translatedValue: 'Doneness',
+      },
+      {
+        entityId: 'option-1',
+        locale: 'en',
+        fieldName: 'name',
+        translatedValue: 'Medium',
+      },
+    ]);
+
+    const body = JSON.parse(
+      (await service.execute(authUser, 'menu-1')).content,
+    ) as {
+      modifierGroups: Array<{
+        translations: unknown;
+        options: Array<{ translations: unknown }>;
+      }>;
+      categories: Array<{
+        availability: unknown;
+        items: Array<{ dietaryTags: string[] }>;
+      }>;
+    };
+
+    expect(body.categories[0].availability).toEqual({
+      days: [6, 7],
+      from: '08:00',
+      until: '13:00',
+    });
+    expect(body.categories[0].items[0].dietaryTags).toEqual([
+      'GLUTEN',
+      'VEGAN',
+    ]);
+    expect(body.modifierGroups[0].translations).toEqual({
+      en: { name: 'Doneness' },
+    });
+    expect(body.modifierGroups[0].options[0].translations).toEqual({
+      en: { name: 'Medium' },
+    });
+    expect(translationFindMany).toHaveBeenCalledTimes(1);
+  });
+
   it('exports csv with BOM and one row per product', async () => {
     const file = await service.execute(authUser, 'menu-1', 'csv');
     const lines = file.content

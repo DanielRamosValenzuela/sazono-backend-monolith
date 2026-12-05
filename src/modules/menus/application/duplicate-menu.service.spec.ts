@@ -173,6 +173,31 @@ describe('DuplicateMenuService', () => {
     expect(transactionMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shares the modifier groups, so their translations are not read or cloned', async () => {
+    findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.DRAFT));
+
+    await service.execute(authUser, 'menu-1', {});
+
+    const clauses = (
+      translationFindManyMock.mock.calls[0] as [
+        { where: { OR: Array<{ entityType: string }> } },
+      ]
+    )[0].where.OR;
+
+    expect(clauses.map((clause) => clause.entityType)).toEqual([
+      TranslationEntityType.MENU_CATEGORY,
+      TranslationEntityType.MENU_ITEM,
+    ]);
+    expect(
+      (translationCreateManyMock.mock.calls[0] as [CreateManyArgs])[0].data.map(
+        (row) => row.entityType,
+      ),
+    ).toEqual([
+      TranslationEntityType.MENU_CATEGORY,
+      TranslationEntityType.MENU_ITEM,
+    ]);
+  });
+
   it('copies the whole tree into a new draft with remapped ids in one transaction', async () => {
     findUniqueMock.mockResolvedValue(sourceMenu(MenuStatus.PUBLISHED));
 
