@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -21,7 +20,7 @@ import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
-import { PAYMENT_IDEMPOTENCY_KEY_PATTERN } from '../../application/idempotent-payment';
+import { parsePaymentIdempotencyKey } from '../../application/idempotent-payment';
 import { CancelBillSplitService } from '../../application/cancel-bill-split.service';
 import { CheckPaymentIntegrityService } from '../../application/check-payment-integrity.service';
 import { CreateBillSplitService } from '../../application/create-bill-split.service';
@@ -66,18 +65,12 @@ export class PaymentsController {
     @Body() dto: PayStaffBillDto,
     @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
-    if (
-      idempotencyKey !== undefined &&
-      !PAYMENT_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)
-    ) {
-      throw new BadRequestException({
-        message:
-          'Idempotency-Key debe tener entre 8 y 100 caracteres: letras, números, punto, guion, guion bajo o dos puntos.',
-        code: 'PAYMENT_IDEMPOTENCY_KEY_INVALID',
-      });
-    }
-
-    return this.payBillService.execute(authUser, billId, dto, idempotencyKey);
+    return this.payBillService.execute(
+      authUser,
+      billId,
+      dto,
+      parsePaymentIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Get('bills/:billId')

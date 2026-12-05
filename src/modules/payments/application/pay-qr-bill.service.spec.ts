@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import {
   BillStatus,
+  PaymentAttemptStatus,
   Prisma,
   TableSessionStatus,
   TableStatus,
@@ -32,6 +33,8 @@ function setup() {
   const prisma = {
     table: { findUnique: jest.fn() },
     tableSession: { findFirst: jest.fn() },
+    paymentAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
+    bill: { findUniqueOrThrow: jest.fn() },
     billSplit: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const settle = {
@@ -173,7 +176,8 @@ describe('PayQrBillService', () => {
     const args = ctx.settle.execute.mock.calls[0] as unknown[];
 
     expect((args[3] as Prisma.Decimal).toString()).toBe('0');
-    expect(args).toHaveLength(5);
+    expect(args[5]).toBeUndefined();
+    expect(args[6]).toBeUndefined();
   });
 
   it('arma el checkout con tarjeta a partir del DTO', async () => {
@@ -260,6 +264,142 @@ describe('PayQrBillService', () => {
       ctx.prisma.billSplit.findFirst.mockResolvedValue(null);
 
       await ctx.service.execute('qr-1', { amount: '1000' });
+
+      expect(ctx.settle.execute).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('con Idempotency-Key', () => {
+    const KEY = 'diner-key-0001';
+    const open = (ctx: ReturnType<typeof setup>) => {
+      ctx.prisma.table.findUnique.mockResolvedValue({
+        id: 't1',
+        isVirtual: false,
+        status: TableStatus.AVAILABLE,
+      });
+      ctx.prisma.tableSession.findFirst.mockResolvedValue(makeSession());
+    };
+    const succeededAttempt = (overrides: Record<string, unknown> = {}) => ({
+      id: 'attempt-1',
+      billId: 'bill-1',
+      orderId: null,
+      billSplitParticipantId: null,
+      amount: new Prisma.Decimal(5500),
+      tipAmount: new Prisma.Decimal(500),
+      status: PaymentAttemptStatus.SUCCEEDED,
+      providerReference: 'ORD1',
+      payment: {
+        id: 'payment-1',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(5500),
+        currency: 'CLP',
+        provider: 'MERCADO_PAGO',
+        providerReference: 'ORD1',
+        status: 'SUCCEEDED',
+        paidAt: new Date('2026-12-05T12:00:00.000Z'),
+      },
+      ...overrides,
+    });
+    const paidBill = {
+      id: 'bill-1',
+      status: BillStatus.PAID,
+      subtotalAmount: new Prisma.Decimal(5000),
+      discountAmount: new Prisma.Decimal(0),
+      tipAmount: new Prisma.Decimal(500),
+      totalAmount: new Prisma.Decimal(5500),
+      remainingAmount: new Prisma.Decimal(0),
+    };
+
+    it('busca el intento por la mesa del QR y no cobra de nuevo en un replay aunque la cuenta ya no este abierta', async () => {
+      const ctx = setup();
+      open(ctx);
+      ctx.prisma.tableSession.findFirst.mockResolvedValue(null);
+      ctx.prisma.paymentAttempt.findFirst.mockResolvedValue(succeededAttempt());
+      ctx.prisma.bill.findUniqueOrThrow.mockResolvedValue(paidBill);
+
+      const result = await ctx.service.execute(
+        'qr-1',
+        { amount: 5000, tipAmount: 500 } as never,
+        KEY,
+      );
+
+      const where = (
+        ctx.prisma.paymentAttempt.findFirst.mock.calls[0][0] as {
+          where: Record<string, unknown>;
+        }
+      ).where;
+
+      expect(where).toMatchObject({
+        idempotencyKey: KEY,
+        bill: { tableSession: { tableId: 't1' } },
+      });
+      expect(result).toMatchObject({
+        paymentId: 'payment-1',
+        providerReference: 'ORD1',
+        bill: {
+          billId: 'bill-1',
+          status: BillStatus.PAID,
+          remainingAmount: '0',
+        },
+        order: null,
+      });
+      expect(ctx.settle.execute).not.toHaveBeenCalled();
+    });
+
+    it('con otro monto y la misma clave responde 409 PAYMENT_IDEMPOTENCY_KEY_REUSED', async () => {
+      const ctx = setup();
+      open(ctx);
+      ctx.prisma.paymentAttempt.findFirst.mockResolvedValue(succeededAttempt());
+
+      const error: unknown = await ctx.service
+        .execute('qr-1', { amount: 4000, tipAmount: 500 } as never, KEY)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED',
+      });
+      expect(ctx.settle.execute).not.toHaveBeenCalled();
+    });
+
+    it('sin intento previo pasa la clave como septimo parametro al cobro', async () => {
+      const ctx = setup();
+      open(ctx);
+
+      await ctx.service.execute('qr-1', { amount: 5000 } as never, KEY);
+
+      const args = ctx.settle.execute.mock.calls[0] as unknown[];
+
+      expect(args[5]).toBeUndefined();
+      expect(args[6]).toBe(KEY);
+    });
+
+    it('sin clave no consulta intentos', async () => {
+      const ctx = setup();
+      open(ctx);
+
+      await ctx.service.execute('qr-1', { amount: 5000 } as never);
+
+      expect(ctx.prisma.paymentAttempt.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('lanza la lectura del intento sin esperar a la de la sesion', async () => {
+      const ctx = setup();
+      open(ctx);
+      let releaseSession: (value: unknown) => void = () => undefined;
+      ctx.prisma.tableSession.findFirst.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            releaseSession = resolve;
+          }),
+      );
+      ctx.prisma.paymentAttempt.findFirst.mockImplementation(() => {
+        releaseSession(makeSession());
+
+        return Promise.resolve(null);
+      });
+
+      await ctx.service.execute('qr-1', { amount: 5000 } as never, KEY);
 
       expect(ctx.settle.execute).toHaveBeenCalledTimes(1);
     });

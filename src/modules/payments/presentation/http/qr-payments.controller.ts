@@ -11,7 +11,7 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
@@ -20,7 +20,10 @@ import { CreateDinerBillSplitService } from '../../application/create-diner-bill
 import { GetBillSplitParticipantService } from '../../application/get-bill-split-participant.service';
 import { GetQrBillService } from '../../application/get-qr-bill.service';
 import { GetQrBillSplitService } from '../../application/get-qr-bill-split.service';
-import { PAYMENT_IDEMPOTENCY_KEY_PATTERN } from '../../application/idempotent-payment';
+import {
+  PAYMENT_IDEMPOTENCY_KEY_PATTERN,
+  parsePaymentIdempotencyKey,
+} from '../../application/idempotent-payment';
 import { GetQrOrderPaymentStatusService } from '../../application/get-qr-order-payment-status.service';
 import { GetQrPaymentConfigService } from '../../application/get-qr-payment-config.service';
 import { PayBillSplitParticipantService } from '../../application/pay-bill-split-participant.service';
@@ -47,6 +50,13 @@ import {
   StartRedirectSplitParticipantPaymentDto,
 } from './dto/payments.dto';
 import { readRequestMeta } from './request-meta';
+
+const IDEMPOTENCY_KEY_HEADER = {
+  name: 'Idempotency-Key',
+  required: false,
+  description:
+    'Clave de reintento de la intencion de pago (8 a 100 caracteres: letras, numeros, punto, guion, guion bajo o dos puntos). Con la misma clave, un reintento tras un pago aprobado devuelve el pago original sin volver a cobrar.',
+};
 
 @ApiTags('qr')
 @Controller(buildVersionedControllerPath('qr'))
@@ -180,12 +190,19 @@ export class QrPaymentsController {
     summary:
       'Aprueba el prepago de una orden QR: carga la cuenta y enruta a estaciones. Endpoint publico.',
   })
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER)
   payQrOrder(
     @Param('qrToken') qrToken: string,
     @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body() dto: PayQrOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
-    return this.payQrOrderService.execute(qrToken, orderId, dto);
+    return this.payQrOrderService.execute(
+      qrToken,
+      orderId,
+      dto,
+      parsePaymentIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Post('tables/:qrToken/orders/:orderId/pay/redirect')
@@ -210,11 +227,17 @@ export class QrPaymentsController {
     summary:
       'Paga total o parcialmente la cuenta abierta de la mesa desde el QR. Endpoint publico.',
   })
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER)
   payQrBill(
     @Param('qrToken') qrToken: string,
     @Body() dto: PayQrBillDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
-    return this.payQrBillService.execute(qrToken, dto);
+    return this.payQrBillService.execute(
+      qrToken,
+      dto,
+      parsePaymentIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Post('tables/:qrToken/bill/payments/redirect')
@@ -245,11 +268,17 @@ export class QrPaymentsController {
     summary:
       'Paga la parte pendiente de un participante del split usando su token. Endpoint publico.',
   })
+  @ApiHeader(IDEMPOTENCY_KEY_HEADER)
   payBillSplitParticipant(
     @Param('participantToken') participantToken: string,
     @Body() dto: PayBillSplitParticipantDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
-    return this.payBillSplitParticipantService.execute(participantToken, dto);
+    return this.payBillSplitParticipantService.execute(
+      participantToken,
+      dto,
+      parsePaymentIdempotencyKey(idempotencyKey),
+    );
   }
 
   @Post('split-participants/:participantToken/pay/redirect')

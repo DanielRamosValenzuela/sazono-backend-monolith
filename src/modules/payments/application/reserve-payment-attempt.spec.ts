@@ -420,4 +420,68 @@ describe('reservePaymentAttempt', () => {
       });
     });
   });
+
+  describe('idempotency key', () => {
+    const KEY = 'diner-key-0001';
+    const uniqueViolation = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+
+    it('persists the key on the attempt only when it is given', async () => {
+      await reservePaymentAttempt(prisma, { ...base, idempotencyKey: KEY });
+      await reservePaymentAttempt(prisma, base);
+
+      expect(attemptCreateMock.mock.calls[0][0].data).toMatchObject({
+        idempotencyKey: KEY,
+      });
+      expect(attemptCreateMock.mock.calls[1][0].data).not.toHaveProperty(
+        'idempotencyKey',
+      );
+    });
+
+    it('translates a unique violation with a key into 409 PAYMENT_IN_PROGRESS', async () => {
+      attemptCreateMock.mockRejectedValueOnce(uniqueViolation());
+
+      await expect(
+        reservePaymentAttempt(prisma, { ...base, idempotencyKey: KEY }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IN_PROGRESS' },
+      });
+    });
+
+    it('keeps the lock order: bill lock first, then the guards, then the insert', async () => {
+      await reservePaymentAttempt(prisma, { ...base, idempotencyKey: KEY });
+
+      expect(jest.mocked(lockBill).mock.invocationCallOrder[0]).toBeLessThan(
+        attemptCreateMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('does not translate a unique violation when there is no key', async () => {
+      const error = uniqueViolation();
+      attemptCreateMock.mockRejectedValueOnce(error);
+
+      await expect(reservePaymentAttempt(prisma, base)).rejects.toBe(error);
+    });
+
+    it('turns the losing request of two concurrent calls with the same key into a conflict and never a 500', async () => {
+      attemptCreateMock
+        .mockResolvedValueOnce({ id: 'attempt-1' })
+        .mockRejectedValueOnce(uniqueViolation());
+
+      const results = await Promise.allSettled([
+        reservePaymentAttempt(prisma, { ...base, idempotencyKey: KEY }),
+        reservePaymentAttempt(prisma, { ...base, idempotencyKey: KEY }),
+      ]);
+
+      expect(results[0].status).toBe('fulfilled');
+      expect(results[1]).toMatchObject({
+        status: 'rejected',
+        reason: { status: 409, response: { code: 'PAYMENT_IN_PROGRESS' } },
+      });
+    });
+  });
 });

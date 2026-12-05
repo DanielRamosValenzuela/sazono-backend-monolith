@@ -5,6 +5,12 @@ import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-s
 import { assertSplitAllowsPartialPayment } from './assert-split-allows-partial-payment';
 import { buildCheckoutFromDto } from './build-checkout-from-dto';
 import { PaymentChannel } from '../domain/payment-channel';
+import { toBillAfterPayment } from './idempotent-payment';
+import {
+  evaluateAttemptReplay,
+  findAttemptByKey,
+} from './payment-attempt-idempotency';
+import { mapPaymentResult } from './payment-result-mapper';
 import { SettleBillPaymentService } from './settle-bill-payment.service';
 import type {
   PayQrBillDto,
@@ -20,6 +26,7 @@ export class PayQrBillService {
   async execute(
     qrToken: string,
     dto: PayQrBillDto,
+    idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     const table = await this.prisma.table.findUnique({
       where: {
@@ -31,30 +38,53 @@ export class PayQrBillService {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 
-    const activeSession = await this.prisma.tableSession.findFirst({
-      where: {
-        tableId: table.id,
-        status: {
-          in: ACTIVE_TABLE_SESSION_STATUSES,
-        },
-      },
-      include: {
-        bill: true,
-        branch: {
-          include: {
-            restaurant: true,
+    const amount = new Prisma.Decimal(dto.amount);
+    const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
+
+    const [activeSession, keyedAttempt] = await Promise.all([
+      this.prisma.tableSession.findFirst({
+        where: {
+          tableId: table.id,
+          status: {
+            in: ACTIVE_TABLE_SESSION_STATUSES,
           },
         },
-      },
+        include: {
+          bill: true,
+          branch: {
+            include: {
+              restaurant: true,
+            },
+          },
+        },
+      }),
+      idempotencyKey
+        ? findAttemptByKey(this.prisma, idempotencyKey, { tableId: table.id })
+        : null,
+    ]);
+
+    const replay = evaluateAttemptReplay(keyedAttempt, {
+      tipAmount: tipDelta,
+      totalAmount: amount.add(tipDelta),
     });
+
+    if (replay) {
+      const paidBill = await this.prisma.bill.findUniqueOrThrow({
+        where: { id: replay.payment.billId },
+      });
+
+      return mapPaymentResult(
+        replay.payment,
+        toBillAfterPayment(paidBill),
+        null,
+      );
+    }
 
     if (!activeSession?.bill) {
       throw new NotFoundException(
         'La mesa no tiene una cuenta abierta para pagar.',
       );
     }
-
-    const amount = new Prisma.Decimal(dto.amount);
 
     await assertSplitAllowsPartialPayment(
       this.prisma,
@@ -73,8 +103,10 @@ export class PayQrBillService {
         restaurantId: activeSession.branch.restaurantId,
       },
       amount,
-      new Prisma.Decimal(dto.tipAmount ?? 0),
+      tipDelta,
       buildCheckoutFromDto(dto),
+      undefined,
+      idempotencyKey,
     );
   }
 }

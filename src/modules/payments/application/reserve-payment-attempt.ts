@@ -6,8 +6,10 @@ import {
   type Prisma,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import { isUniqueViolation } from '../../orders/application/order-idempotency';
 import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
 import { billNotPayableException } from './bill-not-payable';
+import { PAYMENT_IN_PROGRESS_BODY } from './payment-attempt-idempotency';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
 import {
   assertNoActiveCharge,
@@ -39,6 +41,7 @@ export type ReservePaymentAttemptInput = {
   principalAmount?: Prisma.Decimal;
   participant?: { id: string; paidAmount: Prisma.Decimal };
   checkPaymentInReview?: boolean;
+  idempotencyKey?: string;
 };
 
 type BillBalance = {
@@ -92,10 +95,17 @@ export async function reservePaymentAttempt(
           tipAmount: input.tipAmount,
           provider: input.provider,
           status: PaymentAttemptStatus.PENDING,
+          ...(input.idempotencyKey
+            ? { idempotencyKey: input.idempotencyKey }
+            : {}),
         },
       });
     });
   } catch (error) {
+    if (input.idempotencyKey && isUniqueViolation(error)) {
+      throw new ConflictException(PAYMENT_IN_PROGRESS_BODY);
+    }
+
     throw mapPaymentTransactionError(error);
   }
 }
@@ -167,10 +177,6 @@ function assertAmountFitsBill(
 
 function assertNoDuplicateInFlight(guards: PaymentGuards): void {
   if (guards.inFlightAttempt) {
-    throw new ConflictException({
-      message:
-        'Ya hay un pago en curso para esta cuenta. Espera unos segundos antes de reintentar.',
-      code: 'PAYMENT_IN_PROGRESS',
-    });
+    throw new ConflictException(PAYMENT_IN_PROGRESS_BODY);
   }
 }

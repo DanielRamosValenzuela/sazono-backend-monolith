@@ -33,6 +33,11 @@ import {
   FinalizePaymentService,
   PaymentSource,
 } from './finalize-payment.service';
+import { toBillAfterPayment } from './idempotent-payment';
+import {
+  evaluateAttemptReplay,
+  findAttemptByKey,
+} from './payment-attempt-idempotency';
 import { mapPaymentResult } from './payment-result-mapper';
 import {
   OFFLINE_PAYMENT_RECORDER,
@@ -71,6 +76,7 @@ export class PayBillSplitParticipantService {
   async execute(
     participantToken: string,
     dto: PayBillSplitParticipantDto,
+    idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     const participant = await this.prisma.billSplitParticipant.findUnique({
       where: {
@@ -100,6 +106,20 @@ export class PayBillSplitParticipantService {
     }
 
     const bill = participant.billSplit.bill;
+    const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
+
+    if (idempotencyKey) {
+      const replay = evaluateAttemptReplay(
+        await findAttemptByKey(this.prisma, idempotencyKey, {
+          billId: bill.id,
+        }),
+        { tipAmount: tipDelta, participantId: participant.id },
+      );
+
+      if (replay) {
+        return mapPaymentResult(replay.payment, toBillAfterPayment(bill), null);
+      }
+    }
 
     if (
       bill.status !== BillStatus.OPEN &&
@@ -113,8 +133,6 @@ export class PayBillSplitParticipantService {
     if (!PAYABLE_PARTICIPANT_STATUSES.includes(participant.status)) {
       throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
     }
-
-    const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
 
     if (tipDelta.lt(0)) {
       throw new BadRequestException('La propina no puede ser negativa.');
@@ -143,6 +161,7 @@ export class PayBillSplitParticipantService {
       provider: this.offlinePaymentRecorder.providerName,
       participant: { id: participant.id, paidAmount: participant.paidAmount },
       checkPaymentInReview: true,
+      idempotencyKey,
     });
 
     let charge: ChargePaymentResult | undefined;
