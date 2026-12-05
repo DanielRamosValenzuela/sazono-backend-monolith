@@ -17,9 +17,15 @@ describe('DeleteModifierOptionService', () => {
   const findUniqueMock = jest.fn();
   const deleteManyMock = jest.fn();
   const linkCountMock = jest.fn();
+  const translationDeleteManyMock = jest.fn();
+  const transactionMock = jest.fn((operations: Promise<unknown>[]) =>
+    Promise.all(operations),
+  );
   const prisma = {
     modifierOption: { findUnique: findUniqueMock, deleteMany: deleteManyMock },
     menuItemModifierGroup: { count: linkCountMock },
+    translation: { deleteMany: translationDeleteManyMock },
+    $transaction: transactionMock,
   } as unknown as PrismaService;
 
   const removeMock = jest.fn();
@@ -45,6 +51,7 @@ describe('DeleteModifierOptionService', () => {
     imageUrl,
     childGroups: [
       {
+        id: 'child-group',
         options: [
           {
             id: 'child-option',
@@ -76,6 +83,7 @@ describe('DeleteModifierOptionService', () => {
     );
     ensureAccessMock.mockResolvedValue(undefined);
     deleteManyMock.mockResolvedValue({ count: 1 });
+    translationDeleteManyMock.mockResolvedValue({ count: 0 });
     linkCountMock.mockResolvedValue(0);
     removeMock.mockResolvedValue({ error: null });
   });
@@ -99,6 +107,26 @@ describe('DeleteModifierOptionService', () => {
       'modifier-options/child-option/def.png',
     ]);
     expect(linkCountMock).not.toHaveBeenCalled();
+  });
+
+  it('deletes the translations of the option and its sub-tree in the same transaction', async () => {
+    findUniqueMock.mockResolvedValue(optionIn({ optionCount: 3 }));
+
+    await service.execute(authUser, 'option-1');
+
+    const where = (
+      translationDeleteManyMock.mock.calls[0] as [
+        { where: { entityId: { in: string[] } } },
+      ]
+    )[0].where;
+
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect([...where.entityId.in].sort()).toEqual(
+      ['child-group', 'child-option', 'option-1'].sort(),
+    );
+    expect(translationDeleteManyMock.mock.invocationCallOrder[0]).toBeLessThan(
+      deleteManyMock.mock.invocationCallOrder[0],
+    );
   });
 
   it('allows deleting the last option of an optional group', async () => {
@@ -128,6 +156,7 @@ describe('DeleteModifierOptionService', () => {
       },
     });
     expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(translationDeleteManyMock).not.toHaveBeenCalled();
   });
 
   it('looks up the published usage on the root group of a nested group', async () => {

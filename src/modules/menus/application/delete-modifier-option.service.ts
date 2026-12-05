@@ -11,6 +11,7 @@ import { effectiveMin } from '../domain/modifier-tree';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { collectOptionImageUrls } from './delete-modifier-group.service';
 import { removeStoredMedia } from './menu-media-storage';
+import { collectModifierEntityIds } from './modifier-translations';
 import {
   MODIFIER_GROUP_ANCESTRY_INCLUDE,
   MODIFIER_GROUP_TREE_INCLUDE,
@@ -79,9 +80,18 @@ export class DeleteModifierOptionService {
       }
     }
 
-    await this.prisma.modifierOption.deleteMany({
-      where: { id: modifierOptionId },
-    });
+    await this.prisma.$transaction([
+      this.prisma.translation.deleteMany({
+        where: {
+          entityId: {
+            in: [option.id, ...collectModifierEntityIds(option.childGroups)],
+          },
+        },
+      }),
+      this.prisma.modifierOption.deleteMany({
+        where: { id: modifierOptionId },
+      }),
+    ]);
 
     await removeStoredMedia(this.supabaseService, [
       option.imageUrl,

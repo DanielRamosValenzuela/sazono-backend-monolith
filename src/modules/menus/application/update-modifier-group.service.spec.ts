@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ModifierSelectionType } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import { UpdateModifierGroupService } from './update-modifier-group.service';
@@ -25,7 +26,13 @@ describe('UpdateModifierGroupService', () => {
   const branchAccessService = {
     ensureAccess: ensureAccessMock,
   } as unknown as BranchAccessService;
-  const service = new UpdateModifierGroupService(prisma, branchAccessService);
+  const cacheSetMock = jest.fn();
+  const cache = { set: cacheSetMock } as unknown as CacheStore;
+  const service = new UpdateModifierGroupService(
+    prisma,
+    branchAccessService,
+    cache,
+  );
 
   const storedGroup = (overrides: Record<string, unknown> = {}) => ({
     id: 'group-1',
@@ -52,6 +59,31 @@ describe('UpdateModifierGroupService', () => {
       ...storedGroup(),
       ...data,
     }));
+  });
+
+  it('invalidates the QR menu cache of the group branch after a successful update', async () => {
+    await service.execute(authUser, 'group-1', { name: 'Salsas nuevas' });
+
+    expect(cacheSetMock).toHaveBeenCalledTimes(1);
+    expect(cacheSetMock).toHaveBeenCalledWith(
+      'qr-menu-stamp:branch-1',
+      expect.any(String),
+      expect.any(Number),
+    );
+  });
+
+  it('does not invalidate when the update fails or access is denied', async () => {
+    updateMock.mockRejectedValueOnce(new Error('db'));
+    await expect(
+      service.execute(authUser, 'group-1', { name: 'x' }),
+    ).rejects.toThrow('db');
+
+    ensureAccessMock.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.execute(authUser, 'group-1', { name: 'x' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(cacheSetMock).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown group', async () => {

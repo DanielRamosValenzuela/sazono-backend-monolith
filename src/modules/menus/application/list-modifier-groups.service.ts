@@ -4,7 +4,8 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
-import { mapModifierGroup } from './menu-mapper';
+import { groupTranslationsByEntity, mapModifierGroup } from './menu-mapper';
+import { findModifierTranslations } from './modifier-translations';
 import type {
   ListModifierGroupsQueryDto,
   ModifierGroupResponseDto,
@@ -31,6 +32,12 @@ export class ListModifierGroupsService {
       include: MODIFIER_GROUP_TREE_INCLUDE,
     });
 
-    return groups.map((group) => mapModifierGroup(group));
+    const translations = groupTranslationsByEntity(
+      await findModifierTranslations(this.prisma, groups),
+    );
+
+    return groups.map((group) =>
+      mapModifierGroup(group, 1, false, translations),
+    );
   }
 }

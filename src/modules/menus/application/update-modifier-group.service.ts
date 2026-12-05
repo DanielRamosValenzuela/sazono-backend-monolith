@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ModifierSelectionType, Role } from '@prisma/client';
+import { CACHE_STORE } from '../../../common/cache/cache-store';
+import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -12,6 +14,7 @@ import {
   MODIFIER_GROUP_TREE_INCLUDE,
 } from './modifier-group-include';
 import { mapModifierGroup } from './menu-mapper';
+import { invalidateQrMenuCache } from './qr-menu-cache';
 import type {
   ModifierGroupResponseDto,
   UpdateModifierGroupDto,
@@ -22,6 +25,7 @@ export class UpdateModifierGroupService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    @Inject(CACHE_STORE) private readonly cache: CacheStore,
   ) {}
 
   async execute(
@@ -82,6 +86,8 @@ export class UpdateModifierGroupService {
       },
       include: MODIFIER_GROUP_TREE_INCLUDE,
     });
+
+    await invalidateQrMenuCache(this.cache, group.branchId);
 
     return mapModifierGroup(updated, modifierGroupDepth(group));
   }

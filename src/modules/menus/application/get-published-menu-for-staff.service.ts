@@ -1,5 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { MenuCategoryStatus, MenuStatus } from '@prisma/client';
+import {
+  MenuCategoryStatus,
+  MenuStatus,
+  TranslationEntityType,
+} from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -9,8 +13,9 @@ import type {
 } from '../presentation/http/dto/menus.dto';
 import { keepReachableCategories } from './menu-category-tree';
 import { PUBLISHED_MENU_READ_ROLES } from './menu-access-roles';
-import { mapMenuDetail } from './menu-mapper';
+import { groupTranslationsByEntity, mapMenuDetail } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { collectModifierEntityIds } from './modifier-translations';
 
 @Injectable()
 export class GetPublishedMenuForStaffService {
@@ -66,8 +71,45 @@ export class GetPublishedMenuForStaffService {
       );
     }
 
+    const reachable = {
+      ...menu,
+      categories: keepReachableCategories(menu.categories),
+    };
+    const categoryIds = reachable.categories.map((category) => category.id);
+    const itemIds = reachable.categories.flatMap((category) =>
+      category.items.map((item) => item.id),
+    );
+    const modifierIds = collectModifierEntityIds(
+      reachable.categories.flatMap((category) =>
+        category.items.flatMap((item) =>
+          item.modifierGroups.map((link) => link.modifierGroup),
+        ),
+      ),
+    );
+    const translations =
+      categoryIds.length + itemIds.length + modifierIds.length > 0
+        ? await this.prisma.translation.findMany({
+            where: {
+              OR: [
+                {
+                  entityType: TranslationEntityType.MENU_CATEGORY,
+                  entityId: { in: categoryIds },
+                },
+                {
+                  entityType: TranslationEntityType.MENU_ITEM,
+                  entityId: { in: itemIds },
+                },
+                { entityId: { in: modifierIds } },
+              ],
+            },
+          })
+        : [];
+
     return mapMenuDetail(
-      { ...menu, categories: keepReachableCategories(menu.categories) },
+      reachable,
+      true,
+      groupTranslationsByEntity(translations),
+      true,
       true,
     );
   }

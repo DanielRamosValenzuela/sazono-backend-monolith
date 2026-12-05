@@ -28,6 +28,8 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `DELETE /api/v1/menus/items/:menuItemId/media` — quita la imagen principal
 - `PUT /api/v1/menus/categories/:menuCategoryId/translations/:locale` — crea o reemplaza la traduccion de `name` de la categoria para ese locale
 - `PUT /api/v1/menus/items/:menuItemId/translations/:locale` — crea o reemplaza la traduccion de `name`/`description` del item para ese locale
+- `DELETE /api/v1/menus/categories/:menuCategoryId/translations/:locale` y `DELETE /api/v1/menus/items/:menuItemId/translations/:locale` — quitan la traducción (204, solo carta DRAFT)
+- `PUT|DELETE /api/v1/menus/modifier-groups/:modifierGroupId/translations/:locale` y `PUT|DELETE /api/v1/menus/modifier-options/:modifierOptionId/translations/:locale` — traducción del nombre de grupos y opciones de modificadores (sección "Traducción de modificadores")
 - `POST /api/v1/menus/:menuId/publish`
 - `POST /api/v1/menus/modifier-groups`
 - `GET /api/v1/menus/modifier-groups?branchId=`
@@ -150,3 +152,16 @@ Ya resuelto en el slice de fase 5 / paquete de carta (ver doc frontend 10):
 - imagen principal por producto (`MenuItemMedia`, bucket `menu-media`)
 - traducciones de nombre/descripcion por locale (`Translation`), con
   sustitucion automatica en la lectura publica via `?locale=`
+
+## Traducción de modificadores
+
+Los nombres de grupos y opciones de modificadores (los tres niveles, también los sub-grupos) se traducen con las rutas `PUT|DELETE /menus/modifier-groups/:modifierGroupId/translations/:locale` y `PUT|DELETE /menus/modifier-options/:modifierOptionId/translations/:locale`.
+
+- Solo `ADMIN` de la sucursal del grupo u opción (`branchId` sale de la fila cargada, nunca del cuerpo). Se pueden editar con la carta publicada porque grupos y opciones son entidades de la sucursal compartidas entre cartas; no se exige carta `DRAFT` (a diferencia de productos y categorías).
+- Cuerpo `{ "name": "Medium rare" }` (1 a 120 caracteres, recortado, sin campos extra). Respuesta `200 { locale, name, description: null }`. El `PUT` es idempotente (una sola fila por entidad e idioma, con `pg_advisory_xact_lock` sobre `translation:<TIPO>:<id>:<locale>` dentro de la transacción); el `DELETE` responde `204` aunque no hubiera traducción. No se registra auditoría (igual que las traducciones de productos y categorías).
+- Idiomas: solo `es` y `en`. El segmento `:locale` y el `?locale=` del QR se normalizan (`trim`, minúsculas, `_` equivale a `-`, se toma el subtag principal): `EN`, `en-US`, `en_us` y `es-CL` valen. Fuera de `es`/`en` o con forma inválida, las rutas de escritura responden `400 TRANSLATION_LOCALE_UNSUPPORTED` (también los `DELETE` de productos y categorías, que ahora validan el segmento); la lectura del QR cae al idioma original sin error, incluso con `?locale=a&locale=b`. La clave de caché del QR queda en `default`, `es` o `en` por carta.
+- Lectura: `GET /menus/modifier-groups` y `GET /menus/published` agregan `translations: [{ locale, name, description: null }]` a grupos y opciones de todos los niveles (`[]` si no hay) y `GET /menus/published` además rellena `translations` de productos y categorías. `GET /menus/:menuId`, publicar y las respuestas de `POST`/`PATCH`/`PUT` de grupos, opciones e items omiten el campo en grupos y opciones (ausente significa no consultado). El QR traduce `name` de grupos y opciones sin agregar campos al DTO.
+- Caché QR: guardar o borrar (si borró algo) una traducción y cualquier `PATCH` exitoso de un grupo o de una opción invalidan el caché del menú QR de la sucursal.
+- Borrar un grupo u opción elimina en la misma transacción las traducciones de todo su subárbol. No hay FK (la tabla es polimórfica): una carrera `PUT`/borrado puede dejar una fila huérfana inocua, retirable con `prisma/optional-data-fixes/20261205_modifier_translations_orphans.sql`.
+- Orden de despliegue: migración combinada de la ronda 5 (valores `MODIFIER_GROUP`/`MODIFIER_OPTION` del enum e índice `translations_entity_id_idx`), luego backend, luego UI. Con el backend nuevo y sin migración las lecturas funcionan y guardar una traducción de modificador responde 500.
+- La UI antigua ignora el campo nuevo y la UI nueva oculta el campo de traducción si el listado de grupos no trae `translations` (backend viejo).
