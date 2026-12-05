@@ -61,10 +61,14 @@ que hay dos pasarelas, que esta activo por configuracion, matriz de
 capacidad) antes de entrar al detalle de cada uno. Quedo con el numero 24
 porque se agrego despues, no por orden de lectura.
 
+## Documentos de la ronda 5 (sin número)
+
+Llevan el prefijo `r5-` y la clave de la función (D01 a D19) en vez de un número; otros documentos los enlazan con ese nombre.
+
+- [Horarios de atención y ventanas horarias por categoría (r5-d01)](r5-d01-horarios.md)
+- [Avisos entre roles y canal en vivo de sucursal (r5-d02)](r5-d02-avisos-entre-roles.md)
+- [Correo transaccional: aviso de lead y recuperación de contraseña (r5-d09)](r5-d09-correo-transaccional.md)
+
 ## Objetivo
 
 Estos documentos existen para que una IA que trabaje en backend tenga el contexto de dominio, estados, restricciones y arquitectura que realmente necesita para implementar el sistema sin extrapolar reglas desde el frontend.
-
-R5-D02. [Avisos entre roles y canal en vivo de sucursal](r5-d02-avisos-entre-roles.md)
-- [r5-d01 Horarios de atención y ventanas horarias por categoría](r5-d01-horarios.md)
-- [Correo transaccional: aviso de lead y recuperación de contraseña (r5-d09)](r5-d09-correo-transaccional.md)
