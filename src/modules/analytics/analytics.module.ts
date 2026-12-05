@@ -9,13 +9,20 @@ import { BranchAttentionPrismaRepository } from './infrastructure/prisma/branch-
 import { ReportsInsightsPrismaRepository } from '../reports/infrastructure/reports-insights.prisma.repository';
 import { ReportsPrismaRepository } from '../reports/infrastructure/reports.prisma.repository';
 import { AnalyticsController } from './presentation/http/analytics.controller';
+import { GetRestaurantStatusService } from './application/get-restaurant-status.service';
+import { GetRestaurantSummaryService } from './application/get-restaurant-summary.service';
+import { RestaurantBranchScopeService } from './application/restaurant-branch-scope.service';
+import { RestaurantAnalyticsController } from './presentation/http/restaurant-analytics.controller';
 
 @Module({
   imports: [AuthModule],
-  controllers: [AnalyticsController],
+  controllers: [AnalyticsController, RestaurantAnalyticsController],
   providers: [
     GetBranchSummaryService,
     GetBranchAttentionService,
+    RestaurantBranchScopeService,
+    GetRestaurantSummaryService,
+    GetRestaurantStatusService,
     BranchAnalyticsPrismaRepository,
     BranchAttentionPrismaRepository,
     ReportsInsightsPrismaRepository,

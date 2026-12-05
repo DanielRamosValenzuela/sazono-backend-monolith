@@ -71,6 +71,9 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `CASH_SESSION_NOT_FOUND`        | 404    | `GET /branches/:branchId/cash-sessions/:id/close-preview` con una sesión que no existe en esa sucursal                                                                                 |                     |
 | `CASH_SESSION_NOT_OWNER`        | 403    | `close-preview` de un CASHIER sobre la sesión de otra persona (ADMIN y SUPERVISOR pueden)                                                                                              |                     |
 | `CASH_SESSION_ALREADY_CLOSED`   | 409    | `close-preview` de una sesión ya cerrada                                                                                                                                               |                     |
+| `CONSOLIDATED_ADMIN_REQUIRED`   | 403    | `GET /analytics/restaurant/summary` y `/status` sin rol ADMIN en ninguna sucursal activa (vista consolidada) | |
+| `CONSOLIDATED_BRANCH_FORBIDDEN` | 403    | las mismas rutas con `branchIds` de una sucursal donde no eres ADMIN, de otro restaurante o inexistente (misma respuesta para los tres casos) | |
+| `CONSOLIDATED_TOO_MANY_BRANCHES` | 400   | las mismas rutas con más de 20 sucursales pedidas o elegibles; campo extra `max` (20) | `max` |
 
 ### BILL_NOT_PAYABLE y pagos sobre cuentas resueltas
 
