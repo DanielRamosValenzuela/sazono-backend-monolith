@@ -13,6 +13,7 @@ type Outcome = {
   retryAfterSeconds?: number;
   attemptsRemaining?: number;
   lockedUntil?: string;
+  scope?: string;
 };
 
 function build() {
@@ -287,6 +288,7 @@ describe('ApprovalPinService global approver lock', () => {
     expect(last.attemptsRemaining).toBe(0);
     expect(last.retryAfterSeconds).toBeGreaterThanOrEqual(899);
     expect(last.retryAfterSeconds).toBeLessThanOrEqual(901);
+    expect(last.scope).toBe('requester');
   });
 
   it('caps the attempts left by the approver global budget', async () => {
@@ -315,6 +317,7 @@ describe('ApprovalPinService global approver lock', () => {
     expect(tripped.code).toBe('DISCOUNT_PIN_INVALID');
     expect(tripped.attemptsRemaining).toBe(0);
     expect(tripped.retryAfterSeconds).toBeGreaterThanOrEqual(899);
+    expect(tripped.scope).toBeUndefined();
   });
 
   it('returns lockedUntil with the locked answer', async () => {

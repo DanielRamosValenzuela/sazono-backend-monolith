@@ -205,7 +205,7 @@ Rutas públicas bajo `/qr/tables/:qrToken/bill` (doc 13, sección "División ini
 | --- | --- | --- | --- |
 | `PIN_INVALID` | 401 | PIN incorrecto en el login. Un usuario inexistente, desactivado o sin PIN responde igual pero sin `attemptsRemaining`, para no revelar si existe | `attemptsRemaining` (0 a 4) |
 | `PIN_LOCKED` | 401 | 5 fallos seguidos, o intento con el PIN ya bloqueado (aunque sea el correcto) | `attemptsRemaining: 0`, `retryAfterSeconds`, `lockedUntil` (ISO), cabecera `Retry-After` |
-| `REFUND_PIN_INVALID`, `DISCOUNT_PIN_INVALID` y equivalentes `*_PIN_INVALID` | 403 | PIN del aprobador incorrecto | `attemptsRemaining`; al llegar a 0 también `retryAfterSeconds` |
+| `REFUND_PIN_INVALID`, `DISCOUNT_PIN_INVALID` y equivalentes `*_PIN_INVALID` | 403 | PIN del aprobador incorrecto | `attemptsRemaining`; al llegar a 0 también `retryAfterSeconds`, y `scope: "requester"` cuando el quinto fallo agota la ventana de quien pide (cambiar de administrador no ayuda; la UI avisa que debe esperar) |
 | `*_PIN_LOCKED` | 403 | el aprobador está bloqueado (20 fallos globales o 5 en 15 minutos) | `attemptsRemaining: 0`, `retryAfterSeconds`, `lockedUntil` |
 | `*_APPROVAL_BLOCKED` | 403 | el solicitante agotó sus 5 intentos en 15 minutos | `retryAfterSeconds` |
 

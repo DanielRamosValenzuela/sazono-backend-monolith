@@ -192,6 +192,7 @@ export class ApprovalPinService {
       code: `${options.codePrefix}_PIN_INVALID`,
       attemptsRemaining,
       ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+      ...(requesterBlocked ? { scope: 'requester' } : {}),
     });
   }
 }
