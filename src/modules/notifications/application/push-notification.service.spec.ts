@@ -278,6 +278,85 @@ describe('PushNotificationService', () => {
     );
   });
 
+  it('removes the excluded staff users from roles and extras even when they hold the role', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+    staffUserBranchRoleFindManyMock.mockResolvedValue([
+      { staffUserId: 'staff-sender' },
+      { staffUserId: 'staff-other' },
+    ]);
+    staffDeviceTokenFindManyMock.mockResolvedValue([]);
+
+    await service.notifyBranchRoles(
+      'branch-1',
+      [Role.WAITER],
+      { title: 'Aviso', body: 'Agotado: salmón' },
+      ['staff-extra', 'staff-sender'],
+      ['staff-sender'],
+    );
+
+    expect(staffDeviceTokenFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          staffUserId: { in: ['staff-other', 'staff-extra'] },
+        }),
+      }),
+    );
+  });
+
+  it('skips the device lookup when every recipient is excluded', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+    staffUserBranchRoleFindManyMock.mockResolvedValue([
+      { staffUserId: 'staff-sender' },
+    ]);
+
+    await service.notifyBranchRoles(
+      'branch-1',
+      [Role.KITCHEN],
+      { title: 'Aviso', body: 'Urgente mesa 5' },
+      [],
+      ['staff-sender'],
+    );
+
+    expect(staffDeviceTokenFindManyMock).not.toHaveBeenCalled();
+    expect(sendEachForMulticastMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps addressing everybody when no exclusion is given', async () => {
+    const firebaseAdminService = {
+      isEnabled: true,
+      messaging: { sendEachForMulticast: sendEachForMulticastMock },
+    } as unknown as FirebaseAdminService;
+    service = new PushNotificationService(prisma, firebaseAdminService);
+    staffUserBranchRoleFindManyMock.mockResolvedValue([
+      { staffUserId: 'staff-a' },
+      { staffUserId: 'staff-b' },
+    ]);
+    staffDeviceTokenFindManyMock.mockResolvedValue([]);
+
+    await service.notifyBranchRoles(
+      'branch-1',
+      [Role.WAITER],
+      { title: 'Nueva orden', body: 'Hay una nueva orden.' },
+      ['staff-c'],
+    );
+
+    expect(staffDeviceTokenFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          staffUserId: { in: ['staff-a', 'staff-b', 'staff-c'] },
+        }),
+      }),
+    );
+  });
+
   it('only addresses ACTIVE staff when resolving roles and device tokens', async () => {
     const firebaseAdminService = {
       isEnabled: true,

@@ -12,3 +12,11 @@ export interface TableAssistanceRequestedEvent {
   assignedStaffUserId: string | null;
   type: TableAssistanceType;
 }
+
+export const TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT =
+  'table-assistance.acknowledged';
+
+export interface TableAssistanceAcknowledgedEvent {
+  branchId: string;
+  tableId: string;
+}

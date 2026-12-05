@@ -26,6 +26,9 @@ Defaults que dependen del entorno (se puede forzar con la variable explícita). 
 | --- | --- | --- |
 | `SWAGGER_ENABLED` | `true` (`/docs`) | `false` |
 | `CARD_TERMINALS_ALLOW_SIMULATED` | `true` | `false` |
+| `BRANCH_PULSE_ENABLED` | `true` | `false` |
+
+`BRANCH_PULSE_ENABLED` enciende el canal en vivo de sucursal (`GET /notifications/pulse`, espera de hasta 25 s por pantalla visible en `/staff` y `/staff/kitchen`). En producción viene apagado hasta que el dueño ponga `BRANCH_PULSE_ENABLED=true` en Render, después de confirmar el plan de Vercel del proxy (cada dispositivo mantiene una invocación abierta hasta 25 s). Apagado, el endpoint responde `{ enabled: false }` y las pantallas siguen con el sondeo. Estado en memoria de un solo proceso. Detalle en `docs/r5-d02-avisos-entre-roles.md`.
 
 Un QA que corra con `NODE_ENV=production` debe poner `SWAGGER_ENABLED=true` y `CARD_TERMINALS_ALLOW_SIMULATED=true` si quiere conservar `/docs` y los terminales simulados. Con la bandera en `false`, crear, reactivar o cobrar con un terminal `SIMULATED` responde 400 con `code: SIMULATED_TERMINALS_DISABLED`.
 

@@ -58,6 +58,11 @@ Los textos de los avisos viven en `src/modules/notifications/domain/push-text.ts
 Copy de estas notificaciones: en español, no localizado por perfil/restaurante (el
 backend no tiene i18n) — follow-up si se vuelve un problema real.
 
+### Avisos entre roles y canal en vivo (ronda 5, D02)
+
+- `staff-alert.created` (`src/modules/notifications/domain/staff-alert-events.ts`), emitido en `create-staff-alert.service.ts` después del `INSERT`. `StaffAlertPushListener` → `notifyBranchRoles(branchId, targetRoles, ...)` con el nuevo quinto parámetro opcional `excludeStaffUserIds` (el emisor no recibe el push de su propio aviso). Título `Aviso de {nombre} ({rol})`, `data.type = 'staff-alert.created'`. El WebView lo muestra como notificación local sin cambios nativos.
+- `GET /notifications/pulse` (canal en vivo de sucursal) y `POST`/`GET /notifications/alerts`: contrato, variable `BRANCH_PULSE_ENABLED`, matriz de quién recibe qué y límites en `docs/r5-d02-avisos-entre-roles.md`.
+
 ## B. Login por PIN
 
 ### Modelo de datos (`StaffUser`)

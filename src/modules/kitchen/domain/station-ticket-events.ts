@@ -1,3 +1,5 @@
+import type { StationTicketStatus } from '@prisma/client';
+
 export const STATION_TICKET_READY_EVENT = 'station-ticket.ready';
 
 export interface StationTicketReadyEvent {
@@ -22,4 +24,15 @@ export interface StationTicketReportedEvent {
   stationName: string;
   reason: string;
   reportedByStaffUserId: string;
+}
+
+export const STATION_TICKET_STATUS_CHANGED_EVENT =
+  'station-ticket.status-changed';
+
+export interface StationTicketStatusChangedEvent {
+  branchId: string;
+  stationTicketId: string;
+  orderId: string;
+  status: StationTicketStatus;
+  previousStatus: StationTicketStatus;
 }

@@ -38,6 +38,7 @@ export class PushNotificationService {
     roles: Role[],
     payload: PushPayloadInput,
     extraStaffUserIds: string[] = [],
+    excludeStaffUserIds: string[] = [],
   ): Promise<void> {
     const branchRoles = await this.prisma.staffUserBranchRole.findMany({
       where: {
@@ -51,11 +52,13 @@ export class PushNotificationService {
       },
     });
 
+    const excluded = new Set(excludeStaffUserIds);
+
     await this.sendToStaffUsers(
       [
         ...branchRoles.map((branchRole) => branchRole.staffUserId),
         ...extraStaffUserIds,
-      ],
+      ].filter((staffUserId) => !excluded.has(staffUserId)),
       payload,
     );
   }
