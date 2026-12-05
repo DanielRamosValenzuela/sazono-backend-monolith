@@ -65,8 +65,8 @@ describe('JwtStrategy', () => {
   });
 
   it('never accepts a refresh token presented as a bearer', () => {
-    expect(() =>
-      strategy.validate({ ...payload, type: 'refresh' } as JwtPayload),
-    ).toThrow(UnauthorizedException);
+    expect(() => strategy.validate({ ...payload, type: 'refresh' })).toThrow(
+      UnauthorizedException,
+    );
   });
 });
