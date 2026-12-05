@@ -31,10 +31,13 @@ const noProjectCommentsPlugin = {
   },
 };
 
+const PLAIN_JS = [
+  'scripts/**/*.{js,mjs,cjs}',
+  '*.config.{js,mjs,cjs}',
+  'prisma/**/*.{js,mjs,cjs}',
+];
+
 export default tseslint.config(
-  {
-    ignores: ['eslint.config.mjs'],
-  },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   eslintPluginPrettierRecommended,
@@ -58,6 +61,7 @@ export default tseslint.config(
       'libs/**/*.ts',
       'test/**/*.ts',
       'tools/**/*.ts',
+      'prisma.config.ts',
     ],
     plugins: {
       project: noProjectCommentsPlugin,
@@ -97,6 +101,23 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/no-redundant-type-constituents': 'off',
       'prettier/prettier': ['error', { endOfLine: 'auto' }],
+    },
+  },
+  {
+    files: PLAIN_JS,
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      sourceType: 'module',
+      globals: { ...globals.node },
+    },
+    plugins: {
+      project: noProjectCommentsPlugin,
+    },
+    linterOptions: {
+      reportUnusedDisableDirectives: 'error',
+    },
+    rules: {
+      'project/no-project-comments': 'error',
     },
   },
 );
