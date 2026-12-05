@@ -13,6 +13,7 @@ import { ConfirmRedirectPaymentService } from './application/confirm-redirect-pa
 import { ConnectTransbankAccountService } from './application/connect-transbank-account.service';
 import { CancelBillSplitService } from './application/cancel-bill-split.service';
 import { CreateBillSplitService } from './application/create-bill-split.service';
+import { CreateDinerBillSplitService } from './application/create-diner-bill-split.service';
 import { DisconnectPaymentAccountService } from './application/disconnect-payment-account.service';
 import { DisconnectTransbankAccountService } from './application/disconnect-transbank-account.service';
 import { ApprovedChargeCompensationService } from './application/approved-charge-compensation.service';
@@ -22,6 +23,7 @@ import { GetBillSplitParticipantService } from './application/get-bill-split-par
 import { GetCurrentBillSplitService } from './application/get-current-bill-split.service';
 import { GetPaymentAccountStatusService } from './application/get-payment-account-status.service';
 import { GetQrBillService } from './application/get-qr-bill.service';
+import { GetQrBillSplitService } from './application/get-qr-bill-split.service';
 import { GetQrOrderPaymentStatusService } from './application/get-qr-order-payment-status.service';
 import { GetQrPaymentConfigService } from './application/get-qr-payment-config.service';
 import { GetTransbankAccountStatusService } from './application/get-transbank-account-status.service';
@@ -99,6 +101,8 @@ import { RefundItemsController } from './presentation/http/refund-items.controll
     PayQrOrderService,
     PayQrBillService,
     GetQrBillService,
+    GetQrBillSplitService,
+    CreateDinerBillSplitService,
     GetQrOrderPaymentStatusService,
     GetQrPaymentConfigService,
     PayBillService,

@@ -118,6 +118,33 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 - Los cuatro campos del cuerpo tienen un máximo de 256 caracteres; el exceso responde `400 VALIDATION_FAILED`.
 - `PAYMENT_REJECTED` también es el código de un `409` de `POST /qr/split-participants/:participantToken/pay` cuando la tarjeta es rechazada (no significa «local sin pagos»).
 
+## Códigos de la división de cuenta iniciada por el comensal
+
+Rutas públicas bajo `/qr/tables/:qrToken/bill` (doc 13, sección "División iniciada por el comensal"). Todos tienen traducción en `ApiErrors.codes`.
+
+| Código                             | Estado | Dónde                                                                                                                       | Campos extra                       |
+| ---------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `VALIDATION_FAILED`                | 400    | `POST bill/splits` con tipos inválidos, `people` fuera de 2 a 10, más de 50 productos, campos desconocidos o del otro modo | `fields[]`                         |
+| `SPLIT_IDEMPOTENCY_KEY_INVALID`    | 400    | `POST bill/splits` con un `Idempotency-Key` que no son 8 a 100 caracteres `[A-Za-z0-9._:-]`                                 |                                    |
+| `SPLIT_ITEMS_INVALID`              | 400    | `POST bill/splits` con un `billItemId` repetido                                                                             |                                    |
+| `SPLIT_NO_BALANCE`                 | 400    | `POST bill/splits` con una cuenta sin saldo pendiente                                                                       |                                    |
+| `SPLIT_SHARE_TOO_SMALL`            | 400    | alguna parte pagable queda bajo 500 CLP                                                                                     | `minShare` (número)                |
+| `SPLIT_REST_TOO_SMALL`             | 400    | modo `ITEMS` y el resto queda entre 1 y 499 CLP                                                                             | `minShare` (número)                |
+| `QR_BILL_NOT_FOUND`                | 404    | `POST bill/splits` y `POST bill/splits/current/cancel` con una mesa sin cuenta abierta                                      |                                    |
+| `SPLIT_BILL_DISABLED`              | 409    | `POST bill/splits` en una sucursal sin ajustes o con `splitBillEnabled` apagado                                             |                                    |
+| `BILL_NOT_SPLITTABLE`              | 409    | `POST bill/splits` con la cuenta fuera de `OPEN` y `PARTIALLY_PAID`                                                         |                                    |
+| `SPLIT_ALREADY_ACTIVE`             | 409    | `POST bill/splits` con una división activa y `replaceActive` en `false`                                                     | `canReplace` (true si es del comensal) |
+| `SPLIT_REPLACE_NOT_ALLOWED`        | 409    | `replaceActive` sobre una división creada por el personal                                                                   |                                    |
+| `SPLIT_PAYMENT_PENDING`            | 409    | reemplazar o cancelar mientras un comensal completa un pago en línea (intento `PENDING` de los últimos 15 minutos); también el cancelar del personal |                                    |
+| `DINER_SPLIT_LIMIT_REACHED`        | 409    | la cuenta ya tiene 30 divisiones creadas por comensales en cualquier estado                                                 | `maxPerBill`                       |
+| `SPLIT_ITEM_UNAVAILABLE`           | 409    | producto ajeno, no abierto, con reembolsos o con cantidad mayor a la disponible (el mismo código para no revelar ids)       | `billItemId`, `availableQuantity`  |
+| `SPLIT_SELECTION_EXCEEDS_BALANCE`  | 409    | la suma elegida en modo `ITEMS` supera el saldo de la cuenta                                                                | `remainingAmount` (texto)          |
+| `SPLIT_IDEMPOTENCY_KEY_REUSED`     | 409    | misma clave con otro modo, otro número de personas u otros productos                                                        |                                    |
+| `NO_ACTIVE_SPLIT`                  | 409    | `POST bill/splits/current/cancel` sin división activa (la UI lo trata como éxito); también el cancelar del personal         |                                    |
+| `SPLIT_CANCEL_NOT_ALLOWED`         | 409    | cancelar desde el QR una división creada por el personal                                                                     |                                    |
+| `SPLIT_ACTIVE_PARTIAL_BLOCKED`     | 409    | `POST bill/payments` y `bill/payments/redirect` con un monto menor al saldo y una división activa                           |                                    |
+| `RATE_LIMITED`                     | 429    | más de 60 (`bill/items`), 120 (`splits/current`) o 10 (crear y cancelar) solicitudes por minuto desde la misma IP           | `retryAfterSeconds`                |
+
 ## Reglas para errores nuevos
 
 - Condiciones que la UI debe distinguir: `new XException({ code: 'MI_CODIGO', message: 'Texto en español con tildes.' })`.

@@ -5,6 +5,10 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { COUNTER_TABLE_CODE } from '../../floor/domain/counter-table';
+import {
+  ACTIVE_SPLIT_SUMMARY_RELATION,
+  mapBillSplitSummary,
+} from '../../payments/application/diner-bill-split-mapper';
 import type { BranchOpenBillResponseDto } from '../presentation/http/dto/billing.dto';
 
 @Injectable()
@@ -33,8 +37,9 @@ export class ListBranchOpenBillsService {
       },
       include: {
         table: true,
-        bill: true,
+        bill: { include: { billSplits: ACTIVE_SPLIT_SUMMARY_RELATION } },
       },
+      relationLoadStrategy: 'join',
       orderBy: [{ openedAt: 'asc' }],
     });
 
@@ -54,6 +59,7 @@ export class ListBranchOpenBillsService {
         discountAmount: session.bill!.discountAmount.toString(),
         totalAmount: session.bill!.totalAmount.toString(),
         remainingAmount: session.bill!.remainingAmount.toString(),
+        activeSplit: mapBillSplitSummary(session.bill!),
       }));
   }
 }

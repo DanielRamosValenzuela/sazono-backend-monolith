@@ -1,15 +1,26 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  Header,
+  Headers,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { CancelBillSplitService } from '../../application/cancel-bill-split.service';
+import { CreateDinerBillSplitService } from '../../application/create-diner-bill-split.service';
 import { GetBillSplitParticipantService } from '../../application/get-bill-split-participant.service';
 import { GetQrBillService } from '../../application/get-qr-bill.service';
+import { GetQrBillSplitService } from '../../application/get-qr-bill-split.service';
+import { PAYMENT_IDEMPOTENCY_KEY_PATTERN } from '../../application/idempotent-payment';
 import { GetQrOrderPaymentStatusService } from '../../application/get-qr-order-payment-status.service';
 import { GetQrPaymentConfigService } from '../../application/get-qr-payment-config.service';
 import { PayBillSplitParticipantService } from '../../application/pay-bill-split-participant.service';
@@ -17,8 +28,13 @@ import { PayQrBillService } from '../../application/pay-qr-bill.service';
 import { PayQrOrderService } from '../../application/pay-qr-order.service';
 import { StartRedirectPaymentService } from '../../application/start-redirect-payment.service';
 import {
+  CreateDinerBillSplitDto,
+  DinerBillSplitResponseDto,
+  QrBillItemsResponseDto,
+  QrBillSummaryResponseDto,
+} from './dto/diner-split.dto';
+import {
   BillSplitParticipantDetailResponseDto,
-  BillSummaryResponseDto,
   PayBillSplitParticipantDto,
   PayQrBillDto,
   PayQrOrderDto,
@@ -30,6 +46,7 @@ import {
   StartRedirectOrderPaymentDto,
   StartRedirectSplitParticipantPaymentDto,
 } from './dto/payments.dto';
+import { readRequestMeta } from './request-meta';
 
 @ApiTags('qr')
 @Controller(buildVersionedControllerPath('qr'))
@@ -43,6 +60,9 @@ export class QrPaymentsController {
     private readonly payBillSplitParticipantService: PayBillSplitParticipantService,
     private readonly getBillSplitParticipantService: GetBillSplitParticipantService,
     private readonly startRedirectPaymentService: StartRedirectPaymentService,
+    private readonly getQrBillSplitService: GetQrBillSplitService,
+    private readonly createDinerBillSplitService: CreateDinerBillSplitService,
+    private readonly cancelBillSplitService: CancelBillSplitService,
   ) {}
 
   @Get('tables/:qrToken/bill')
@@ -52,8 +72,84 @@ export class QrPaymentsController {
   })
   getQrBill(
     @Param('qrToken') qrToken: string,
-  ): Promise<BillSummaryResponseDto | null> {
+  ): Promise<QrBillSummaryResponseDto | null> {
     return this.getQrBillService.execute(qrToken);
+  }
+
+  @Get('tables/:qrToken/bill/items')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Lista los productos de la cuenta abierta que aun se pueden elegir para pagar solo lo propio, con la cantidad disponible y el monto por cantidad. Endpoint publico.',
+  })
+  getQrBillItems(
+    @Param('qrToken') qrToken: string,
+  ): Promise<QrBillItemsResponseDto> {
+    return this.getQrBillSplitService.executeItems(qrToken);
+  }
+
+  @Get('tables/:qrToken/bill/splits/current')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Retorna la division activa de la cuenta de la mesa con los enlaces de pago de las partes pendientes (o null). Endpoint publico.',
+  })
+  getQrCurrentSplit(
+    @Param('qrToken') qrToken: string,
+  ): Promise<DinerBillSplitResponseDto | null> {
+    return this.getQrBillSplitService.executeCurrent(qrToken);
+  }
+
+  @Post('tables/:qrToken/bill/splits')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Crea una division de la cuenta iniciada por un comensal: partes iguales o productos elegidos. El header Idempotency-Key es opcional y hace seguro el reintento. Endpoint publico.',
+  })
+  createQrSplit(
+    @Param('qrToken') qrToken: string,
+    @Body() dto: CreateDinerBillSplitDto,
+    @Req() request: Request,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): Promise<DinerBillSplitResponseDto> {
+    if (
+      idempotencyKey !== undefined &&
+      !PAYMENT_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)
+    ) {
+      throw new BadRequestException({
+        message:
+          'Idempotency-Key debe tener entre 8 y 100 caracteres: letras, números, punto, guion, guion bajo o dos puntos.',
+        code: 'SPLIT_IDEMPOTENCY_KEY_INVALID',
+      });
+    }
+
+    return this.createDinerBillSplitService.execute(
+      qrToken,
+      dto,
+      idempotencyKey,
+      readRequestMeta(request),
+    );
+  }
+
+  @Post('tables/:qrToken/bill/splits/current/cancel')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Cancela la division activa de la cuenta si la creo un comensal; las partes pagadas se conservan. Endpoint publico.',
+  })
+  cancelQrSplit(
+    @Param('qrToken') qrToken: string,
+    @Req() request: Request,
+  ): Promise<DinerBillSplitResponseDto> {
+    return this.cancelBillSplitService.executeForDiner(
+      qrToken,
+      readRequestMeta(request),
+    );
   }
 
   @Get('tables/:qrToken/payment-config')

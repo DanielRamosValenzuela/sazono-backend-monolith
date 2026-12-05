@@ -52,6 +52,7 @@ import type {
   GatewayPaymentDetails,
   GatewayPaymentSnapshot,
 } from './ports/payment-gateway.port';
+import { reconcileBillSplit } from './reconcile-bill-split';
 import { updateBillSplitStatus } from './update-bill-split-status';
 import type { PaymentResultResponseDto } from '../presentation/http/dto/payments.dto';
 
@@ -903,6 +904,8 @@ export class ConfirmRedirectPaymentService {
       undefined,
       { allowResolvedBill: true },
     );
+
+    await reconcileBillSplit(tx, billId);
 
     return mapPaymentResult(payment, billAfterPayment, null);
   }

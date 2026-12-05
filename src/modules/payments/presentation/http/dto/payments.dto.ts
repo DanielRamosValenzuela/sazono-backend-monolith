@@ -339,9 +339,29 @@ class BillSplitParticipantResponseDto {
   status!: BillSplitParticipantStatus;
 }
 
+export class BillSplitParticipantItemResponseDto {
+  @ApiProperty()
+  description!: string;
+
+  @ApiProperty({ example: 1 })
+  quantity!: number;
+
+  @ApiProperty({ example: '9000' })
+  amount!: string;
+}
+
 export class BillSplitParticipantDetailResponseDto {
   @ApiProperty({ format: 'uuid' })
   participantId!: string;
+
+  @ApiProperty({ enum: BillSplitMode, enumName: 'BillSplitMode' })
+  splitMode!: BillSplitMode;
+
+  @ApiProperty({
+    type: [BillSplitParticipantItemResponseDto],
+    description: 'Productos reservados para esta parte; vacío salvo BY_ITEM.',
+  })
+  items!: BillSplitParticipantItemResponseDto[];
 
   @ApiProperty({ nullable: true, required: false })
   displayName!: string | null;
@@ -477,6 +497,9 @@ export class BillSplitResponseDto {
 
   @ApiProperty({ enum: BillSplitStatus, enumName: 'BillSplitStatus' })
   status!: BillSplitStatus;
+
+  @ApiProperty({ enum: ['DINER', 'STAFF'] })
+  createdBySource!: string;
 
   @ApiProperty({ type: [BillSplitParticipantResponseDto] })
   participants!: BillSplitParticipantResponseDto[];

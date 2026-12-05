@@ -19,6 +19,7 @@ import { computeOrderChargeDelta } from '../../orders/application/apply-order-ch
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { assertNever } from '../domain/assert-never';
 import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { assertSplitAllowsPartialPayment } from './assert-split-allows-partial-payment';
 import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
 import { billNotPayableException } from './bill-not-payable';
@@ -185,6 +186,13 @@ export class StartRedirectPaymentService {
         'La mesa no tiene una cuenta abierta para pagar.',
       );
     }
+
+    await assertSplitAllowsPartialPayment(
+      this.prisma,
+      activeSession.bill.id,
+      new Prisma.Decimal(dto.amount),
+      activeSession.bill.remainingAmount,
+    );
 
     return this.startBillRedirect(
       {

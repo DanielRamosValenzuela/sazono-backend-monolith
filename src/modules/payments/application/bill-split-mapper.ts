@@ -11,6 +11,7 @@ export type BillSplitWithParticipants = {
   billId: string;
   splitMode: BillSplitMode;
   status: BillSplitStatus;
+  createdBySource: string;
   participants: Array<{
     id: string;
     participantToken: string;
@@ -34,6 +35,7 @@ export const mapBillSplit = (
   billId: split.billId,
   splitMode: split.splitMode,
   status: split.status,
+  createdBySource: split.createdBySource,
   participants: split.participants.map((participant) => ({
     participantId: participant.id,
     participantToken: participant.participantToken,

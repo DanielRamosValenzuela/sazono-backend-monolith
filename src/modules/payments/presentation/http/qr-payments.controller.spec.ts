@@ -1,0 +1,256 @@
+import {
+  BadRequestException,
+  ValidationPipe,
+  type ArgumentMetadata,
+} from '@nestjs/common';
+import {
+  GUARDS_METADATA,
+  HEADERS_METADATA,
+  HTTP_CODE_METADATA,
+} from '@nestjs/common/constants';
+import {
+  THROTTLER_LIMIT,
+  THROTTLER_TTL,
+} from '@nestjs/throttler/dist/throttler.constants';
+import type { Request } from 'express';
+import { validationExceptionFactory } from '../../../../common/http/validation-exception.factory';
+import type { CancelBillSplitService } from '../../application/cancel-bill-split.service';
+import type { CreateDinerBillSplitService } from '../../application/create-diner-bill-split.service';
+import type { GetBillSplitParticipantService } from '../../application/get-bill-split-participant.service';
+import type { GetQrBillService } from '../../application/get-qr-bill.service';
+import type { GetQrBillSplitService } from '../../application/get-qr-bill-split.service';
+import type { GetQrOrderPaymentStatusService } from '../../application/get-qr-order-payment-status.service';
+import type { GetQrPaymentConfigService } from '../../application/get-qr-payment-config.service';
+import type { PayBillSplitParticipantService } from '../../application/pay-bill-split-participant.service';
+import type { PayQrBillService } from '../../application/pay-qr-bill.service';
+import type { PayQrOrderService } from '../../application/pay-qr-order.service';
+import type { StartRedirectPaymentService } from '../../application/start-redirect-payment.service';
+import { CreateDinerBillSplitDto } from './dto/diner-split.dto';
+import { QrPaymentsController } from './qr-payments.controller';
+
+const QR = 'qr-token-1';
+const ITEM = '33333333-3333-4333-8333-333333333333';
+
+const handler = (name: keyof QrPaymentsController): object =>
+  Reflect.get(QrPaymentsController.prototype, name) as object;
+
+describe('QrPaymentsController diner split routes', () => {
+  const getItems = jest.fn().mockResolvedValue({ items: [] });
+  const getCurrent = jest.fn().mockResolvedValue(null);
+  const createSplit = jest.fn().mockResolvedValue({ billSplitId: 'split-1' });
+  const cancelSplit = jest.fn().mockResolvedValue({ billSplitId: 'split-1' });
+  const controller = new QrPaymentsController(
+    {} as PayQrOrderService,
+    {} as PayQrBillService,
+    {} as GetQrBillService,
+    {} as GetQrOrderPaymentStatusService,
+    {} as GetQrPaymentConfigService,
+    {} as PayBillSplitParticipantService,
+    {} as GetBillSplitParticipantService,
+    {} as StartRedirectPaymentService,
+    {
+      executeItems: getItems,
+      executeCurrent: getCurrent,
+    } as unknown as GetQrBillSplitService,
+    { execute: createSplit } as unknown as CreateDinerBillSplitService,
+    { executeForDiner: cancelSplit } as unknown as CancelBillSplitService,
+  );
+  const request = {
+    ip: '203.0.113.7',
+    headers: { 'user-agent': 'jest' },
+  } as unknown as Request;
+  const dto = { mode: 'EQUAL', people: 3 } as CreateDinerBillSplitDto;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each([
+    'getQrBillItems',
+    'getQrCurrentSplit',
+    'createQrSplit',
+    'cancelQrSplit',
+  ] as const)('keeps %s public without any guard', (name) => {
+    expect(
+      Reflect.getMetadata(GUARDS_METADATA, QrPaymentsController),
+    ).toBeUndefined();
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler(name))).toBeUndefined();
+  });
+
+  it.each([
+    ['getQrBillItems', 60],
+    ['getQrCurrentSplit', 120],
+    ['createQrSplit', 10],
+    ['cancelQrSplit', 10],
+  ] as const)('limits %s to %s requests per minute', (name, limit) => {
+    expect(
+      Reflect.getMetadata(THROTTLER_LIMIT + 'default', handler(name)),
+    ).toBe(limit);
+    expect(Reflect.getMetadata(THROTTLER_TTL + 'default', handler(name))).toBe(
+      60_000,
+    );
+  });
+
+  it.each([
+    'getQrBillItems',
+    'getQrCurrentSplit',
+    'createQrSplit',
+    'cancelQrSplit',
+  ] as const)('answers %s with Cache-Control private, no-store', (name) => {
+    expect(Reflect.getMetadata(HEADERS_METADATA, handler(name))).toEqual([
+      { name: 'Cache-Control', value: 'private, no-store' },
+    ]);
+  });
+
+  it('answers cancel with 200 and keeps the default 201 for create', () => {
+    expect(
+      Reflect.getMetadata(HTTP_CODE_METADATA, handler('cancelQrSplit')),
+    ).toBe(200);
+    expect(
+      Reflect.getMetadata(HTTP_CODE_METADATA, handler('createQrSplit')),
+    ).toBeUndefined();
+  });
+
+  it('delegates the two reads to the split reader', async () => {
+    await controller.getQrBillItems(QR);
+    await controller.getQrCurrentSplit(QR);
+
+    expect(getItems).toHaveBeenCalledWith(QR);
+    expect(getCurrent).toHaveBeenCalledWith(QR);
+  });
+
+  it('creates without an Idempotency-Key and passes the request meta', async () => {
+    await controller.createQrSplit(QR, dto, request);
+
+    expect(createSplit).toHaveBeenCalledWith(QR, dto, undefined, {
+      ip: '203.0.113.7',
+      userAgent: 'jest',
+    });
+  });
+
+  it('forwards a valid Idempotency-Key', async () => {
+    await controller.createQrSplit(QR, dto, request, 'split-0123456789');
+
+    expect(createSplit).toHaveBeenCalledWith(
+      QR,
+      dto,
+      'split-0123456789',
+      expect.anything(),
+    );
+  });
+
+  it.each(['short', 'has spaces in it', 'x'.repeat(101), ''])(
+    'rejects the malformed Idempotency-Key "%s"',
+    (key) => {
+      let thrown: unknown;
+
+      try {
+        void controller.createQrSplit(QR, dto, request, key);
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(BadRequestException);
+      expect(
+        (thrown as BadRequestException).getResponse() as { code: string },
+      ).toMatchObject({ code: 'SPLIT_IDEMPOTENCY_KEY_INVALID' });
+      expect(createSplit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('cancels through the diner flow with the request meta', async () => {
+    await controller.cancelQrSplit(QR, request);
+
+    expect(cancelSplit).toHaveBeenCalledWith(QR, {
+      ip: '203.0.113.7',
+      userAgent: 'jest',
+    });
+  });
+});
+
+describe('CreateDinerBillSplitDto validation', () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    transform: true,
+    forbidNonWhitelisted: true,
+    exceptionFactory: validationExceptionFactory,
+    transformOptions: { enableImplicitConversion: true },
+  });
+  const metadata: ArgumentMetadata = {
+    type: 'body',
+    metatype: CreateDinerBillSplitDto,
+  };
+  const run = (value: unknown) =>
+    pipe.transform(value, metadata) as Promise<CreateDinerBillSplitDto>;
+
+  it('accepts partes iguales and mis productos bodies', async () => {
+    await expect(run({ mode: 'EQUAL', people: 3 })).resolves.toMatchObject({
+      mode: 'EQUAL',
+      people: 3,
+    });
+    await expect(
+      run({
+        mode: 'ITEMS',
+        items: [{ billItemId: ITEM, quantity: 2 }],
+        replaceActive: true,
+      }),
+    ).resolves.toMatchObject({ mode: 'ITEMS', replaceActive: true });
+  });
+
+  it.each([
+    ['people below 2', { mode: 'EQUAL', people: 1 }],
+    ['people above 10', { mode: 'EQUAL', people: 11 }],
+    ['people as a JSON string', { mode: 'EQUAL', people: '3' }],
+    ['people as a decimal', { mode: 'EQUAL', people: 2.5 }],
+    ['people missing', { mode: 'EQUAL' }],
+    ['unknown mode', { mode: 'X', people: 3 }],
+    ['empty body', {}],
+    [
+      'replaceActive as a JSON string',
+      {
+        mode: 'EQUAL',
+        people: 3,
+        replaceActive: 'false',
+      },
+    ],
+    ['unknown field', { mode: 'EQUAL', people: 3, extra: 1 }],
+    ['empty items', { mode: 'ITEMS', items: [] }],
+    ['items missing', { mode: 'ITEMS' }],
+    [
+      'quantity zero',
+      { mode: 'ITEMS', items: [{ billItemId: ITEM, quantity: 0 }] },
+    ],
+    [
+      'quantity above 99',
+      { mode: 'ITEMS', items: [{ billItemId: ITEM, quantity: 100 }] },
+    ],
+    [
+      'quantity as a JSON string',
+      {
+        mode: 'ITEMS',
+        items: [{ billItemId: ITEM, quantity: '1' }],
+      },
+    ],
+    [
+      'invalid uuid',
+      { mode: 'ITEMS', items: [{ billItemId: 'abc', quantity: 1 }] },
+    ],
+    [
+      'more than 50 items',
+      {
+        mode: 'ITEMS',
+        items: Array.from({ length: 51 }, () => ({
+          billItemId: ITEM,
+          quantity: 1,
+        })),
+      },
+    ],
+  ])('rejects %s with VALIDATION_FAILED', async (_label, body) => {
+    const error = await run(body).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(
+      (error as BadRequestException).getResponse() as { code: string },
+    ).toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+});

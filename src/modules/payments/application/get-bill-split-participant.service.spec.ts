@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import {
+  BillSplitMode,
   BillSplitParticipantStatus,
   BillStatus,
   PaymentAccountStatus,
@@ -51,7 +52,9 @@ describe('GetBillSplitParticipantService', () => {
     paidAmount: new Prisma.Decimal(0),
     status: BillSplitParticipantStatus.PENDING,
     payments: [] as unknown[],
+    items: [] as unknown[],
     billSplit: {
+      splitMode: BillSplitMode.BY_AMOUNT,
       bill: {
         branchId: 'branch-1',
         status: BillStatus.PARTIALLY_PAID,
@@ -72,6 +75,8 @@ describe('GetBillSplitParticipantService', () => {
 
   const expectedDetail = {
     participantId: 'participant-1',
+    splitMode: BillSplitMode.BY_AMOUNT,
+    items: [],
     displayName: 'Ana',
     allocatedAmount: '11800',
     paidAmount: '0',
@@ -97,6 +102,7 @@ describe('GetBillSplitParticipantService', () => {
     findUniqueMock.mockResolvedValue({
       ...participant,
       billSplit: {
+        ...participant.billSplit,
         bill: {
           ...participant.billSplit.bill,
           remainingAmount: new Prisma.Decimal(4000),
@@ -113,6 +119,7 @@ describe('GetBillSplitParticipantService', () => {
     findUniqueMock.mockResolvedValue({
       ...participant,
       billSplit: {
+        ...participant.billSplit,
         bill: {
           ...participant.billSplit.bill,
           totalAmount: new Prisma.Decimal(1000),
@@ -152,6 +159,7 @@ describe('GetBillSplitParticipantService', () => {
       status: BillSplitParticipantStatus.CANCELLED,
       paidAmount: new Prisma.Decimal(11800),
       billSplit: {
+        ...participant.billSplit,
         bill: {
           ...participant.billSplit.bill,
           remainingAmount: new Prisma.Decimal(0),
@@ -243,6 +251,47 @@ describe('GetBillSplitParticipantService', () => {
       ],
       select: { provider: true, publicKey: true, environment: true },
     });
+  });
+
+  it('lists the reserved products of a BY_ITEM participant', async () => {
+    findUniqueMock.mockResolvedValue({
+      ...participantWith([]),
+      items: [
+        {
+          quantity: 2,
+          amount: new Prisma.Decimal(18000),
+          billItem: { description: 'Pisco Sour' },
+        },
+      ],
+      billSplit: {
+        ...participant.billSplit,
+        splitMode: BillSplitMode.BY_ITEM,
+      },
+    });
+
+    const result = await service.execute('participant-token-1');
+
+    expect(result.splitMode).toBe(BillSplitMode.BY_ITEM);
+    expect(result.items).toEqual([
+      { description: 'Pisco Sour', quantity: 2, amount: '18000' },
+    ]);
+  });
+
+  it('loads the reserved products with the same query using a join', async () => {
+    findUniqueMock.mockResolvedValue(participantWith([]));
+
+    await service.execute('participant-token-1');
+
+    expect(findUniqueMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relationLoadStrategy: 'join',
+        select: expect.objectContaining({
+          items: expect.objectContaining({
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          }),
+        }),
+      }),
+    );
   });
 
   it('returns an embedded option for a connected Mercado Pago account', async () => {

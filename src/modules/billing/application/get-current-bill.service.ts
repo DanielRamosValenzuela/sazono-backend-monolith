@@ -8,6 +8,10 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { BillResponseDto } from '../presentation/http/dto/billing.dto';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import {
+  ACTIVE_SPLIT_SUMMARY_RELATION,
+  mapBillSplitSummary,
+} from '../../payments/application/diner-bill-split-mapper';
 import { allocateBillNumber } from './allocate-bill-number';
 
 @Injectable()
@@ -26,8 +30,9 @@ export class GetCurrentBillService {
         id: tableSessionId,
       },
       include: {
-        bill: true,
+        bill: { include: { billSplits: ACTIVE_SPLIT_SUMMARY_RELATION } },
       },
+      relationLoadStrategy: 'join',
     });
 
     if (!tableSession) {
@@ -82,6 +87,9 @@ export class GetCurrentBillService {
       openedAt: bill.openedAt.toISOString(),
       closedAt: bill.closedAt?.toISOString() ?? null,
       closeReason: bill.closeReason,
+      activeSplit: tableSession.bill
+        ? mapBillSplitSummary(tableSession.bill)
+        : null,
     };
   }
 }
