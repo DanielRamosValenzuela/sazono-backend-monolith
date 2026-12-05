@@ -212,7 +212,7 @@ Esto mantiene la decision original del negocio:
 
 ## PIN de aprobación
 
-- `POST /auth/pin/set` (5 por minuto): el PIN debe tener 4 a 6 dígitos y no ser trivial (todos iguales o secuencia ascendente o descendente como `1234`, `4321`, `0000`): 400 `WEAK_PIN`. Un staff desactivado recibe 401 `ACCOUNT_DISABLED` y no se escribe nada
+- `POST /auth/pin/set` (5 por minuto): el PIN debe tener 4 a 6 dígitos (las apps crean PIN de exactamente 4: el teclado de la app envía al cuarto dígito y no puede escribir uno de 5 o 6, que solo serviría como PIN de aprobación o por la API) y no ser trivial (todos iguales o secuencia ascendente o descendente como `1234`, `4321`, `0000`): 400 `WEAK_PIN`. Un staff desactivado recibe 401 `ACCOUNT_DISABLED` y no se escribe nada
 - crear el primer PIN no pide contraseña. Reemplazar un PIN existente exige `currentPassword` (400 `CURRENT_PASSWORD_REQUIRED` si falta, 400 `CURRENT_PASSWORD_INVALID` si no coincide; cuenta para el bloqueo de login), salvo dentro de los 10 minutos siguientes a un login con contraseña (el token lleva `pwdAt`; `/auth/refresh` y el login con PIN no lo propagan)
 - cada alta o cambio escribe en la auditoría `PIN_SET` o `PIN_CHANGED` (sin el PIN) y reinicia los contadores de bloqueo del login con PIN y de aprobaciones
 - el perfil de `/auth/me`, del login y cada fila de `GET /staff` incluyen `hasPin` para que la UI muestre quién puede aprobar
