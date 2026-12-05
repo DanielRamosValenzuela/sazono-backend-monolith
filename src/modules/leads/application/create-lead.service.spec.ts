@@ -1,10 +1,13 @@
+import { Logger } from '@nestjs/common';
 import { LeadIntent, LeadStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { CreateLeadService } from './create-lead.service';
+import type { LeadNotificationService } from './lead-notification.service';
 
 describe('CreateLeadService', () => {
   const leadCreateMock = jest.fn();
   const leadFindFirstMock = jest.fn();
+  const notifyMock = jest.fn();
   const prisma = {
     lead: {
       create: leadCreateMock,
@@ -17,7 +20,10 @@ describe('CreateLeadService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     leadFindFirstMock.mockResolvedValue(null);
-    service = new CreateLeadService(prisma);
+    notifyMock.mockResolvedValue(undefined);
+    service = new CreateLeadService(prisma, {
+      notify: notifyMock,
+    } as unknown as LeadNotificationService);
   });
 
   it('normalizes email and trims optional fields before persisting', async () => {
@@ -234,5 +240,71 @@ describe('CreateLeadService', () => {
     expect(leadCreateMock).not.toHaveBeenCalled();
     expect(result.leadId).toBe('lead-old');
     expect(result.message).toBe('otra vez');
+  });
+
+  describe('notification', () => {
+    const created = {
+      id: 'lead-9',
+      name: 'Ana Diaz',
+      email: 'ana@resto.cl',
+      phone: '+56911112222',
+      businessName: 'Mi Restaurante',
+      intent: LeadIntent.DEMO_REQUEST,
+      message: 'Quiero una demo',
+      status: LeadStatus.NEW,
+      createdAt: new Date('2026-07-13T12:00:00.000Z'),
+    };
+    const input = {
+      name: 'Ana Diaz',
+      email: 'ana@resto.cl',
+      intent: LeadIntent.DEMO_REQUEST,
+    };
+
+    it('notifies once with the created lead', async () => {
+      leadCreateMock.mockResolvedValue(created);
+
+      await service.execute(input);
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock).toHaveBeenCalledWith(created);
+    });
+
+    it('does not notify for honeypot, coalesced or 24 hour duplicate submissions', async () => {
+      await service.execute({ ...input, website: 'http://spam.test' });
+      expect(notifyMock).not.toHaveBeenCalled();
+
+      leadFindFirstMock.mockResolvedValue({ id: 'lead-old' });
+      await service.execute({ ...input, email: 'otro@resto.cl' });
+      expect(notifyMock).not.toHaveBeenCalled();
+
+      leadFindFirstMock.mockResolvedValue(null);
+      leadCreateMock.mockResolvedValue(created);
+      await Promise.all([
+        service.execute({ ...input, email: 'nuevo@resto.cl' }),
+        service.execute({ ...input, email: 'nuevo@resto.cl' }),
+      ]);
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('still resolves with the lead when the notification fails', async () => {
+      leadCreateMock.mockResolvedValue(created);
+      notifyMock.mockRejectedValue(new Error('mail down ana@resto.cl'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+      await expect(service.execute(input)).resolves.toMatchObject({
+        leadId: 'lead-9',
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(warn).toHaveBeenCalledWith(
+        'No se pudo preparar el aviso del lead.',
+      );
+      expect(
+        JSON.stringify([...warn.mock.calls, ...log.mock.calls]),
+      ).not.toMatch(/ana@resto\.cl|Ana Diaz|\+569/);
+      warn.mockRestore();
+      log.mockRestore();
+    });
   });
 });
