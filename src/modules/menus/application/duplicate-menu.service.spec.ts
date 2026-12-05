@@ -73,6 +73,7 @@ describe('DuplicateMenuService', () => {
         sortOrder: 0,
         status: MenuCategoryStatus.ACTIVE,
         parentId: null,
+        availability: null,
         items: [],
       },
       {
@@ -82,6 +83,7 @@ describe('DuplicateMenuService', () => {
         sortOrder: 1,
         status: MenuCategoryStatus.HIDDEN,
         parentId: 'cat-root',
+        availability: { days: [1, 2], from: '07:00', until: '12:00' },
         items: [
           {
             id: 'item-1',
@@ -205,7 +207,9 @@ describe('DuplicateMenuService', () => {
       name: 'Cocteles',
       sortOrder: 1,
       status: MenuCategoryStatus.HIDDEN,
+      availability: { days: [1, 2], from: '07:00', until: '12:00' },
     });
+    expect(root).not.toHaveProperty('availability');
 
     const items = (itemCreateManyMock.mock.calls[0] as [CreateManyArgs])[0]
       .data;

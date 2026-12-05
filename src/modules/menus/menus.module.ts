@@ -30,6 +30,7 @@ import { ReorderMenuCategoriesService } from './application/reorder-menu-categor
 import { ReorderMenuItemsService } from './application/reorder-menu-items.service';
 import { SetMenuItemModifierGroupsService } from './application/set-menu-item-modifier-groups.service';
 import { UpdateMenuService } from './application/update-menu.service';
+import { SetMenuCategoryAvailabilityService } from './application/set-menu-category-availability.service';
 import { UpdateMenuCategoryService } from './application/update-menu-category.service';
 import { UpdateMenuItemAvailabilityService } from './application/update-menu-item-availability.service';
 import { UpdateMenuItemService } from './application/update-menu-item.service';
@@ -59,6 +60,7 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     CreateMenuCategoryService,
     CreateMenuItemService,
     UpdateMenuCategoryService,
+    SetMenuCategoryAvailabilityService,
     UpdateMenuItemService,
     UpdateMenuItemAvailabilityService,
     CreateModifierGroupService,

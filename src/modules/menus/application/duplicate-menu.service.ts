@@ -115,6 +115,9 @@ export class DuplicateMenuService {
               parentId: category.parentId
                 ? (categoryIds.get(category.parentId) ?? null)
                 : null,
+              ...(category.availability === null
+                ? {}
+                : { availability: category.availability }),
             })),
           });
         }
