@@ -137,7 +137,7 @@ export const ISSUE_MESSAGES: Record<ImportIssueCode, string> = {
     'Hay otro producto con el mismo nombre en esta categoría.',
   ITEM_PRICE_ZERO: 'El producto tiene precio 0.',
   DEFAULT_LANGUAGE_FALLBACK:
-    'El idioma de la carta no es es ni en: se usa español.',
+    'El idioma de la carta no es «es» ni «en»: se usa español.',
   CSV_COLUMN_IGNORED: 'No se usan estas columnas: {columns}.',
 };
 

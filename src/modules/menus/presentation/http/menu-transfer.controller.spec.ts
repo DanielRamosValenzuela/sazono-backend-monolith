@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import {
   GUARDS_METADATA,
+  HEADERS_METADATA,
   HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
@@ -94,6 +95,12 @@ describe('MenuTransferController', () => {
     expect(status('importMenu')).toBeUndefined();
     expect(status('copyToBranch')).toBeUndefined();
     expect(status('exportMenu')).toBeUndefined();
+  });
+
+  it('forbids caching the exported file', () => {
+    expect(
+      Reflect.getMetadata(HEADERS_METADATA, route('exportMenu').handler),
+    ).toEqual([{ name: 'Cache-Control', value: 'private, no-store' }]);
   });
 
   it.each([

@@ -111,10 +111,11 @@ export class CopyMenuToBranchService {
       },
       audit: {
         action: 'MENU_COPIED_TO_BRANCH',
-        extraAfter: {
+        before: {
           sourceMenuId: menu.id,
           sourceBranchId: menu.branchId,
-          sourceVersion: menu.version,
+          sourceName: menu.name,
+          sourceStatus: menu.status,
         },
       },
     };

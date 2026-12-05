@@ -183,9 +183,11 @@ describe('CopyMenuToBranchService', () => {
       expect.objectContaining({
         branchId: TARGET,
         action: 'MENU_COPIED_TO_BRANCH',
-        after: expect.objectContaining({
+        before: expect.objectContaining({
           sourceMenuId: 'menu-1',
           sourceBranchId: 'branch-1',
+          sourceName: expect.any(String),
+          sourceStatus: expect.any(String),
         }),
       }),
     );

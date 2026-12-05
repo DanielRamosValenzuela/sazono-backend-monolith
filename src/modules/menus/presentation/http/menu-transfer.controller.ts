@@ -58,7 +58,7 @@ export class MenuTransferController {
   @Throttle(PREVIEW_THROTTLE)
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
-  @Header('Cache-Control', 'no-store')
+  @Header('Cache-Control', 'private, no-store')
   @ApiProduces('application/json', 'text/csv')
   @ApiOperation({
     summary:
