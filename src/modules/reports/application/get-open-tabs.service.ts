@@ -12,13 +12,18 @@ import type { CsvCell } from './report-csv';
 import { money, rowsCsv } from './insights-shared';
 import {
   CLOSE_REASON_LABELS,
-  NO_LABEL,
   OPEN_TAB_KIND_FILE_SLUGS,
   TAB_STATUS_LABELS,
-  YES_LABEL,
   labelOf,
 } from './report-labels';
 import { parseReportFilters } from './report-filters';
+import {
+  EN_CLOSE_REASON_LABELS,
+  EN_CSV_HEADERS,
+  EN_TAB_STATUS_LABELS,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
 import {
   ReportScopeService,
   type ReportScopeQuery,
@@ -32,7 +37,7 @@ export const OPEN_TABS_TRUNCATED_ROW =
 
 export type OpenTabsQuery = Pick<
   ReportScopeQuery,
-  'from' | 'to' | 'waiterId' | 'tableId' | 'zoneId'
+  'from' | 'to' | 'waiterId' | 'tableId' | 'zoneId' | 'locale'
 > & { kind?: OpenTabKind };
 
 export type OpenTabRow = {
@@ -153,6 +158,10 @@ export class GetOpenTabsService {
   ): Promise<CsvDownload> {
     const response = await this.load(authUser, branchId, query, true);
     const { rows } = response;
+    const locale = normalizeReportLocale(query.locale);
+    const english = locale === 'en';
+    const literals = reportLiterals(locale);
+    const headers = english ? EN_CSV_HEADERS.openTabs : OPEN_TABS_CSV_HEADERS;
     const lines: CsvCell[][] = rows.map((row) => [
       row.orderNumber,
       row.table,
@@ -160,7 +169,10 @@ export class GetOpenTabsService {
       row.waiter,
       row.customerLabel,
       row.guests,
-      labelOf(TAB_STATUS_LABELS, row.billStatus ?? row.sessionStatus),
+      labelOf(
+        english ? EN_TAB_STATUS_LABELS : TAB_STATUS_LABELS,
+        row.billStatus ?? row.sessionStatus,
+      ),
       formatZonedDateTime(new Date(row.openedAt), response.timeZone),
       row.endedAt
         ? formatZonedDateTime(new Date(row.endedAt), response.timeZone)
@@ -169,22 +181,22 @@ export class GetOpenTabsService {
       Number(row.total),
       Number(row.paid),
       Number(row.pending),
-      row.alert ? YES_LABEL : NO_LABEL,
-      labelOf(CLOSE_REASON_LABELS, row.closeReason),
+      row.alert ? literals.yes : literals.no,
+      labelOf(
+        english ? EN_CLOSE_REASON_LABELS : CLOSE_REASON_LABELS,
+        row.closeReason,
+      ),
       row.cancelledOrders,
       row.cancelledAmount === null ? null : Number(row.cancelledAmount),
     ]);
 
     if (response.truncated) {
-      lines.push([
-        OPEN_TABS_TRUNCATED_ROW,
-        ...OPEN_TABS_CSV_HEADERS.slice(1).map(() => null),
-      ]);
+      lines.push([literals.truncated, ...headers.slice(1).map(() => null)]);
     }
 
     return rowsCsv(
       `cuentas-${OPEN_TAB_KIND_FILE_SLUGS[response.kind] ?? response.kind}_${branchId}.csv`,
-      OPEN_TABS_CSV_HEADERS,
+      headers,
       lines,
     );
   }

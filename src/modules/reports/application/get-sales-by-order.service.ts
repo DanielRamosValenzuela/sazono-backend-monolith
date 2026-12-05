@@ -16,6 +16,17 @@ import {
 } from '../infrastructure/reports.prisma.repository';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  EN_BILL_PAYMENT_STATUS_LABELS,
+  EN_CSV_HEADERS,
+  EN_METHOD_LABELS,
+  EN_RECEIPT_LABELS,
+  localizeCaja,
+  normalizeReportLocale,
+  reportLiterals,
+  translateExact,
+  type ReportLocale,
+} from './report-text-en';
+import {
   decodeCursor,
   encodeCursor,
   type CursorValueKind,
@@ -151,7 +162,7 @@ const ZERO = new Prisma.Decimal(0);
 const money = (value: Prisma.Decimal.Value): string =>
   new Prisma.Decimal(value).toFixed(0);
 
-const RECEIPT_LABELS: Record<string, string> = {
+export const RECEIPT_LABELS: Record<string, string> = {
   BOLETA_AFECTA: 'Boleta afecta',
   BOLETA_EXENTA: 'Boleta exenta',
 };
@@ -412,23 +423,36 @@ export const SALES_BY_ORDER_CSV_HEADERS = [
   ...METHOD_KEYS.map((method) => METHOD_LABELS[method]),
 ];
 
-function salesRowToCsv(row: SalesByOrderRow, timeZone: string): CsvCell[] {
+export function salesByOrderCsvHeaders(locale: ReportLocale): string[] {
+  return locale === 'en'
+    ? [
+        ...EN_CSV_HEADERS.salesByOrder,
+        ...METHOD_KEYS.map((method) => EN_METHOD_LABELS[method]),
+      ]
+    : SALES_BY_ORDER_CSV_HEADERS;
+}
+
+function salesRowToCsv(
+  row: SalesByOrderRow,
+  timeZone: string,
+  locale: ReportLocale,
+): CsvCell[] {
   return [
     formatZonedDateTime(new Date(row.closedAt), timeZone),
     row.orderNumber,
-    row.caja,
+    localizeCaja(locale, row.caja),
     row.table,
     row.zone,
     row.waiter,
     row.cashier,
     row.guests,
-    row.paymentStatus,
+    translateExact(locale, EN_BILL_PAYMENT_STATUS_LABELS, row.paymentStatus),
     Number(row.total),
     Number(row.discounts),
     Number(row.payable),
     Number(row.tip),
     row.paymentsCount,
-    row.receipt,
+    translateExact(locale, EN_RECEIPT_LABELS, row.receipt),
     row.receiptNumber,
     Number(row.refunded),
     Number(row.tipRefunded),
@@ -441,10 +465,10 @@ function salesRowToCsv(row: SalesByOrderRow, timeZone: string): CsvCell[] {
   ];
 }
 
-const OTHER_PERIOD_LABEL = 'REEMBOLSOS DE OTROS PERIODOS';
-const DISCOUNT_ONLY_LABEL = 'CUENTAS CERRADAS 100% CON DESCUENTO SIN COBRO';
-
-function salesDiscountOnlyToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
+function salesDiscountOnlyToCsv(
+  totals: SalesByOrderTotals,
+  locale: ReportLocale,
+): CsvCell[] | null {
   const { discountOnly } = totals;
 
   if (discountOnly.bills === 0 && Number(discountOnly.amount) === 0) {
@@ -452,7 +476,7 @@ function salesDiscountOnlyToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   }
 
   return [
-    DISCOUNT_ONLY_LABEL,
+    reportLiterals(locale).discountOnly,
     discountOnly.bills,
     '',
     '',
@@ -468,7 +492,10 @@ function salesDiscountOnlyToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   ];
 }
 
-function salesOtherPeriodToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
+function salesOtherPeriodToCsv(
+  totals: SalesByOrderTotals,
+  locale: ReportLocale,
+): CsvCell[] | null {
   const other = totals.otherPeriod;
 
   if (
@@ -479,7 +506,7 @@ function salesOtherPeriodToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   }
 
   return [
-    OTHER_PERIOD_LABEL,
+    reportLiterals(locale).otherPeriod,
     '',
     '',
     '',
@@ -506,9 +533,12 @@ function salesOtherPeriodToCsv(totals: SalesByOrderTotals): CsvCell[] | null {
   ];
 }
 
-function salesTotalsToCsv(totals: SalesByOrderTotals): CsvCell[] {
+function salesTotalsToCsv(
+  totals: SalesByOrderTotals,
+  locale: ReportLocale,
+): CsvCell[] {
   return [
-    'TOTAL',
+    reportLiterals(locale).total,
     totals.bills,
     '',
     '',
@@ -587,6 +617,7 @@ export class GetSalesByOrderService {
     branchId: string,
     query: SalesByOrderQuery,
   ): Promise<CsvDownload> {
+    const locale = normalizeReportLocale(query.locale);
     const scope = await this.resolveScope(authUser, branchId, query, true);
     const filter = this.toFilter(scope, query);
     const [methodTotals, otherPeriod, discountOnly] = await Promise.all([
@@ -604,8 +635,8 @@ export class GetSalesByOrderService {
     return {
       filename: `cierre-ventas_${branchId}_${scope.from}_${scope.to}.csv`,
       stream: csvStream(
-        SALES_BY_ORDER_CSV_HEADERS,
-        this.csvLines(filter, scope.timeZone, totals),
+        salesByOrderCsvHeaders(locale),
+        this.csvLines(filter, scope.timeZone, totals, locale),
       ),
     };
   }
@@ -640,6 +671,7 @@ export class GetSalesByOrderService {
     filter: BillPageFilter,
     timeZone: string,
     totals: SalesByOrderTotals,
+    locale: ReportLocale,
   ): AsyncGenerator<CsvCell[]> {
     let cursor: KeysetCursor | null = null;
 
@@ -647,7 +679,7 @@ export class GetSalesByOrderService {
       const page = await this.loadPage(filter, cursor, CSV_BATCH_SIZE);
 
       for (const row of page.rows) {
-        yield salesRowToCsv(row, timeZone);
+        yield salesRowToCsv(row, timeZone, locale);
       }
 
       cursor = decodeCursor(
@@ -656,19 +688,19 @@ export class GetSalesByOrderService {
       );
     } while (cursor !== null);
 
-    const discountOnlyRow = salesDiscountOnlyToCsv(totals);
+    const discountOnlyRow = salesDiscountOnlyToCsv(totals, locale);
 
     if (discountOnlyRow) {
       yield discountOnlyRow;
     }
 
-    const otherPeriodRow = salesOtherPeriodToCsv(totals);
+    const otherPeriodRow = salesOtherPeriodToCsv(totals, locale);
 
     if (otherPeriodRow) {
       yield otherPeriodRow;
     }
 
-    yield salesTotalsToCsv(totals);
+    yield salesTotalsToCsv(totals, locale);
   }
 
   private toFilter(

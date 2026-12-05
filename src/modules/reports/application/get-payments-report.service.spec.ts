@@ -11,6 +11,7 @@ import {
   buildPaymentsReportTotals,
 } from './get-payments-report.service';
 import type { ReportScopeService } from './report-scope.service';
+import { EN_CSV_HEADERS } from './report-text-en';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
 
 const BOM = String.fromCharCode(0xfeff);
@@ -439,6 +440,33 @@ describe('GetPaymentsReportService', () => {
     expect(lines[0]).toBe(BOM + PAYMENTS_CSV_HEADERS.join(';'));
     expect(lines[1]).toBe(
       '15-07-2026 23:30;15-07-2026 23:30;Pago;7;Mesa 1;Efectivo;MANUAL;manual-1;Pagado;;;;10000;1000;11000;Caro Cajera;Caro Cajera;Cajero;0;0',
+    );
+  });
+
+  it('exports the same CSV in English with translated headers, type, method, status and source', async () => {
+    findPaymentsPageMock.mockResolvedValue([record()]);
+    const read = async (locale?: string) => {
+      const download = await service.executeCsv(authUser, 'branch-1', {
+        from: '2026-07-14',
+        to: '2026-07-15',
+        locale,
+      });
+      let text = '';
+
+      for await (const chunk of download.stream) {
+        text += String(chunk);
+      }
+
+      return text.split('\r\n').filter((line) => line.length > 0);
+    };
+
+    expect(await read('es')).toEqual(await read());
+
+    const en = await read('en');
+
+    expect(en[0]).toBe(BOM + EN_CSV_HEADERS.payments.join(';'));
+    expect(en[1]).toBe(
+      '15-07-2026 23:30;15-07-2026 23:30;Payment;7;Mesa 1;Cash;MANUAL;manual-1;Paid;;;;10000;1000;11000;Caro Cajera;Caro Cajera;Cashier;0;0',
     );
   });
 });

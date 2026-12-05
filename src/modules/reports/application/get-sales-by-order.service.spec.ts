@@ -12,6 +12,7 @@ import {
   SALES_BY_ORDER_CSV_HEADERS,
   buildSalesByOrderRow,
   buildSalesByOrderTotals,
+  salesByOrderCsvHeaders,
 } from './get-sales-by-order.service';
 import { decodeCursor } from './report-cursor';
 import type { ReportScopeService } from './report-scope.service';
@@ -743,5 +744,85 @@ describe('GetSalesByOrderService', () => {
       direction: 'asc',
     });
     expect(findBillPageMock.mock.calls[0][2]).toBe(2001);
+  });
+
+  describe('CSV locale', () => {
+    const download = async (locale?: string) => {
+      findBillPageMock.mockResolvedValueOnce([
+        page(
+          BILL_A,
+          '2026-07-16T03:30:00.000Z',
+          [
+            payment('p1', BILL_A, 11000, 1000, 'CASH', {
+              staff_name: null,
+              source: 'CASHIER',
+            }),
+          ],
+          {
+            waiter_name: 'Nota',
+            zone_name: 'Barra',
+            receipt_type: 'BOLETA_AFECTA',
+          },
+        ),
+      ]);
+      findDiscountOnlyTotalMock.mockResolvedValue({
+        bills: 2,
+        amount: new Prisma.Decimal(9000),
+      });
+
+      const result = await service.executeCsv(authUser, 'branch-1', {
+        from: '2026-07-14',
+        to: '2026-07-15',
+        locale,
+      });
+      let text = '';
+
+      for await (const chunk of result.stream) {
+        text += String(chunk);
+      }
+
+      return text.split('\r\n').filter((line) => line.length > 0);
+    };
+
+    it('is byte identical without locale and with locale es', async () => {
+      const none = await download();
+      const es = await download('es');
+
+      expect(es).toEqual(none);
+      expect(none[0]).toBe(BOM + SALES_BY_ORDER_CSV_HEADERS.join(';'));
+      expect(none[1].split(';')[2]).toBe('Sin asignar');
+      expect(none[1].split(';')[8]).toBe('Pagado');
+      expect(none[1].split(';')[14]).toBe('Boleta afecta');
+    });
+
+    it('writes English headers, sentinels and special rows with the same columns and numbers', async () => {
+      const es = await download('es');
+      const en = await download('en');
+
+      expect(en[0]).toBe(BOM + salesByOrderCsvHeaders('en').join(';'));
+      expect(
+        en[0].startsWith(
+          BOM + 'Closing date;Order;Register;Table;Zone;Waiter;',
+        ),
+      ).toBe(true);
+      expect(en[0]).toContain('Cash;Credit card;Debit card;Bank transfer');
+      expect(en).toHaveLength(es.length);
+
+      const esCells = es[1].split(';');
+      const enCells = en[1].split(';');
+
+      expect(enCells[2]).toBe('Unassigned');
+      expect(enCells[8]).toBe('Paid');
+      expect(enCells[14]).toBe('Taxable receipt');
+      expect(enCells[4]).toBe('Barra');
+      expect(enCells[5]).toBe('Nota');
+      expect(enCells.filter((_, index) => ![2, 8, 14].includes(index))).toEqual(
+        esCells.filter((_, index) => ![2, 8, 14].includes(index)),
+      );
+      expect(en[en.length - 2].split(';')[0]).toBe(
+        'BILLS CLOSED 100% DISCOUNTED WITHOUT PAYMENT',
+      );
+      expect(en[en.length - 1].startsWith('TOTAL;')).toBe(true);
+    });
   });
 });

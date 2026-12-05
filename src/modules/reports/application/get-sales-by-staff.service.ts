@@ -17,6 +17,12 @@ import {
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
 import {
+  EN_CSV_HEADERS,
+  localizeCaja,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
+import {
   CAJA_ONLINE_LABEL,
   CAJA_UNASSIGNED_LABEL,
   type ReportScope,
@@ -176,13 +182,14 @@ export class GetSalesByStaffService {
       true,
     );
     const { rows, totals } = buildSalesByStaff(records);
+    const locale = normalizeReportLocale(query.locale);
 
     return rowsCsv(
       `ventas-por-${role === 'waiter' ? 'mesero' : 'cajero'}_${branchId}_${scope.from}_${scope.to}.csv`,
-      SALES_BY_STAFF_CSV_HEADERS,
+      locale === 'en' ? EN_CSV_HEADERS.byStaff : SALES_BY_STAFF_CSV_HEADERS,
       [
         ...rows.map((row) => [
-          row.name,
+          localizeCaja(locale, row.name),
           row.bills,
           row.guests,
           Number(row.amount),
@@ -193,7 +200,7 @@ export class GetSalesByStaffService {
           Number(row.tipPerBill),
         ]),
         [
-          'TOTAL',
+          reportLiterals(locale).total,
           totals.bills,
           totals.guests,
           Number(totals.amount),

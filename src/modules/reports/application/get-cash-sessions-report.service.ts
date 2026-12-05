@@ -11,6 +11,11 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import {
+  EN_CSV_HEADERS,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
 
 export type CashSessionsResponse = {
   from: string;
@@ -129,15 +134,17 @@ export class GetCashSessionsReportService {
   ): Promise<CsvDownload> {
     const { scope, rows } = await this.load(authUser, branchId, query, true);
     const { totals } = buildCashSessionsReport(rows);
+    const locale = normalizeReportLocale(query.locale);
+    const literals = reportLiterals(locale);
 
     return rowsCsv(
       `sesiones_caja_${branchId}_${scope.from}_${scope.to}.csv`,
-      CASH_SESSIONS_CSV_HEADERS,
+      locale === 'en' ? EN_CSV_HEADERS.cashSessions : CASH_SESSIONS_CSV_HEADERS,
       [
         ...rows.map((row) => [
           row.registerLabel,
           row.name,
-          row.status === 'OPEN' ? 'ABIERTA' : 'CERRADA',
+          row.status === 'OPEN' ? literals.sessionOpen : literals.sessionClosed,
           row.openedAt,
           row.closedAt,
           Number(row.openingFloat),
@@ -146,11 +153,11 @@ export class GetCashSessionsReportService {
           Number(row.expectedCash),
           row.countedCash === null ? null : Number(row.countedCash),
           row.difference === null ? null : Number(row.difference),
-          row.forced ? 'SI' : 'NO',
+          row.forced ? literals.forcedYes : literals.forcedNo,
           row.closingNote,
         ]),
         [
-          'TOTAL',
+          literals.total,
           null,
           null,
           null,

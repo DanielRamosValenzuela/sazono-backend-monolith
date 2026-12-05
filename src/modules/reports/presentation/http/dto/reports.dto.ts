@@ -196,6 +196,16 @@ export class ReportRangeQueryDto extends ReportCommonFilterDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({
+    enum: ['es', 'en'],
+    default: 'es',
+    description:
+      'Idioma de los encabezados y etiquetas del CSV. Solo aplica con format=csv.',
+  })
+  @IsOptional()
+  @IsIn(['es', 'en'])
+  locale?: 'es' | 'en';
 }
 
 export class SalesByOrderQueryDto extends ReportRangeQueryDto {
@@ -351,6 +361,16 @@ export class SalesByHierarchyQueryDto extends ReportCommonFilterDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({
+    enum: ['es', 'en'],
+    default: 'es',
+    description:
+      'Idioma de los encabezados y etiquetas del CSV. Solo aplica con format=csv.',
+  })
+  @IsOptional()
+  @IsIn(['es', 'en'])
+  locale?: 'es' | 'en';
 }
 
 export class RefundsReportQueryDto extends ReportRangeQueryDto {

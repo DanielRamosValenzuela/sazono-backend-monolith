@@ -22,6 +22,12 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import {
+  EN_CSV_HEADERS,
+  EN_WEEKDAY_LABELS,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
 import { TIME_BUCKET_FILE_SLUGS } from './report-labels';
 import type { ReportScope } from './report-types';
 
@@ -301,13 +307,16 @@ export class GetSalesByTimeService {
     );
     const { rows } = await this.build(scope, bucket);
     const totals = sumTimeRows(rows);
+    const locale = normalizeReportLocale(query.locale);
 
     return rowsCsv(
       `ventas-por-${TIME_BUCKET_FILE_SLUGS[bucket] ?? bucket}_${branchId}_${scope.from}_${scope.to}.csv`,
-      SALES_BY_TIME_CSV_HEADERS,
+      locale === 'en' ? EN_CSV_HEADERS.byTime : SALES_BY_TIME_CSV_HEADERS,
       [
         ...rows.map((row) => [
-          row.label,
+          locale === 'en' && bucket === 'weekday'
+            ? (EN_WEEKDAY_LABELS[Number(row.key) - 1] ?? row.label)
+            : row.label,
           row.bills,
           row.guests,
           Number(row.amount),
@@ -317,7 +326,7 @@ export class GetSalesByTimeService {
           Number(row.tip),
         ]),
         [
-          'TOTAL',
+          reportLiterals(locale).total,
           totals.bills,
           totals.guests,
           Number(totals.amount),

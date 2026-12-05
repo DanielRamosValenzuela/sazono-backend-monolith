@@ -25,6 +25,13 @@ import {
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
 import { TIP_PAYOUT_STATUS_LABELS, labelOf } from './report-labels';
+import {
+  EN_CSV_HEADERS,
+  EN_TIP_PAYOUT_STATUS_LABELS,
+  localizeCaja,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
 import { CAJA_UNASSIGNED_LABEL } from './report-types';
 
 export const CARD_TIP_PAYOUT_BUSINESS_DAYS = 7;
@@ -363,13 +370,15 @@ export class GetTipsReportService {
       true,
     );
     const { byWaiter, totals } = response;
+    const locale = normalizeReportLocale(query.locale);
+    const english = locale === 'en';
 
     return rowsCsv(
       `propinas_${branchId}_${scope.from}_${scope.to}.csv`,
-      TIPS_CSV_HEADERS,
+      english ? EN_CSV_HEADERS.tips : TIPS_CSV_HEADERS,
       [
         ...byWaiter.map((row) => [
-          row.name,
+          localizeCaja(locale, row.name),
           row.bills,
           Number(row.sales),
           Number(row.tip),
@@ -384,10 +393,13 @@ export class GetTipsReportService {
           row.oldestCardTipDate,
           row.oldestCardTipDueDate,
           row.oldestCardTipAgeDays,
-          labelOf(TIP_PAYOUT_STATUS_LABELS, row.payoutStatus),
+          labelOf(
+            english ? EN_TIP_PAYOUT_STATUS_LABELS : TIP_PAYOUT_STATUS_LABELS,
+            row.payoutStatus,
+          ),
         ]),
         [
-          'TOTAL',
+          reportLiterals(locale).total,
           totals.bills,
           Number(totals.sales),
           Number(totals.tip),

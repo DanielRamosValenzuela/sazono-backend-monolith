@@ -12,6 +12,18 @@ import {
 import type { CsvDownload } from './get-sales-by-order.service';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  EN_CREDIT_NOTE_STATUS_LABELS,
+  EN_CSV_HEADERS,
+  EN_METHOD_LABELS,
+  EN_REFUND_METHOD_LABELS,
+  EN_REFUND_REASON_LABELS,
+  EN_REFUND_STATUS_LABELS,
+  EN_ROLE_LABELS,
+  normalizeReportLocale,
+  reportLiterals,
+  type ReportLocale,
+} from './report-text-en';
+import {
   CREDIT_NOTE_STATUS_LABELS,
   REFUND_STATUS_LABELS,
   ROLE_LABELS,
@@ -336,35 +348,55 @@ function refundMoment(row: RefundsReportRow, timeZone: string): string | null {
   return moment ? formatZonedDateTime(new Date(moment), timeZone) : null;
 }
 
-function refundRowToCsv(row: RefundsReportRow, timeZone: string): CsvCell[] {
+function refundRowToCsv(
+  row: RefundsReportRow,
+  timeZone: string,
+  locale: ReportLocale,
+): CsvCell[] {
+  const english = locale === 'en';
+  const reasonLabels: Record<string, string> = english
+    ? EN_REFUND_REASON_LABELS
+    : REFUND_REASON_LABELS;
+  const methodLabels: Record<string, string> = english
+    ? EN_REFUND_METHOD_LABELS
+    : REFUND_METHOD_LABELS;
+
   return [
     refundMoment(row, timeZone),
     row.orderNumber,
     row.table,
-    METHOD_LABELS[row.paymentMethod],
+    (english ? EN_METHOD_LABELS : METHOD_LABELS)[row.paymentMethod],
     row.provider,
     Number(row.amount),
     Number(row.consumption),
     Number(row.tip),
     Number(row.net),
     Number(row.vat),
-    REFUND_REASON_LABELS[row.reasonCode as RefundReasonCode] ?? row.reasonCode,
+    reasonLabels[row.reasonCode] ?? row.reasonCode,
     row.reasonText,
     row.requestedBy,
-    labelOf(ROLE_LABELS, row.requestedByRole),
+    labelOf(english ? EN_ROLE_LABELS : ROLE_LABELS, row.requestedByRole),
     row.approvedBy,
     row.cashier,
-    REFUND_METHOD_LABELS[row.refundMethod as RefundMethodKey] ??
-      row.refundMethod,
-    labelOf(REFUND_STATUS_LABELS, row.status),
-    labelOf(CREDIT_NOTE_STATUS_LABELS, row.creditNoteStatus),
+    methodLabels[row.refundMethod] ?? row.refundMethod,
+    labelOf(
+      english ? EN_REFUND_STATUS_LABELS : REFUND_STATUS_LABELS,
+      row.status,
+    ),
+    labelOf(
+      english ? EN_CREDIT_NOTE_STATUS_LABELS : CREDIT_NOTE_STATUS_LABELS,
+      row.creditNoteStatus,
+    ),
     row.creditNoteFolio,
   ];
 }
 
-function refundTotalsToCsv(totals: RefundsReportTotals): CsvCell[] {
+function refundTotalsToCsv(
+  totals: RefundsReportTotals,
+  locale: ReportLocale,
+): CsvCell[] {
   return [
-    'TOTAL',
+    reportLiterals(locale).total,
     totals.count,
     '',
     '',
@@ -434,6 +466,7 @@ export class GetRefundsReportService {
     branchId: string,
     query: RefundsReportQuery,
   ): Promise<CsvDownload> {
+    const locale = normalizeReportLocale(query.locale);
     const scope = await this.scopeService.resolve(authUser, branchId, query, {
       forCsv: true,
     });
@@ -443,11 +476,12 @@ export class GetRefundsReportService {
     return {
       filename: `reembolsos_${branchId}_${scope.from}_${scope.to}.csv`,
       stream: csvStream(
-        REFUNDS_CSV_HEADERS,
+        locale === 'en' ? EN_CSV_HEADERS.refunds : REFUNDS_CSV_HEADERS,
         this.csvLines(
           filter,
           scope.timeZone,
           buildRefundsReportTotals(totalRecords),
+          locale,
         ),
       ),
     };
@@ -457,6 +491,7 @@ export class GetRefundsReportService {
     filter: RefundsPageFilter,
     timeZone: string,
     totals: RefundsReportTotals,
+    locale: ReportLocale,
   ): AsyncGenerator<CsvCell[]> {
     let cursor: KeysetCursor | null = null;
 
@@ -464,7 +499,7 @@ export class GetRefundsReportService {
       const page = await this.loadPage(filter, cursor, CSV_BATCH_SIZE);
 
       for (const row of page.rows) {
-        yield refundRowToCsv(row, timeZone);
+        yield refundRowToCsv(row, timeZone, locale);
       }
 
       cursor = decodeCursor(
@@ -473,7 +508,7 @@ export class GetRefundsReportService {
       );
     } while (cursor !== null);
 
-    yield refundTotalsToCsv(totals);
+    yield refundTotalsToCsv(totals, locale);
   }
 
   private toFilter(
