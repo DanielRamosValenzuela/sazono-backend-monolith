@@ -5,10 +5,16 @@ import { JwtService } from '@nestjs/jwt';
 type TrackedRequest = {
   ip?: string;
   headers?: Record<string, string | string[] | undefined>;
+  method?: string;
+  originalUrl?: string;
+  url?: string;
+  body?: unknown;
 };
 
 const DEVICE_AUTHORIZATION = /^Device\s+(\S{20,200})$/;
 const BEARER_AUTHORIZATION = /^Bearer\s+(\S{20,4096})$/i;
+const REFRESH_TRACKED_ROUTE = /\/auth\/(?:refresh|logout)\/?$/;
+const MAX_REFRESH_TOKEN_LENGTH = 4096;
 const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
 const IPV6_GROUPS = 8;
 const IPV6_PREFIX_GROUPS = 4;
@@ -82,11 +88,61 @@ function verifiedProfileId(
   }
 }
 
-export function createThrottleTracker(accessTokenSecret: string) {
+function verifiedRefreshProfileId(
+  jwtService: JwtService,
+  req: TrackedRequest,
+): string | undefined {
+  if (req.method?.toUpperCase() !== 'POST') {
+    return undefined;
+  }
+
+  const path = (req.originalUrl ?? req.url ?? '').split('?')[0];
+
+  if (!REFRESH_TRACKED_ROUTE.test(path)) {
+    return undefined;
+  }
+
+  const token =
+    req.body && typeof req.body === 'object'
+      ? (req.body as { refreshToken?: unknown }).refreshToken
+      : undefined;
+
+  if (
+    typeof token !== 'string' ||
+    token.length === 0 ||
+    token.length > MAX_REFRESH_TOKEN_LENGTH
+  ) {
+    return undefined;
+  }
+
+  try {
+    const payload = jwtService.verify<{ profileId?: unknown; type?: unknown }>(
+      token,
+    );
+
+    return typeof payload.profileId === 'string' && payload.type === 'refresh'
+      ? payload.profileId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createThrottleTracker(
+  accessTokenSecret: string,
+  refreshTokenSecret?: string,
+) {
   const jwtService = new JwtService({ secret: accessTokenSecret });
+  const refreshJwtService = refreshTokenSecret
+    ? new JwtService({ secret: refreshTokenSecret })
+    : undefined;
 
   return (req: TrackedRequest): string => {
-    const profileId = verifiedProfileId(jwtService, req.headers?.authorization);
+    const profileId =
+      verifiedProfileId(jwtService, req.headers?.authorization) ??
+      (refreshJwtService
+        ? verifiedRefreshProfileId(refreshJwtService, req)
+        : undefined);
 
     return profileId ? `user:${profileId}` : throttleTracker(req);
   };
