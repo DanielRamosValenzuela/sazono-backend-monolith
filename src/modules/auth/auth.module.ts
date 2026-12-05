@@ -7,6 +7,7 @@ import { AuditModule } from '../../common/audit/audit.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { LoginAttemptsService } from './application/login-attempts.service';
+import { RefreshSessionService } from './application/refresh-session.service';
 import { AUTH_PROVIDER } from './application/ports/auth-provider.port';
 import { SupabaseAuthProvider } from './infrastructure/providers/supabase-auth.provider';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -38,6 +39,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   providers: [
     AuthService,
     LoginAttemptsService,
+    RefreshSessionService,
     JwtStrategy,
     SupabaseAuthProvider,
     {
@@ -45,6 +47,11 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       useExisting: SupabaseAuthProvider,
     },
   ],
-  exports: [AuthService, LoginAttemptsService, AUTH_PROVIDER],
+  exports: [
+    AuthService,
+    LoginAttemptsService,
+    RefreshSessionService,
+    AUTH_PROVIDER,
+  ],
 })
 export class AuthModule {}
