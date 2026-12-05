@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsUrl,
+  Matches,
   Max,
   MaxLength,
   IsString,
@@ -50,6 +51,9 @@ function toNumber(value: unknown, fallback: number): number {
 
   return fallback;
 }
+
+const JWT_DURATION_PATTERN =
+  /^\d+\s*(ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks|y|yr|yrs|year|years)?$/i;
 
 class EnvironmentVariables {
   @IsOptional()
@@ -108,12 +112,14 @@ class EnvironmentVariables {
   JWT_ACCESS_TOKEN_SECRET = 'change-me';
 
   @IsString()
+  @Matches(JWT_DURATION_PATTERN)
   JWT_ACCESS_TOKEN_EXPIRES_IN = '15m';
 
   @IsString()
   JWT_REFRESH_TOKEN_SECRET = 'change-me-refresh';
 
   @IsString()
+  @Matches(JWT_DURATION_PATTERN)
   JWT_REFRESH_TOKEN_EXPIRES_IN = '30d';
 
   @IsString()
@@ -232,6 +238,7 @@ class EnvironmentVariables {
   @Transform(({ value }) => toNumber(value, 0))
   @IsInt()
   @Min(0)
+  @Max(10000)
   PAYMENTS_APPLICATION_FEE_BPS = 0;
 
   @Transform(({ value }) => toBoolean(value, true))
@@ -581,6 +588,7 @@ class EnvironmentVariables {
   @Transform(({ value }) => toNumber(value, 10000))
   @IsInt()
   @Min(1000)
+  @Max(60000)
   MAIL_TIMEOUT_MS = 10000;
 
   @Transform(({ value }) => toBoolean(value, true))
@@ -590,6 +598,7 @@ class EnvironmentVariables {
   @Transform(({ value }) => toNumber(value, 10000))
   @IsInt()
   @Min(2000)
+  @Max(3600000)
   MAIL_WORKER_INTERVAL_MS = 10000;
 
   @Transform(({ value }) => toNumber(value, 10))
@@ -607,6 +616,7 @@ class EnvironmentVariables {
   @Transform(({ value }) => toNumber(value, 30))
   @IsInt()
   @Min(1)
+  @Max(3600)
   MAIL_RETRY_BASE_SECONDS = 30;
 }
 

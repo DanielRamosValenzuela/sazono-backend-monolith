@@ -126,7 +126,7 @@ describe('assignedStaffName in floor payloads', () => {
   it('adds the attendant name to the table summary', async () => {
     const result = await listService(true).execute(authUser, {
       branchId: 'b1',
-    } as never);
+    });
 
     expect(result[0].currentSession?.assignedStaffName).toBe('Rosa D.');
   });
@@ -134,7 +134,7 @@ describe('assignedStaffName in floor payloads', () => {
   it('returns null and does not query staff when assignment is off', async () => {
     const result = await listService(false).execute(authUser, {
       branchId: 'b1',
-    } as never);
+    });
 
     expect(result[0].currentSession?.assignedStaffUserId).toBeNull();
     expect(result[0].currentSession?.assignedStaffName).toBeNull();
