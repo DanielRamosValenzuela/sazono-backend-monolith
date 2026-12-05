@@ -142,3 +142,7 @@ Con dos instancias activas cada una llevaría sus propios contadores y cachés (
 ## Cobertura de tests
 
 `npm run test:cov` usa el proveedor `v8` (`coverageProvider` en `package.json`) porque el override de `glob@14` rompe `babel-plugin-istanbul`.
+
+## Regla sin comentarios
+
+El proyecto no lleva comentarios en el código. `npm run lint` ejecuta `project/no-project-comments` sobre `src`, `apps`, `libs`, `test`, `tools`, `scripts/**/*.{js,mjs,cjs}`, `prisma.config.ts`, `eslint.config.mjs` y los demás `*.config.*` de la raíz, y `no-inline-comments` sobre TypeScript. Quedan fuera los archivos generados por herramientas y la migración baseline de Prisma (cambiar su contenido cambia su checksum en `_prisma_migrations`). Los `#` de `.env.example` documentan variables y se mantienen.
