@@ -267,6 +267,7 @@ describe('UpdateBranchService', () => {
         requireOpenCashSession: false,
         businessDayStartHour: 4,
         timeZone: 'America/Lima',
+        openingHours: null,
       },
     });
     expect(branchFindUniqueOrThrowMock).toHaveBeenCalledWith({
@@ -967,6 +968,276 @@ describe('UpdateBranchService', () => {
         service.execute(authUser, 'branch-1', { name: 'Otra' }),
       ).rejects.toThrow('audit down');
       expect(invalidateFloorSettingsMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('opening hours', () => {
+    const window = (day: number, open: string, close: string) => ({
+      day,
+      open,
+      close,
+    });
+    const weekday = [window(1, '08:00', '20:00'), window(2, '08:00', '20:00')];
+
+    const stubOpeningHours = (
+      stored: unknown,
+      hasSettingsRow = true,
+      saved: unknown = stored,
+    ) => {
+      const upsert = jest.fn().mockResolvedValue({ openingHours: saved });
+      const findUnique = jest
+        .fn()
+        .mockResolvedValue(hasSettingsRow ? { openingHours: stored } : null);
+
+      transactionMock.mockImplementation((callback) =>
+        callback({
+          branch: {
+            update: jest.fn(),
+            findUniqueOrThrow: jest.fn().mockResolvedValue({
+              id: 'branch-1',
+              restaurantId: 'restaurant-1',
+              name: 'Providencia',
+              address: null,
+              status: BranchStatus.ACTIVE,
+              settings: { openingHours: saved },
+            }),
+          },
+          branchSettings: { upsert, findUnique },
+        }),
+      );
+
+      return { upsert, findUnique };
+    };
+
+    beforeEach(() => {
+      getStaffContextMock.mockResolvedValue(adminContext);
+      branchFindFirstMock.mockResolvedValue(existingBranch());
+    });
+
+    it('stores the normalized sorted list, audits the change and returns it', async () => {
+      const saved = [
+        window(1, '08:00', '20:00'),
+        window(1, '21:00', '02:00'),
+        window(3, '09:00', '18:00'),
+      ];
+      const { upsert, findUnique } = stubOpeningHours(null, true, saved);
+
+      const result = await service.execute(authUser, 'branch-1', {
+        settings: {
+          openingHours: [
+            window(3, '09:00', '18:00'),
+            window(1, '21:00', '02:00'),
+            window(1, '08:00', '20:00'),
+          ],
+        },
+      });
+
+      expect(upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { openingHours: saved },
+          create: expect.objectContaining({ openingHours: saved }),
+        }),
+      );
+      expect(findUnique).toHaveBeenCalledTimes(1);
+      expect(findUnique).toHaveBeenCalledWith({
+        where: { branchId: 'branch-1' },
+        select: { openingHours: true },
+      });
+      expect(auditRecordMock).toHaveBeenCalledTimes(1);
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'BRANCH_OPENING_HOURS_CHANGED',
+          entityType: 'BranchSettings',
+          entityId: 'branch-1',
+          actorRole: Role.ADMIN,
+          before: { openingHours: null },
+          after: { openingHours: saved },
+        }),
+      );
+      expect(result.settings.openingHours).toEqual(saved);
+    });
+
+    it('removes the schedule with null using Prisma.DbNull and audits the previous list', async () => {
+      const { upsert } = stubOpeningHours(weekday, true, null);
+
+      const result = await service.execute(authUser, 'branch-1', {
+        settings: { openingHours: null },
+      });
+
+      expect(upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { openingHours: Prisma.DbNull },
+          create: expect.objectContaining({ openingHours: Prisma.DbNull }),
+        }),
+      );
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'BRANCH_OPENING_HOURS_CHANGED',
+          before: { openingHours: weekday },
+          after: { openingHours: null },
+        }),
+      );
+      expect(result.settings.openingHours).toBeNull();
+    });
+
+    it('creates the settings row with the schedule when the branch has none', async () => {
+      const { upsert } = stubOpeningHours(null, false, weekday);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { openingHours: weekday },
+      });
+
+      expect(upsert.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            branchId: 'branch-1',
+            openingHours: weekday,
+          }),
+        }),
+      );
+    });
+
+    it('does not audit when the normalized schedule is unchanged', async () => {
+      stubOpeningHours(weekday);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { openingHours: [weekday[1], weekday[0]] },
+      });
+
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('does not audit removing a schedule that does not exist', async () => {
+      stubOpeningHours(null, false, null);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { openingHours: null },
+      });
+
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('neither reads, writes nor audits openingHours when the patch does not carry it', async () => {
+      const { upsert, findUnique } = stubOpeningHours(weekday);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { qrOrderingEnabled: false },
+      });
+
+      expect(findUnique).not.toHaveBeenCalledWith({
+        where: { branchId: 'branch-1' },
+        select: { openingHours: true },
+      });
+      expect(upsert.mock.calls[0][0]).toEqual({
+        where: { branchId: 'branch-1' },
+        update: { qrOrderingEnabled: false },
+        create: expect.not.objectContaining({
+          openingHours: expect.anything(),
+        }),
+      });
+      expect(auditRecordMock).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ action: 'BRANCH_OPENING_HOURS_CHANGED' }),
+      );
+    });
+
+    it.each([
+      ['an empty list', [], 'OPENING_HOURS_EMPTY'],
+      [
+        'five windows on the same day',
+        [
+          window(1, '06:00', '08:00'),
+          window(1, '09:00', '11:00'),
+          window(1, '12:00', '14:00'),
+          window(1, '15:00', '17:00'),
+          window(1, '18:00', '20:00'),
+        ],
+        'OPENING_HOURS_TOO_MANY_PER_DAY',
+      ],
+      [
+        'equal open and close',
+        [window(1, '08:00', '08:00')],
+        'OPENING_HOURS_SAME_TIME',
+      ],
+      [
+        'overlapping windows',
+        [window(1, '08:00', '14:00'), window(1, '13:00', '18:00')],
+        'OPENING_HOURS_OVERLAP',
+      ],
+      [
+        'a window past midnight that overlaps the next day',
+        [window(5, '20:00', '02:00'), window(6, '01:00', '05:00')],
+        'OPENING_HOURS_OVERLAP',
+      ],
+      [
+        'a Sunday window that runs into Monday',
+        [window(7, '22:00', '03:00'), window(1, '02:00', '10:00')],
+        'OPENING_HOURS_OVERLAP',
+      ],
+      [
+        'a malformed time that slipped past the DTO',
+        [window(1, '8:00', '20:00')],
+        'OPENING_HOURS_INVALID',
+      ],
+    ])(
+      'rejects %s with %s before opening a transaction',
+      async (_label, openingHours, code) => {
+        const error: unknown = await service
+          .execute(authUser, 'branch-1', { settings: { openingHours } })
+          .catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as BadRequestException).getResponse()).toEqual(
+          expect.objectContaining({ code, message: expect.any(String) }),
+        );
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(auditRecordMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('accepts a Friday window that closes after midnight next to a Saturday morning window that does not touch it', async () => {
+      stubOpeningHours(null, true, [
+        window(5, '20:00', '02:00'),
+        window(6, '08:00', '14:00'),
+      ]);
+
+      await expect(
+        service.execute(authUser, 'branch-1', {
+          settings: {
+            openingHours: [
+              window(5, '20:00', '02:00'),
+              window(6, '08:00', '14:00'),
+            ],
+          },
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it('rejects a non ADMIN of the branch without touching the database', async () => {
+      getStaffContextMock.mockResolvedValue({
+        ...adminContext,
+        adminBranchIds: new Set(['branch-2']),
+      });
+
+      await expect(
+        service.execute(authUser, 'branch-1', {
+          settings: { openingHours: weekday },
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('invalidates the branch clock and floor caches because settings changed', async () => {
+      stubOpeningHours(null, true, weekday);
+
+      await service.execute(authUser, 'branch-1', {
+        settings: { openingHours: weekday },
+      });
+
+      expect(invalidateFloorSettingsMock).toHaveBeenCalledWith('branch-1');
+      expect(invalidateBranchTimezoneMock).toHaveBeenCalledWith('branch-1');
     });
   });
 });

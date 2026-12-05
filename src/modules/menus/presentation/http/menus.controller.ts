@@ -51,6 +51,7 @@ import { RemoveMenuItemImageService } from '../../application/remove-menu-item-i
 import { ReorderMenuCategoriesService } from '../../application/reorder-menu-categories.service';
 import { ReorderMenuItemsService } from '../../application/reorder-menu-items.service';
 import { UpdateMenuService } from '../../application/update-menu.service';
+import { SetMenuCategoryAvailabilityService } from '../../application/set-menu-category-availability.service';
 import { UpdateMenuCategoryService } from '../../application/update-menu-category.service';
 import { UpdateMenuItemAvailabilityService } from '../../application/update-menu-item-availability.service';
 import { UpdateMenuItemService } from '../../application/update-menu-item.service';
@@ -66,6 +67,7 @@ import {
   CreateMenuDto,
   CreateMenuItemDto,
   CreateModifierGroupDto,
+  CategoryAvailabilityResponseDto,
   CreateModifierOptionDto,
   CreatePreparationStationDto,
   DeleteMenuCategoryQueryDto,
@@ -86,7 +88,9 @@ import {
   PreparationStationResponseDto,
   ReorderMenuCategoriesDto,
   ReorderMenuItemsDto,
+  SetCategoryAvailabilityDto,
   SetMenuItemModifierGroupsDto,
+  StaffPublishedMenuResponseDto,
   UpdateAvailabilityDto,
   UpdateMenuCategoryDto,
   UpdateMenuDto,
@@ -140,6 +144,7 @@ export class MenusController {
     private readonly deleteMenuItemService: DeleteMenuItemService,
     private readonly deleteModifierGroupService: DeleteModifierGroupService,
     private readonly deleteModifierOptionService: DeleteModifierOptionService,
+    private readonly setMenuCategoryAvailabilityService: SetMenuCategoryAvailabilityService,
   ) {}
 
   @Post('preparation-stations')
@@ -237,7 +242,7 @@ export class MenusController {
   getPublishedMenuForStaff(
     @CurrentAuthUser() authUser: JwtPayload,
     @Query() query: ListMenusQueryDto,
-  ): Promise<MenuDetailResponseDto> {
+  ): Promise<StaffPublishedMenuResponseDto> {
     return this.getPublishedMenuForStaffService.execute(authUser, query);
   }
 
@@ -281,6 +286,25 @@ export class MenusController {
     @Body() dto: UpdateMenuCategoryDto,
   ): Promise<MenuCategoryResponseDto> {
     return this.updateMenuCategoryService.execute(
+      authUser,
+      menuCategoryId,
+      dto,
+    );
+  }
+
+  @Patch('categories/:menuCategoryId/availability')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Define o quita la ventana horaria (dias y horas) de una categoria, sobre una carta en borrador o publicada. Solo ADMIN de la sucursal.',
+  })
+  setMenuCategoryAvailability(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
+    @Body() dto: SetCategoryAvailabilityDto,
+  ): Promise<CategoryAvailabilityResponseDto> {
+    return this.setMenuCategoryAvailabilityService.execute(
       authUser,
       menuCategoryId,
       dto,

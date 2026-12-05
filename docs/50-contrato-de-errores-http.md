@@ -108,6 +108,18 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `MENU_IMPORT_INVALID`           | 422    | POST /menus/import y POST /menus/:menuId/copy-to-branch cuando el contenido tiene errores; lleva `report` con el informe completo (errores con fila o ruta) y no escribe nada (doc 62) |                     |
 | `MENU_IMPORT_CONFLICT`          | 409    | las mismas rutas cuando otra operación cambió la versión de carta, una estación o un grupo durante la escritura; se repite la importación (doc 62) |                     |
 | `MENU_COPY_SAME_BRANCH`         | 400    | POST /menus/:menuId/copy-to-branch con la misma sucursal de la carta; para eso está duplicar (doc 29) |                     |
+| `QR_ORDERING_CLOSED` | 400 | `POST /qr/tables/:qrToken/orders` con el interruptor manual apagado (`reason: MANUAL`) o fuera del horario de atención (`reason: OUTSIDE_HOURS`); con `Idempotency-Key` ya usada devuelve el pedido original (doc r5-d01) | `reason`, `nextOpenAt` (ISO UTC, solo `OUTSIDE_HOURS`) |
+| `ITEM_OUT_OF_SCHEDULE` | 400 | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un ítem cuya categoría (o la de un ancestro) está fuera de su ventana horaria (doc r5-d01) | `itemName`, `categoryName`, `nextAvailableAt` (ISO UTC o `null`) |
+| `OPENING_HOURS_EMPTY` | 400 | `PATCH /branches/:id` con `settings.openingHours` como arreglo vacío (`null` lo borra) | |
+| `OPENING_HOURS_TOO_MANY_PER_DAY` | 400 | `PATCH /branches/:id` con más de 4 franjas que abren el mismo día | |
+| `OPENING_HOURS_SAME_TIME` | 400 | `PATCH /branches/:id` con una franja de `open` igual a `close` | |
+| `OPENING_HOURS_OVERLAP` | 400 | `PATCH /branches/:id` con franjas traslapadas (incluye cruce de medianoche y de domingo a lunes) | |
+| `OPENING_HOURS_INVALID` | 400 | `PATCH /branches/:id` con una franja mal formada que el DTO no atrapó (defensivo) | |
+| `CATEGORY_AVAILABILITY_ONLY_ONE_TIME` | 400 | `PATCH /menus/categories/:id/availability` con solo `from` o solo `until` | |
+| `CATEGORY_AVAILABILITY_SAME_TIME` | 400 | la misma ruta con `from` igual a `until` | |
+| `CATEGORY_AVAILABILITY_NO_RESTRICTION` | 400 | la misma ruta sin días ni horas, o con los 7 días sin horas | |
+| `CATEGORY_AVAILABILITY_INVALID` | 400 | la misma ruta con una ventana mal formada que el DTO no atrapó (defensivo) | |
+| `MENU_CATEGORY_MENU_ARCHIVED` | 409 | la misma ruta sobre una carta archivada | |
 
 ### BILL_NOT_PAYABLE y pagos sobre cuentas resueltas
 

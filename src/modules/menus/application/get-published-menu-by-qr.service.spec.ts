@@ -235,13 +235,19 @@ describe('GetPublishedMenuByQrService', () => {
       'branchName',
       'categories',
       'defaultLanguage',
+      'hasSchedule',
+      'hiddenCategories',
       'menuId',
       'name',
+      'nextOpenAt',
+      'orderingClosedReason',
       'qrOrderingEnabled',
       'restaurantName',
       'table',
+      'timeZone',
     ]);
     expect(Object.keys(result.categories[0]).sort()).toEqual([
+      'availability',
       'items',
       'menuCategoryId',
       'name',
@@ -651,5 +657,426 @@ describe('GetPublishedMenuByQrService cache and public projection', () => {
     expect(menuFindUniqueOrThrowMock.mock.calls[1][0]).toMatchObject({
       where: { id: 'menu-2' },
     });
+  });
+});
+
+describe('GetPublishedMenuByQrService schedule', () => {
+  const tableFindUniqueMock = jest.fn();
+  const menuFindUniqueOrThrowMock = jest.fn();
+  const translationFindManyMock = jest.fn();
+  const prisma = {
+    table: { findUnique: tableFindUniqueMock },
+    menu: { findUniqueOrThrow: menuFindUniqueOrThrowMock },
+    translation: { findMany: translationFindManyMock },
+  } as unknown as PrismaService;
+
+  const WEEKDAYS = [1, 2, 3, 4, 5].map((day) => ({
+    day,
+    open: '08:00',
+    close: '20:00',
+  }));
+  const breakfast = { days: null, from: '07:00', until: '12:00' };
+
+  const tableRow = (
+    settings: Record<string, unknown> = {},
+    timezone: string | undefined = 'America/Santiago',
+  ) => ({
+    branchId: 'branch-1',
+    isVirtual: false,
+    status: TableStatus.AVAILABLE,
+    code: 'M01',
+    name: 'Mesa 1',
+    branch: {
+      name: 'Providencia',
+      status: BranchStatus.ACTIVE,
+      restaurant: {
+        name: 'Sazono Bistro',
+        status: RestaurantStatus.ACTIVE,
+        timezone,
+      },
+      settings: {
+        qrOrderingEnabled: true,
+        openingHours: null,
+        defaultMenu: {
+          id: 'menu-1',
+          status: MenuStatus.PUBLISHED,
+          version: 3,
+          defaultLanguage: 'es',
+        },
+        ...settings,
+      },
+    },
+  });
+
+  const category = (
+    id: string,
+    parentId: string | null,
+    availability: unknown,
+    withItem = true,
+  ) => ({
+    id,
+    name: id,
+    sortOrder: 0,
+    status: MenuCategoryStatus.ACTIVE,
+    parentId,
+    availability,
+    items: withItem
+      ? [
+          {
+            id: `item-${id}`,
+            name: `Item ${id}`,
+            description: null,
+            price: { toString: () => '1000' },
+            itemType: 'FOOD',
+            isAvailable: true,
+            dietaryTags: [],
+            sortOrder: 0,
+            media: [],
+            modifierGroups: [],
+          },
+        ]
+      : [],
+  });
+
+  const storedMenu = (categories: unknown[]) => ({
+    id: 'menu-1',
+    branchId: 'branch-1',
+    name: 'Carta',
+    status: MenuStatus.PUBLISHED,
+    version: 3,
+    defaultLanguage: 'es',
+    publishedAt: null,
+    categories,
+  });
+
+  const setNow = (iso: string) => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(iso));
+  };
+
+  let service: GetPublishedMenuByQrService;
+  let cache: CacheStore;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    cache = createCache();
+    service = new GetPublishedMenuByQrService(prisma, cache);
+    tableFindUniqueMock.mockResolvedValue(tableRow());
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([category('bebidas', null, null)]),
+    );
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('keeps today response with neutral values when nothing is scheduled', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+
+    const result = await service.execute('qr-token');
+
+    expect(result).toMatchObject({
+      qrOrderingEnabled: true,
+      orderingClosedReason: null,
+      nextOpenAt: null,
+      timeZone: 'America/Santiago',
+      hasSchedule: false,
+      hiddenCategories: [],
+    });
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual(['bebidas']);
+    expect(result.categories[0].availability).toBeNull();
+  });
+
+  it('is open inside the opening hours and flags the schedule', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(tableRow({ openingHours: WEEKDAYS }));
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: true,
+      orderingClosedReason: null,
+      nextOpenAt: null,
+      hasSchedule: true,
+    });
+  });
+
+  it('reads the opening hours in the table lookup without extra queries', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+
+    await service.execute('qr-token');
+
+    const select = (
+      tableFindUniqueMock.mock.calls[0][0] as {
+        select: {
+          branch: {
+            select: {
+              restaurant: { select: Record<string, boolean> };
+              settings: { select: Record<string, unknown> };
+            };
+          };
+        };
+      }
+    ).select.branch.select;
+
+    expect(select.restaurant.select).toMatchObject({ timezone: true });
+    expect(select.settings.select).toMatchObject({ openingHours: true });
+    expect(tableFindUniqueMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes outside the opening hours with the complete menu and the next opening', async () => {
+    setNow('2026-12-11T21:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(tableRow({ openingHours: WEEKDAYS }));
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast),
+        category('bebidas', null, null),
+      ]),
+    );
+
+    const result = await service.execute('qr-token');
+
+    expect(result.qrOrderingEnabled).toBe(false);
+    expect(result.orderingClosedReason).toBe('OUTSIDE_HOURS');
+    expect(result.nextOpenAt).toBe('2026-12-14T11:00:00.000Z');
+    expect(result.timeZone).toBe('America/Santiago');
+    expect(result.hasSchedule).toBe(true);
+    expect(result.hiddenCategories).toEqual([]);
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual([
+      'desayuno',
+      'bebidas',
+    ]);
+  });
+
+  it('reports a manual close with no next opening, even inside the hours', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({ openingHours: WEEKDAYS, qrOrderingEnabled: false }),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: false,
+      orderingClosedReason: 'MANUAL',
+      nextOpenAt: null,
+      hasSchedule: true,
+    });
+  });
+
+  it('keeps the manual switch off when there is no schedule', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({ qrOrderingEnabled: false }),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: false,
+      orderingClosedReason: 'MANUAL',
+      hasSchedule: false,
+    });
+  });
+
+  it('treats corrupt opening hours as no schedule', async () => {
+    setNow('2026-12-07T03:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({ openingHours: { not: 'a list' } }),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      qrOrderingEnabled: true,
+      orderingClosedReason: null,
+      hasSchedule: false,
+    });
+  });
+
+  it('hides breakfast at 13:00, lists it as hidden with its next start, and shows it at 09:00', async () => {
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast),
+        category('bebidas', null, null),
+      ]),
+    );
+
+    setNow('2026-12-07T13:00:00-03:00');
+    const late = await service.execute('qr-token');
+
+    expect(late.categories.map((c) => c.menuCategoryId)).toEqual(['bebidas']);
+    expect(late.hiddenCategories).toEqual([
+      {
+        menuCategoryId: 'desayuno',
+        name: 'desayuno',
+        nextAvailableAt: '2026-12-08T10:00:00.000Z',
+      },
+    ]);
+    expect(late.hasSchedule).toBe(true);
+    expect(late.qrOrderingEnabled).toBe(true);
+
+    setNow('2026-12-07T09:00:00-03:00');
+    const early = await service.execute('qr-token');
+
+    expect(early.categories.map((c) => c.menuCategoryId)).toEqual([
+      'desayuno',
+      'bebidas',
+    ]);
+    expect(early.hiddenCategories).toEqual([]);
+  });
+
+  it('hides the children of a hidden category and lists only the top one', async () => {
+    setNow('2026-12-07T13:00:00-03:00');
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast, false),
+        category('panes', 'desayuno', null),
+        category('bebidas', null, null),
+      ]),
+    );
+
+    const result = await service.execute('qr-token');
+
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual(['bebidas']);
+    expect(result.hiddenCategories?.map((c) => c.menuCategoryId)).toEqual([
+      'desayuno',
+    ]);
+  });
+
+  it('does not list a hidden subtree that has no items', async () => {
+    setNow('2026-12-07T13:00:00-03:00');
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast, false),
+        category('bebidas', null, null),
+      ]),
+    );
+
+    const result = await service.execute('qr-token');
+
+    expect(result.hiddenCategories).toEqual([]);
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual(['bebidas']);
+  });
+
+  it('shows the complete menu and no hidden list when the branch is closed', async () => {
+    setNow('2026-12-11T21:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(tableRow({ openingHours: WEEKDAYS }));
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast),
+        category('panes', 'desayuno', null),
+      ]),
+    );
+
+    const result = await service.execute('qr-token');
+
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual([
+      'desayuno',
+      'panes',
+    ]);
+    expect(result.hiddenCategories).toEqual([]);
+  });
+
+  it('stores every category in the cache and filters by the hour of each request without mutating the cached object', async () => {
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([
+        category('desayuno', null, breakfast),
+        category('bebidas', null, null),
+      ]),
+    );
+
+    setNow('2026-12-07T09:00:00-03:00');
+    const morning = await service.execute('qr-token');
+
+    setNow('2026-12-07T13:00:00-03:00');
+    const afternoon = await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).toHaveBeenCalledTimes(1);
+    expect(morning.categories).toHaveLength(2);
+    expect(afternoon.categories).toHaveLength(1);
+
+    const cached = await cache.get<{ categories: unknown[] }>(
+      `qr-menu:menu-1:3:default:0`,
+    );
+
+    expect(cached?.categories).toHaveLength(2);
+    expect(afternoon.categories).not.toBe(cached?.categories);
+  });
+
+  it('serves cached content from an older backend without availability as no window', async () => {
+    setNow('2026-12-07T13:00:00-03:00');
+    await cache.set(
+      'qr-menu:menu-1:3:default:0',
+      {
+        menuId: 'menu-1',
+        name: 'Carta',
+        defaultLanguage: 'es',
+        categories: [
+          {
+            menuCategoryId: 'viejo',
+            name: 'Viejo',
+            sortOrder: 0,
+            status: MenuCategoryStatus.ACTIVE,
+            parentId: null,
+            items: [],
+          },
+        ],
+      },
+      30_000,
+    );
+
+    const result = await service.execute('qr-token');
+
+    expect(menuFindUniqueOrThrowMock).not.toHaveBeenCalled();
+    expect(result.categories.map((c) => c.menuCategoryId)).toEqual(['viejo']);
+    expect(result.hasSchedule).toBe(false);
+    expect(result.hiddenCategories).toEqual([]);
+  });
+
+  it('falls back to America/Santiago for an invalid or missing timezone', async () => {
+    setNow('2026-12-11T21:00:00-03:00');
+
+    for (const timezone of ['Mars/Olympus', undefined]) {
+      tableFindUniqueMock.mockResolvedValue(
+        tableRow({ openingHours: WEEKDAYS }, timezone),
+      );
+
+      await expect(service.execute('qr-token')).resolves.toMatchObject({
+        timeZone: 'America/Santiago',
+        orderingClosedReason: 'OUTSIDE_HOURS',
+      });
+    }
+  });
+
+  it('evaluates the schedule in the timezone of the restaurant', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+    tableFindUniqueMock.mockResolvedValue(
+      tableRow({ openingHours: WEEKDAYS }, 'Asia/Tokyo'),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      timeZone: 'Asia/Tokyo',
+      orderingClosedReason: 'OUTSIDE_HOURS',
+    });
+  });
+
+  it('flags the schedule when only a category has a window', async () => {
+    setNow('2026-12-07T09:00:00-03:00');
+    menuFindUniqueOrThrowMock.mockResolvedValue(
+      storedMenu([category('desayuno', null, breakfast)]),
+    );
+
+    await expect(service.execute('qr-token')).resolves.toMatchObject({
+      hasSchedule: true,
+      orderingClosedReason: null,
+    });
+  });
+
+  it('serializes the new fields with explicit nulls for the client', async () => {
+    setNow('2026-12-07T10:00:00-03:00');
+
+    const json = JSON.parse(
+      JSON.stringify(await service.execute('qr-token')),
+    ) as Record<string, unknown> & {
+      categories: Array<Record<string, unknown>>;
+    };
+
+    expect(json).toHaveProperty('orderingClosedReason', null);
+    expect(json).toHaveProperty('nextOpenAt', null);
+    expect(json.categories[0]).toHaveProperty('availability', null);
   });
 });

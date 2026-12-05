@@ -497,6 +497,33 @@ describe('CreateWaiterOrderService', () => {
       expect(transactionMock).not.toHaveBeenCalled();
     });
 
+    it('propagates ITEM_OUT_OF_SCHEDULE from the resolver without opening a transaction', async () => {
+      ensureAccessMock.mockResolvedValue({ staffUserId: 'staff-1' });
+      resolveMock.mockRejectedValue(
+        new BadRequestException({
+          code: 'ITEM_OUT_OF_SCHEDULE',
+          itemName: 'Tostada',
+          categoryName: 'Desayuno',
+          nextAvailableAt: '2026-12-08T10:00:00.000Z',
+        }),
+      );
+
+      await expect(
+        service.execute(authUser, {
+          tableSessionId: 'session-1',
+          items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'ITEM_OUT_OF_SCHEDULE',
+          itemName: 'Tostada',
+          categoryName: 'Desayuno',
+        },
+      });
+
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
     it('does not queue prints nor emit the event when the transaction fails', async () => {
       ensureAccessMock.mockResolvedValue({ staffUserId: 'staff-1' });
       resolveMock.mockResolvedValue([]);

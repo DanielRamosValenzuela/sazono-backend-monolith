@@ -12,6 +12,11 @@ import { BranchAccessService } from '../../../common/branch-access/branch-access
 import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
 import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { QR_ORDERING_ENABLED_DEFAULT } from '../../floor/domain/qr-branch-availability';
+import {
+  normalizeOpeningHours,
+  parseStoredOpeningHours,
+  type OpeningWindow,
+} from '../../menus/domain/availability-schedule';
 import { mapBranchToResponse } from './branch-mapper';
 import { BranchTipConfigService } from './branch-tip-config.service';
 import type { TipConfig } from './branch-tip-config.service';
@@ -46,6 +51,30 @@ const SETTINGS_BEFORE_SELECT = {
 } satisfies Prisma.BranchSettingsSelect;
 
 type AuditScalar = string | number | boolean | null;
+
+const OPENING_HOURS_ERRORS = {
+  EMPTY: {
+    code: 'OPENING_HOURS_EMPTY',
+    message:
+      'El horario de atención no puede estar vacío. Para cerrar los pedidos por QR usa el interruptor.',
+  },
+  TOO_MANY_PER_DAY: {
+    code: 'OPENING_HOURS_TOO_MANY_PER_DAY',
+    message: 'Un día admite como máximo 4 franjas horarias.',
+  },
+  SAME_TIME: {
+    code: 'OPENING_HOURS_SAME_TIME',
+    message: 'La hora de apertura y la de cierre no pueden ser iguales.',
+  },
+  OVERLAP: {
+    code: 'OPENING_HOURS_OVERLAP',
+    message: 'Hay franjas horarias que se traslapan.',
+  },
+  FORMAT: {
+    code: 'OPENING_HOURS_INVALID',
+    message: 'El horario de atención no es válido.',
+  },
+} as const;
 
 @Injectable()
 export class UpdateBranchService {
@@ -114,6 +143,24 @@ export class UpdateBranchService {
     if (tipTouched) {
       await this.branchTipConfigService.ensureWritable();
       tipBefore = await this.branchTipConfigService.readOne(branchId);
+    }
+
+    let openingHoursNext: OpeningWindow[] | null | undefined;
+
+    if (dto.settings?.openingHours !== undefined) {
+      if (dto.settings.openingHours === null) {
+        openingHoursNext = null;
+      } else {
+        const normalized = normalizeOpeningHours(dto.settings.openingHours);
+
+        if (!normalized.ok) {
+          throw new BadRequestException(
+            OPENING_HOURS_ERRORS[normalized.reason],
+          );
+        }
+
+        openingHoursNext = normalized.value;
+      }
     }
 
     const updatedBranch = await this.prisma.$transaction(async (tx) => {
@@ -219,6 +266,25 @@ export class UpdateBranchService {
             dto.settings.businessDayStartHour;
         }
 
+        const openingHoursValue =
+          openingHoursNext === undefined
+            ? undefined
+            : openingHoursNext === null
+              ? Prisma.DbNull
+              : (openingHoursNext as unknown as Prisma.InputJsonValue);
+
+        if (openingHoursValue !== undefined) {
+          settingsUpdate.openingHours = openingHoursValue;
+        }
+
+        const openingHoursBefore =
+          openingHoursValue !== undefined
+            ? await tx.branchSettings.findUnique({
+                where: { branchId },
+                select: { openingHours: true },
+              })
+            : null;
+
         const cashSettingsTouched =
           dto.settings.requireOpenCashSession !== undefined;
         const discountSettingsTouched =
@@ -273,8 +339,36 @@ export class UpdateBranchService {
             ...(dto.settings.businessDayStartHour !== undefined
               ? { businessDayStartHour: dto.settings.businessDayStartHour }
               : {}),
+            ...(openingHoursValue !== undefined
+              ? { openingHours: openingHoursValue }
+              : {}),
           },
         });
+
+        if (openingHoursValue !== undefined) {
+          const before = {
+            openingHours: parseStoredOpeningHours(
+              openingHoursBefore?.openingHours,
+            ),
+          };
+          const after = {
+            openingHours: parseStoredOpeningHours(savedSettings.openingHours),
+          };
+
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            await this.auditService.record(tx, {
+              restaurantId: context.restaurantId,
+              branchId,
+              actorStaffUserId: context.staffUserId,
+              actorRole: Role.ADMIN,
+              action: 'BRANCH_OPENING_HOURS_CHANGED',
+              entityType: 'BranchSettings',
+              entityId: branchId,
+              before,
+              after,
+            });
+          }
+        }
 
         if (tipTouched) {
           await this.branchTipConfigService.write(tx, branchId, tipPatch);
