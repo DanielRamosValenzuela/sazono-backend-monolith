@@ -72,6 +72,7 @@ describe('ReportsController', () => {
       q: 'caro',
       orderBy: 'total' as const,
       direction: 'asc' as const,
+      locale: 'en' as const,
     };
 
     salesExecute.mockResolvedValue({ rows: [] });
@@ -90,7 +91,12 @@ describe('ReportsController', () => {
     expect(salesCsv).toHaveBeenCalledWith(
       authUser,
       BRANCH,
-      expect.objectContaining({ waiterId: BILL, q: 'caro', orderBy: 'total' }),
+      expect.objectContaining({
+        waiterId: BILL,
+        q: 'caro',
+        orderBy: 'total',
+        locale: 'en',
+      }),
     );
     expect(file).toBeInstanceOf(StreamableFile);
   });

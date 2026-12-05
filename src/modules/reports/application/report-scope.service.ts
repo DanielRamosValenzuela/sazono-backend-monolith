@@ -29,6 +29,7 @@ export type ReportScopeQuery = RawReportFilters & {
   to?: string;
   cashierId?: string;
   method?: string;
+  locale?: string;
 };
 
 export type BranchAccessScope = {

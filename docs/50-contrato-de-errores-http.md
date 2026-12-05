@@ -120,6 +120,7 @@ Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID` y `PIN_LOCKED`,
 ## Textos que el backend escribe fuera de los errores
 
 - Cabeceras de CSV con tildes; los valores de estado, rol, motivo y origen salen como etiquetas en español (`src/modules/reports/application/report-labels.ts`). El JSON de los reportes sigue entregando los códigos.
+- Los 11 CSV de reportes aceptan `?locale=es|en` (por defecto `es`, otro valor da 400 `VALIDATION_FAILED`): `en` traduce cabeceras, estados, medios de pago, roles, motivos y filas especiales (`src/modules/reports/application/report-text-en.ts`); filas, orden, números y fechas son idénticos y sin `locale` el archivo es byte a byte el de antes. Los valores centinela que viajan como texto en el JSON (`Sin asignar`, `Pagado`, `Boleta afecta`...) se traducen por columna y por igualdad exacta; nombres escritos por el usuario no se tocan. El JSON no cambia y los nombres de archivo siguen en español.
 - Nombres de archivo de los CSV en español (`cuentas-abandonadas_...`, `ventas-por-dia-semana_...`).
-- Notificaciones push: texto en español con tildes más `data.type` y `data.orderId` para que un cliente pueda localizar. Hoy no hay idioma por dispositivo.
+- Notificaciones push: el texto se redacta en el idioma del dispositivo (`staff_device_tokens.locale`, `es` por defecto, `en` si el cliente lo registró así) con `push-text.ts`, más `data.type` y `data.orderId` para que un cliente pueda localizar. Un payload estático (por ejemplo el aviso de D02) sigue saliendo igual para todos los idiomas.
 - `Sin asignar` y `QR/Online` (`CAJA_UNASSIGNED_LABEL`, `CAJA_ONLINE_LABEL`) siguen viajando como texto en el JSON de reportes; la UI puede traducir esos dos valores exactos.

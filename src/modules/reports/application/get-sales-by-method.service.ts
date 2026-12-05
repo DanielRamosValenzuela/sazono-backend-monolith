@@ -16,6 +16,12 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import {
+  EN_CSV_HEADERS,
+  EN_METHOD_LABELS,
+  normalizeReportLocale,
+  reportLiterals,
+} from './report-text-en';
 import { METHOD_KEYS, METHOD_LABELS, type MethodKey } from './report-types';
 
 export type SalesByMethodRow = {
@@ -152,13 +158,14 @@ export class GetSalesByMethodService {
     const { rows, totals } = buildSalesByMethod(
       await this.insightsRepository.findMethodBreakdown(toBillFilter(scope)),
     );
+    const locale = normalizeReportLocale(query.locale);
 
     return rowsCsv(
       `ventas-por-medio_${branchId}_${scope.from}_${scope.to}.csv`,
-      SALES_BY_METHOD_CSV_HEADERS,
+      locale === 'en' ? EN_CSV_HEADERS.byMethod : SALES_BY_METHOD_CSV_HEADERS,
       [
         ...rows.map((row) => [
-          row.label,
+          locale === 'en' ? EN_METHOD_LABELS[row.method] : row.label,
           row.count,
           Number(row.amount),
           Number(row.tip),
@@ -167,7 +174,7 @@ export class GetSalesByMethodService {
           row.share,
         ]),
         [
-          'TOTAL',
+          reportLiterals(locale).total,
           totals.count,
           Number(totals.amount),
           Number(totals.tip),

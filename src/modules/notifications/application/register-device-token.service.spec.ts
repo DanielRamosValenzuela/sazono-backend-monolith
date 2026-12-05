@@ -37,12 +37,40 @@ describe('RegisterDeviceTokenService', () => {
       where: {
         staffUserId_fcmToken: { staffUserId: 'staff-b', fcmToken: TOKEN },
       },
-      create: { staffUserId: 'staff-b', fcmToken: TOKEN, platform: 'android' },
+      create: {
+        staffUserId: 'staff-b',
+        fcmToken: TOKEN,
+        platform: 'android',
+        locale: 'es',
+      },
       update: { platform: 'android' },
     });
     expect(
       tx.staffDeviceToken.deleteMany.mock.invocationCallOrder[0],
     ).toBeLessThan(tx.staffDeviceToken.upsert.mock.invocationCallOrder[0]);
+  });
+
+  it('stores the device locale on create and on update when it is sent', async () => {
+    await service.execute('staff-a', {
+      fcmToken: TOKEN,
+      platform: 'android',
+      locale: 'en',
+    });
+
+    expect(tx.staffDeviceToken.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ locale: 'en' }),
+        update: { platform: 'android', locale: 'en' },
+      }),
+    );
+  });
+
+  it('does not overwrite the stored locale when an old client omits it', async () => {
+    await service.execute('staff-a', { fcmToken: TOKEN, platform: 'android' });
+
+    const call = tx.staffDeviceToken.upsert.mock.calls[0][0];
+    expect(call.update).not.toHaveProperty('locale');
+    expect(call.create.locale).toBe('es');
   });
 
   it('keeps only the most recent tokens of the user', async () => {
@@ -72,14 +100,25 @@ describe('RegisterDeviceTokenService', () => {
 });
 
 describe('RegisterDeviceTokenDto', () => {
-  const check = (fcmToken: string) =>
+  const check = (fcmToken: string, locale?: string) =>
     validate(
-      plainToInstance(RegisterDeviceTokenDto, { fcmToken, platform: 'web' }),
+      plainToInstance(RegisterDeviceTokenDto, {
+        fcmToken,
+        platform: 'web',
+        ...(locale === undefined ? {} : { locale }),
+      }),
     );
 
   it('rejects one-character and empty tokens', async () => {
     expect(await check('a')).not.toHaveLength(0);
     expect(await check('')).not.toHaveLength(0);
+  });
+
+  it('accepts es, en and an omitted locale and rejects anything else', async () => {
+    expect(await check(TOKEN, 'en')).toHaveLength(0);
+    expect(await check(TOKEN, 'es')).toHaveLength(0);
+    expect(await check(TOKEN)).toHaveLength(0);
+    expect(await check(TOKEN, 'fr')).not.toHaveLength(0);
   });
 
   it('accepts a realistic token and rejects an oversized one', async () => {

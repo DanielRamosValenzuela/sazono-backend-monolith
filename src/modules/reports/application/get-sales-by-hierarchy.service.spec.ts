@@ -14,6 +14,7 @@ import {
 import { buildHierarchyView, encodeNodeId } from './hierarchy-tree';
 import { csvLine } from './report-csv';
 import type { ReportScopeService } from './report-scope.service';
+import { EN_CSV_HEADERS } from './report-text-en';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
 
 const BOM = String.fromCharCode(0xfeff);
@@ -416,6 +417,40 @@ describe('GetSalesByHierarchyService', () => {
     expect(lines[lines.length - 1]).toBe(
       'REEMBOLSOS (no asignados a productos);;;0;;;;',
     );
+  });
+
+  it('exports the same view in English with translated headers, kinds and special rows', async () => {
+    const read = async (locale?: string) => {
+      const download = await service.executeCsv(authUser, 'branch-1', {
+        from: '2026-07-14',
+        to: '2026-07-15',
+        parentId: encodeNodeId('c', ['Cafe']),
+        locale,
+      });
+      let text = '';
+
+      for await (const chunk of download.stream) {
+        text += String(chunk);
+      }
+
+      return text.trimEnd().split('\r\n');
+    };
+
+    expect(await read('es')).toEqual(await read());
+
+    const es = await read('es');
+    const en = await read('en');
+
+    expect(en[0]).toBe(BOM + EN_CSV_HEADERS.hierarchy.join(';'));
+    expect(en[1]).toBe(
+      'Cafe > Bebidas Calientes;Category;2;7000;2;87,50;0;3500',
+    );
+    expect(en[2]).toContain(';Product;2;1000;1;12,50;2;1000');
+    expect(en[en.length - 2]).toBe('TOTAL;;;8000;3;;2;');
+    expect(en[en.length - 1]).toBe(
+      'REFUNDS (not assigned to products);;;0;;;;',
+    );
+    expect(en).toHaveLength(es.length);
   });
 
   describe('refunds', () => {

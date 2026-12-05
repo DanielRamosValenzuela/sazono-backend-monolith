@@ -4,6 +4,21 @@ import { ORDER_CREATED_EVENT } from '../../orders/domain/order-events';
 import { OrderCreatedListener } from './order-created.listener';
 import type { PushNotificationService } from './push-notification.service';
 
+type RenderedPush = {
+  title: string;
+  body: string;
+  data?: Record<string, string>;
+};
+
+const renderedCall = (
+  mock: jest.Mock,
+  payloadIndex: number,
+  locale: 'es' | 'en' = 'es',
+): RenderedPush =>
+  (mock.mock.calls[0][payloadIndex] as (l: 'es' | 'en') => RenderedPush)(
+    locale,
+  );
+
 describe('OrderCreatedListener', () => {
   const notifyBranchRolesMock = jest.fn();
   const orderFindUniqueMock = jest.fn();
@@ -44,12 +59,18 @@ describe('OrderCreatedListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.KITCHEN],
-      {
-        title: 'Nueva orden',
-        body: 'M03: 2 ítems para Cocina.',
-        data: { orderId: 'order-1', type: ORDER_CREATED_EVENT },
-      },
+      expect.any(Function),
     );
+    expect(renderedCall(notifyBranchRolesMock, 2)).toEqual({
+      title: 'Nueva orden',
+      body: 'M03: 2 ítems para Cocina.',
+      data: { orderId: 'order-1', type: ORDER_CREATED_EVENT },
+    });
+    expect(renderedCall(notifyBranchRolesMock, 2, 'en')).toEqual({
+      title: 'New order',
+      body: 'M03: 2 items for Cocina.',
+      data: { orderId: 'order-1', type: ORDER_CREATED_EVENT },
+    });
   });
 
   it('notifies only bar staff for a bar-only order', async () => {
@@ -63,7 +84,13 @@ describe('OrderCreatedListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.BAR],
-      expect.objectContaining({ body: 'M03: 1 ítem para Barra.' }),
+      expect.any(Function),
+    );
+    expect(renderedCall(notifyBranchRolesMock, 2).body).toBe(
+      'M03: 1 ítem para Barra.',
+    );
+    expect(renderedCall(notifyBranchRolesMock, 2, 'en').body).toBe(
+      'M03: 1 item for Barra.',
     );
   });
 
@@ -86,9 +113,10 @@ describe('OrderCreatedListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.KITCHEN, Role.BAR],
-      expect.objectContaining({
-        body: '#12 Ana: 3 ítems para Cocina, Barra.',
-      }),
+      expect.any(Function),
+    );
+    expect(renderedCall(notifyBranchRolesMock, 2).body).toBe(
+      '#12 Ana: 3 ítems para Cocina, Barra.',
     );
   });
 
@@ -115,8 +143,15 @@ describe('OrderCreatedListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.KITCHEN, Role.BAR],
-      expect.objectContaining({ body: 'Hay una nueva orden en el salón.' }),
+      expect.any(Function),
     );
+    expect(renderedCall(notifyBranchRolesMock, 2).body).toBe(
+      'Hay una nueva orden en el salón.',
+    );
+    expect(renderedCall(notifyBranchRolesMock, 2, 'en')).toMatchObject({
+      title: 'New order',
+      body: 'There is a new order in the dining room.',
+    });
   });
 
   it('never throws when the push fails', async () => {

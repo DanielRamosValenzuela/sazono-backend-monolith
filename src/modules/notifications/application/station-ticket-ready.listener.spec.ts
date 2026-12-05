@@ -4,6 +4,21 @@ import { STATION_TICKET_READY_EVENT } from '../../kitchen/domain/station-ticket-
 import { StationTicketReadyListener } from './station-ticket-ready.listener';
 import type { PushNotificationService } from './push-notification.service';
 
+type RenderedPush = {
+  title: string;
+  body: string;
+  data?: Record<string, string>;
+};
+
+const renderedCall = (
+  mock: jest.Mock,
+  payloadIndex: number,
+  locale: 'es' | 'en' = 'es',
+): RenderedPush =>
+  (mock.mock.calls[0][payloadIndex] as (l: 'es' | 'en') => RenderedPush)(
+    locale,
+  );
+
 describe('StationTicketReadyListener', () => {
   const sendToStaffUsersMock = jest.fn();
   const notifyBranchRolesMock = jest.fn();
@@ -33,9 +48,18 @@ describe('StationTicketReadyListener', () => {
       openedByStaffUserId: 'staff-2',
     });
 
-    expect(sendToStaffUsersMock).toHaveBeenCalledWith(['staff-1', 'staff-2'], {
+    expect(sendToStaffUsersMock).toHaveBeenCalledWith(
+      ['staff-1', 'staff-2'],
+      expect.any(Function),
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1)).toEqual({
       title: 'Pedido listo',
       body: 'M01: tu pedido está listo para servir.',
+      data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
+    });
+    expect(renderedCall(sendToStaffUsersMock, 1, 'en')).toEqual({
+      title: 'Order ready',
+      body: 'M01: your order is ready to serve.',
       data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
     });
     expect(notifyBranchRolesMock).not.toHaveBeenCalled();
@@ -110,9 +134,10 @@ describe('StationTicketReadyListener', () => {
 
     expect(sendToStaffUsersMock).toHaveBeenCalledWith(
       ['staff-2'],
-      expect.objectContaining({
-        body: 'M02: tu pedido está listo para servir.',
-      }),
+      expect.any(Function),
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1).body).toBe(
+      'M02: tu pedido está listo para servir.',
     );
     expect(notifyBranchRolesMock).not.toHaveBeenCalled();
   });
@@ -131,8 +156,9 @@ describe('StationTicketReadyListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.WAITER],
-      expect.objectContaining({ title: 'Pedido listo' }),
+      expect.any(Function),
     );
+    expect(renderedCall(notifyBranchRolesMock, 2).title).toBe('Pedido listo');
     expect(sendToStaffUsersMock).not.toHaveBeenCalled();
   });
 
@@ -149,13 +175,14 @@ describe('StationTicketReadyListener', () => {
     expect(notifyBranchRolesMock).toHaveBeenCalledWith(
       'branch-1',
       [Role.WAITER, Role.CASHIER],
-      {
-        title: 'Pedido listo',
-        body: '#12 Ana: tu pedido está listo para servir.',
-        data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
-      },
+      expect.any(Function),
       ['staff-2'],
     );
+    expect(renderedCall(notifyBranchRolesMock, 2)).toEqual({
+      title: 'Pedido listo',
+      body: '#12 Ana: tu pedido está listo para servir.',
+      data: { orderId: 'order-1', type: STATION_TICKET_READY_EVENT },
+    });
     expect(sendToStaffUsersMock).not.toHaveBeenCalled();
   });
 
@@ -172,7 +199,13 @@ describe('StationTicketReadyListener', () => {
 
     expect(sendToStaffUsersMock).toHaveBeenCalledWith(
       ['staff-1'],
-      expect.objectContaining({ body: 'M01: Barra listo para servir.' }),
+      expect.any(Function),
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1).body).toBe(
+      'M01: Barra listo para servir.',
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1, 'en').body).toBe(
+      'M01: Barra ready to serve.',
     );
   });
 
@@ -184,7 +217,13 @@ describe('StationTicketReadyListener', () => {
 
     expect(sendToStaffUsersMock).toHaveBeenCalledWith(
       ['staff-1'],
-      expect.objectContaining({ body: 'Tu pedido está listo para servir.' }),
+      expect.any(Function),
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1).body).toBe(
+      'Tu pedido está listo para servir.',
+    );
+    expect(renderedCall(sendToStaffUsersMock, 1, 'en').body).toBe(
+      'Your order is ready to serve.',
     );
   });
 

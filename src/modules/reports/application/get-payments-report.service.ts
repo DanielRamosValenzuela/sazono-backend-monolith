@@ -12,6 +12,16 @@ import {
 import type { CsvDownload } from './get-sales-by-order.service';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  EN_CSV_HEADERS,
+  EN_METHOD_LABELS,
+  EN_PAYMENT_SOURCE_LABELS,
+  EN_PAYMENT_STATUS_LABELS,
+  localizeCaja,
+  normalizeReportLocale,
+  reportLiterals,
+  type ReportLocale,
+} from './report-text-en';
+import {
   PAYMENT_SOURCE_LABELS,
   PAYMENT_STATUS_LABELS,
   labelOf,
@@ -307,28 +317,42 @@ export const PAYMENTS_CSV_HEADERS = [
   'Propina reembolsada',
 ];
 
-function paymentRowToCsv(row: PaymentsReportRow, timeZone: string): CsvCell[] {
+function paymentRowToCsv(
+  row: PaymentsReportRow,
+  timeZone: string,
+  locale: ReportLocale,
+): CsvCell[] {
+  const literals = reportLiterals(locale);
+  const english = locale === 'en';
+  const methodLabels = english ? EN_METHOD_LABELS : METHOD_LABELS;
+
   return [
     formatZonedDateTime(new Date(row.createdAt), timeZone),
     row.paidAt ? formatZonedDateTime(new Date(row.paidAt), timeZone) : null,
-    row.kind === 'PAYMENT' ? 'Pago' : 'Intento',
+    row.kind === 'PAYMENT' ? literals.payment : literals.attempt,
     row.orderNumber,
     row.table,
     row.kind === 'PAYMENT'
-      ? METHOD_LABELS[row.method ?? UNCLASSIFIED_METHOD]
+      ? methodLabels[row.method ?? UNCLASSIFIED_METHOD]
       : null,
     row.provider,
     row.providerReference,
-    labelOf(PAYMENT_STATUS_LABELS, row.status),
+    labelOf(
+      english ? EN_PAYMENT_STATUS_LABELS : PAYMENT_STATUS_LABELS,
+      row.status,
+    ),
     row.providerStatus,
     row.providerStatusDetail,
     row.failureReason,
     Number(row.amount),
     Number(row.tip),
     Number(row.total),
-    row.caja,
+    localizeCaja(locale, row.caja),
     row.cashier,
-    labelOf(PAYMENT_SOURCE_LABELS, row.source),
+    labelOf(
+      english ? EN_PAYMENT_SOURCE_LABELS : PAYMENT_SOURCE_LABELS,
+      row.source,
+    ),
     Number(row.refunded),
     Number(row.refundedTip),
   ];
@@ -382,6 +406,7 @@ export class GetPaymentsReportService {
     branchId: string,
     query: PaymentsReportQuery,
   ): Promise<CsvDownload> {
+    const locale = normalizeReportLocale(query.locale);
     const scope = await this.scopeService.resolve(authUser, branchId, query, {
       forCsv: true,
     });
@@ -390,8 +415,8 @@ export class GetPaymentsReportService {
     return {
       filename: `pagos_${branchId}_${scope.from}_${scope.to}.csv`,
       stream: csvStream(
-        PAYMENTS_CSV_HEADERS,
-        this.csvLines(filter, scope.timeZone),
+        locale === 'en' ? EN_CSV_HEADERS.payments : PAYMENTS_CSV_HEADERS,
+        this.csvLines(filter, scope.timeZone, locale),
       ),
     };
   }
@@ -399,6 +424,7 @@ export class GetPaymentsReportService {
   private async *csvLines(
     filter: PaymentsPageFilter,
     timeZone: string,
+    locale: ReportLocale,
   ): AsyncGenerator<CsvCell[]> {
     let cursor: KeysetCursor | null = null;
 
@@ -406,7 +432,7 @@ export class GetPaymentsReportService {
       const page = await this.loadPage(filter, cursor, CSV_BATCH_SIZE);
 
       for (const row of page.rows) {
-        yield paymentRowToCsv(row, timeZone);
+        yield paymentRowToCsv(row, timeZone, locale);
       }
 
       cursor = decodeCursor(

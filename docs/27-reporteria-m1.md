@@ -26,7 +26,7 @@ Primer hito de la especificación de reportería (`docs/11-spec-reporteria-y-ree
 - Dinero: pesos CLP enteros, como string en JSON. En CSV son números sin separador de miles.
 - Paginación por cursor opaco (`nextCursor`), `limit` por defecto 50, máximo 200. Los totales siempre cubren todo el filtro, no la página.
 - Filtro `method`: lista separada por comas de CASH, CREDIT_CARD, DEBIT_CARD, TRANSFER, MERCADO_PAGO, VOUCHER, MACH, OTHER, SIN_CLASIFICAR. Con este filtro (y con `cashierId`) solo se cuentan los pagos que cumplen; las filas, los totales y las columnas cuadran entre sí.
-- CSV: UTF-8 con BOM, separador `;`, saltos `\r\n`, cabeceras en español, fechas `dd-MM-yyyy HH:mm` en la hora del restaurante. Descarga por streaming en lotes de 2000 filas. Los textos que empiezan con `=`, `+`, `-` o `@` se prefijan con `'`.
+- CSV: UTF-8 con BOM, separador `;`, saltos `\r\n`, cabeceras en español, fechas `dd-MM-yyyy HH:mm` en la hora del restaurante. Descarga por streaming en lotes de 2000 filas. Los textos que empiezan con `=`, `+`, `-` o `@` se prefijan con `'`. Con `?locale=en` (solo `format=csv`; por defecto `es`) las cabeceras y etiquetas salen en inglés con las mismas columnas, números y fechas (ver `50-contrato-de-errores-http.md`).
 
 ## GET /reports/branches/:branchId/sales-by-order
 

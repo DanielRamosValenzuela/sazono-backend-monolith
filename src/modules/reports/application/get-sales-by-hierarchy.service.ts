@@ -18,6 +18,12 @@ import {
 } from './hierarchy-tree';
 import { csvStream, type CsvCell } from './report-csv';
 import {
+  EN_CSV_HEADERS,
+  normalizeReportLocale,
+  reportLiterals,
+  type ReportLocale,
+} from './report-text-en';
+import {
   ReportScopeService,
   type ReportScopeQuery,
 } from './report-scope.service';
@@ -37,6 +43,7 @@ export type SalesByHierarchyQuery = Pick<
   | 'timeFrom'
   | 'timeTo'
   | 'weekdays'
+  | 'locale'
 > & {
   parentId?: string;
   groupBy?: HierarchyGroupBy;
@@ -69,7 +76,6 @@ export const SALES_BY_HIERARCHY_CSV_HEADERS = [
 ];
 
 const PATH_SEPARATOR = ' > ';
-const REFUNDS_ROW_LABEL = 'REEMBOLSOS (no asignados a productos)';
 
 export function toHierarchyLines(
   records: HierarchyLineRecord[],
@@ -114,22 +120,30 @@ export async function findHierarchyRecords(
   ];
 }
 
-function kindLabel(node: HierarchyNode, groupBy: HierarchyGroupBy): string {
+function kindLabel(
+  node: HierarchyNode,
+  groupBy: HierarchyGroupBy,
+  locale: ReportLocale,
+): string {
+  const literals = reportLiterals(locale);
+
   if (groupBy === 'station') {
-    return 'Estacion';
+    return literals.station;
   }
 
-  return node.kind === 'item' ? 'Producto' : 'Categoria';
+  return node.kind === 'item' ? literals.product : literals.category;
 }
 
 export function hierarchyToCsvRows(
   response: SalesByHierarchyResponse,
+  locale: ReportLocale = 'es',
 ): CsvCell[][] {
+  const literals = reportLiterals(locale);
   const formatShare = (share: number): string =>
     share.toFixed(2).replace('.', ',');
   const rows: CsvCell[][] = response.nodes.map((node) => [
     node.path.join(PATH_SEPARATOR),
-    kindLabel(node, response.groupBy),
+    kindLabel(node, response.groupBy, locale),
     node.level,
     Number(node.amount),
     node.quantity,
@@ -139,7 +153,7 @@ export function hierarchyToCsvRows(
   ]);
 
   rows.push([
-    'TOTAL',
+    literals.total,
     '',
     null,
     Number(response.totals.amount),
@@ -150,7 +164,7 @@ export function hierarchyToCsvRows(
   ]);
 
   rows.push([
-    REFUNDS_ROW_LABEL,
+    literals.refundsNotAssigned,
     '',
     null,
     Number(response.refunds.consumption),
@@ -193,18 +207,24 @@ export class GetSalesByHierarchyService {
       fullAccessOnly: true,
     });
     const response = await this.build(scope, query);
+    const locale = normalizeReportLocale(query.locale);
 
     async function* lines(): AsyncGenerator<CsvCell[]> {
       await Promise.resolve();
 
-      for (const row of hierarchyToCsvRows(response)) {
+      for (const row of hierarchyToCsvRows(response, locale)) {
         yield row;
       }
     }
 
     return {
       filename: `jerarquia-ventas_${branchId}_${scope.from}_${scope.to}.csv`,
-      stream: csvStream(SALES_BY_HIERARCHY_CSV_HEADERS, lines()),
+      stream: csvStream(
+        locale === 'en'
+          ? EN_CSV_HEADERS.hierarchy
+          : SALES_BY_HIERARCHY_CSV_HEADERS,
+        lines(),
+      ),
     };
   }
 

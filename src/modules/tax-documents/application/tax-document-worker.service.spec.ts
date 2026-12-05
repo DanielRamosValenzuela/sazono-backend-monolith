@@ -425,11 +425,20 @@ describe('TaxDocumentWorkerService', () => {
       expect(ctx.push.notifyBranchRoles).toHaveBeenCalledWith(
         'br',
         [Role.ADMIN],
-        expect.objectContaining({
-          title: 'Boleta sin emitir',
-          data: { type: 'TAX_DOCUMENT_STUCK', documentId: 'td-1' },
-        }),
+        expect.any(Function),
       );
+      const payload = ctx.push.notifyBranchRoles.mock.calls[0][2] as (
+        locale: 'es' | 'en',
+      ) => unknown;
+      expect(payload('es')).toEqual({
+        title: 'Boleta sin emitir',
+        body: 'Una boleta no se pudo emitir. Revisa Facturación.',
+        data: { type: 'TAX_DOCUMENT_STUCK', documentId: 'td-1' },
+      });
+      expect(payload('en')).toMatchObject({
+        title: 'Receipt not issued',
+        body: 'A receipt could not be issued. Check Invoicing.',
+      });
     });
 
     it('keeps retrying hourly after the fast attempts while the document is young', async () => {

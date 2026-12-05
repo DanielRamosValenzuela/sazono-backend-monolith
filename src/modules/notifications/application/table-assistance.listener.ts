@@ -5,6 +5,7 @@ import {
   TABLE_ASSISTANCE_REQUESTED_EVENT,
   type TableAssistanceRequestedEvent,
 } from '../../floor/domain/table-assistance';
+import { assistance, type PushLocale } from '../domain/push-text';
 import { PushNotificationService } from './push-notification.service';
 
 @Injectable()
@@ -15,18 +16,14 @@ export class TableAssistanceListener {
 
   @OnEvent(TABLE_ASSISTANCE_REQUESTED_EVENT)
   async handle(event: TableAssistanceRequestedEvent): Promise<void> {
-    const payload = {
-      title: event.type === 'BILL' ? 'Piden la cuenta' : 'Llaman al mesero',
-      body:
-        event.type === 'BILL'
-          ? `${event.tableName}: el comensal pide la cuenta.`
-          : `${event.tableName}: el comensal necesita al mesero.`,
+    const payload = (locale: PushLocale) => ({
+      ...assistance(locale, event.type, event.tableName),
       data: {
         type: TABLE_ASSISTANCE_REQUESTED_EVENT,
         tableId: event.tableId,
         assistance: event.type,
       },
-    };
+    });
 
     if (event.assignedStaffUserId) {
       await this.pushNotificationService.sendToStaffUsers(

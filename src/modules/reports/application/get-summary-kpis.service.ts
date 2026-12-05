@@ -20,6 +20,11 @@ import {
   type InsightsQuery,
 } from './insights-shared';
 import { ReportScopeService } from './report-scope.service';
+import {
+  EN_CSV_HEADERS,
+  EN_KPI_LABELS,
+  normalizeReportLocale,
+} from './report-text-en';
 import type { ReportScope } from './report-types';
 
 export const KPI_COMPARES = ['previous'] as const;
@@ -193,17 +198,18 @@ export class GetSummaryKpisService {
       true,
     );
     const response = await this.build(scope, query.compare === 'previous');
+    const english = normalizeReportLocale(query.locale) === 'en';
 
     return rowsCsv(
       `indicadores_${branchId}_${scope.from}_${scope.to}.csv`,
-      SUMMARY_KPIS_CSV_HEADERS,
+      english ? EN_CSV_HEADERS.kpis : SUMMARY_KPIS_CSV_HEADERS,
       KPI_KEYS.map((key) => {
         const delta = response.delta?.[key] ?? null;
         const current = response.current[key];
         const previous = response.previous?.[key] ?? null;
 
         return [
-          KPI_LABELS[key],
+          (english ? EN_KPI_LABELS : KPI_LABELS)[key],
           current === null ? null : Number(current),
           previous === null ? null : Number(previous),
           delta ? Number(delta.absolute) : null,

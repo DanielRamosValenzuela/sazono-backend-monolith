@@ -91,6 +91,16 @@ export class OpenTabsQueryDto extends PickType(ReportCommonFilterDto, [
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({
+    enum: ['es', 'en'],
+    default: 'es',
+    description:
+      'Idioma de los encabezados y etiquetas del CSV. Solo aplica con format=csv.',
+  })
+  @IsOptional()
+  @IsIn(['es', 'en'])
+  locale?: 'es' | 'en';
 }
 
 export class DailyZQueryDto {

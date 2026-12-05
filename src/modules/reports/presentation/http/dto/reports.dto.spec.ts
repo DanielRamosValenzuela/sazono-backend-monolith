@@ -6,6 +6,7 @@ import {
   ReportRangeQueryDto,
   SalesByHierarchyQueryDto,
 } from './reports.dto';
+import { OpenTabsQueryDto } from './reports-insights.dto';
 
 function errorsFor<T extends object>(
   type: new () => T,
@@ -79,4 +80,18 @@ describe('report query DTOs', () => {
       errorsFor(PaymentsReportQueryDto, { paymentStatus: 'WHATEVER' }),
     ).toContain('paymentStatus');
   });
+});
+
+describe('CSV locale parameter', () => {
+  it.each([ReportRangeQueryDto, SalesByHierarchyQueryDto, OpenTabsQueryDto])(
+    'accepts es, en and omitted, rejects fr in %p',
+    (type) => {
+      expect(errorsFor(type, { format: 'csv', locale: 'es' })).toEqual([]);
+      expect(errorsFor(type, { format: 'csv', locale: 'en' })).toEqual([]);
+      expect(errorsFor(type, { format: 'csv' })).toEqual([]);
+      expect(errorsFor(type, { format: 'csv', locale: 'fr' })).toContain(
+        'locale',
+      );
+    },
+  );
 });

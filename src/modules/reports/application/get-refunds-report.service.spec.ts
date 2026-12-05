@@ -15,6 +15,7 @@ import {
 } from './get-refunds-report.service';
 import { decodeCursor } from './report-cursor';
 import { ReportScopeService } from './report-scope.service';
+import { EN_CSV_HEADERS } from './report-text-en';
 import { EMPTY_FILTERS, type ReportScope } from './report-types';
 
 const BOM = String.fromCharCode(0xfeff);
@@ -469,6 +470,43 @@ describe('GetRefundsReportService', () => {
     expect(lines[1]).toContain("'=Peligro");
     expect(lines[lines.length - 1].startsWith('TOTAL;1;')).toBe(true);
     expect(new Set(lines.map((line) => line.split(';').length)).size).toBe(1);
+  });
+
+  it('streams the refunds CSV in English with translated headers, method, reason and total', async () => {
+    findRefundsPageMock.mockResolvedValue([
+      record({ requested_by_name: 'Nota' }),
+    ]);
+    findRefundTotalsMock.mockResolvedValue([
+      totalRecord({ count: 1, amount: '3000.00', tip: '0.00' }),
+    ]);
+    const read = async (locale?: string) => {
+      const download = await service.executeCsv(authUser, 'branch-1', {
+        from: '2026-07-14',
+        to: '2026-07-15',
+        locale,
+      });
+      let text = '';
+
+      for await (const chunk of download.stream) {
+        text += String(chunk);
+      }
+
+      return text.split('\r\n').filter((line) => line.length > 0);
+    };
+
+    expect(await read('es')).toEqual(await read());
+
+    const en = await read('en');
+
+    expect(en[0]).toBe(BOM + EN_CSV_HEADERS.refunds.join(';'));
+    expect(
+      en[1].startsWith(
+        '15-07-2026 23:30;7;Mesa 1;Cash;MANUAL;3000;3000;0;2521;479;Customer complaint;',
+      ),
+    ).toBe(true);
+    expect(en[1]).toContain(';Nota;');
+    expect(en[en.length - 1].startsWith('TOTAL;1;')).toBe(true);
+    expect(en[1].split(';')).toHaveLength(en[0].split(';').length);
   });
 
   it('dates a refund that never completed with the day it was requested in the CSV', async () => {
