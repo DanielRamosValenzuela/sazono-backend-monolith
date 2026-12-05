@@ -40,6 +40,9 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `DELETE /api/v1/menus/items/:menuItemId` — elimina un item de una carta DRAFT (204)
 - `DELETE /api/v1/menus/modifier-groups/:modifierGroupId?detach=true|false` — elimina un grupo de modificadores con sus opciones (204)
 - `DELETE /api/v1/menus/modifier-options/:modifierOptionId` — elimina una opción de modificador con sus sub-grupos (204)
+- `GET /api/v1/menus/:menuId/export?format=json|csv` — descarga la carta como archivo (solo `ADMIN`, doc 62)
+- `POST /api/v1/menus/import/preview` y `POST /api/v1/menus/import` — multipart (`file`, `branchId`, `name`, `createMissingStations`, `defaultStationId`): revisan e importan un JSON de Sazono o un CSV como carta nueva en `DRAFT` (solo `ADMIN`, doc 62)
+- `POST /api/v1/menus/:menuId/copy-to-branch/preview` y `POST /api/v1/menus/:menuId/copy-to-branch` — copian una carta a otra sucursal del mismo restaurante como `DRAFT` (`ADMIN` en ambas sucursales, doc 62)
 
 Los cinco `DELETE` y el detalle de sus conflictos están en "Eliminación de cartas, categorías, items, grupos y opciones".
 
