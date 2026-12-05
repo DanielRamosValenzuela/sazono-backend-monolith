@@ -34,7 +34,7 @@ La eliminación borra, en una transacción, las traducciones de las categorías 
 
 ## Copiar a otra sucursal y duplicar
 
-Duplicar vive dentro de una sucursal y comparte los grupos de modificadores. Copiar a otra sucursal (`POST /menus/:menuId/copy-to-branch`, doc 62) usa el mismo flujo de revisión y escritura que importar un archivo: empareja las estaciones por nombre (o las crea si el administrador lo autoriza) y, para cada grupo de modificadores, reutiliza el grupo de la sucursal de destino con la misma estructura o crea uno nuevo, porque los grupos son por sucursal. La carta de origen no se modifica y la copia siempre queda en `DRAFT`. Hasta que lleguen las fases siguientes, la copia no lleva las ventanas horarias de categoría ni las traducciones de modificadores.
+Duplicar vive dentro de una sucursal y comparte los grupos de modificadores. Copiar a otra sucursal (`POST /menus/:menuId/copy-to-branch`, doc 62) usa el mismo flujo de revisión y escritura que importar un archivo: empareja las estaciones por nombre (o las crea si el administrador lo autoriza) y, para cada grupo de modificadores, reutiliza el grupo de la sucursal de destino con la misma estructura o crea uno nuevo, porque los grupos son por sucursal. La carta de origen no se modifica y la copia siempre queda en `DRAFT`. La copia lleva las ventanas horarias de categoría, las etiquetas dietéticas de los productos y las traducciones de los grupos y las opciones que se crean en el destino; los grupos que se reutilizan por firma conservan las traducciones que ya tenían.
 
 ## Flujo recomendado para cambiar un precio
 
