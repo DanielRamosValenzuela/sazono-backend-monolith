@@ -13,12 +13,14 @@ import {
   TableStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { safeTimeZone } from '../../../common/time/restaurant-time';
 import { lockBill } from '../../billing/application/lock-bill';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import {
   isQrBranchAvailable,
   isQrOrderingEnabled,
 } from '../../floor/domain/qr-branch-availability';
+import { evaluateQrOrdering } from '../../menus/domain/availability-schedule';
 import { ORDER_INCLUDE, QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { insertOrderItems } from './insert-order-items';
@@ -74,7 +76,7 @@ export class CreateQrOrderService {
         branch: {
           include: {
             settings: true,
-            restaurant: { select: { status: true } },
+            restaurant: { select: { status: true, timezone: true } },
           },
         },
       },
@@ -89,9 +91,36 @@ export class CreateQrOrderService {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 
-    if (!isQrOrderingEnabled(table.branch.settings)) {
+    const ordering = evaluateQrOrdering({
+      manualEnabled: isQrOrderingEnabled(table.branch.settings),
+      openingHours: table.branch.settings?.openingHours,
+      now: new Date(),
+      timeZone: safeTimeZone(table.branch.restaurant.timezone),
+    });
+
+    if (!ordering.open) {
+      if (idempotencyKey) {
+        const existing = await this.findByKey(table.branchId, idempotencyKey);
+
+        if (existing) {
+          return this.replay(existing, table.id, dto);
+        }
+      }
+
       throw new BadRequestException(
-        'La sucursal no tiene habilitados los pedidos por QR.',
+        ordering.closedReason === 'OUTSIDE_HOURS'
+          ? {
+              code: 'QR_ORDERING_CLOSED',
+              reason: 'OUTSIDE_HOURS',
+              nextOpenAt: ordering.nextOpenAt?.toISOString() ?? null,
+              message:
+                'Ahora estamos fuera de horario y no recibimos pedidos por QR.',
+            }
+          : {
+              code: 'QR_ORDERING_CLOSED',
+              reason: 'MANUAL',
+              message: 'La sucursal no tiene habilitados los pedidos por QR.',
+            },
       );
     }
 

@@ -217,14 +217,256 @@ describe('CreateQrOrderService', () => {
     expect(transactionMock).toHaveBeenCalledTimes(3);
   });
 
-  it('rejects QR orders when the branch disabled QR ordering', async () => {
+  it('rejects QR orders when the branch disabled QR ordering without resolving items', async () => {
     tableFindUniqueMock.mockResolvedValue(
       availableTable({ qrOrderingEnabled: false }),
     );
 
-    await expect(placeOrder(service)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    const error = await placeOrder(service).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toEqual({
+      code: 'QR_ORDERING_CLOSED',
+      reason: 'MANUAL',
+      message: 'La sucursal no tiene habilitados los pedidos por QR.',
+    });
+    expect(resolveMock).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(orderFindFirstMock).not.toHaveBeenCalled();
+  });
+
+  describe('opening hours', () => {
+    const WEEKDAYS = [1, 2, 3, 4, 5].map((day) => ({
+      day,
+      open: '08:00',
+      close: '20:00',
+    }));
+    const KEY = 'qr-order-key-hours';
+    const dto: CreateQrOrderDto = {
+      items: [{ menuItemId: 'menu-item-1', quantity: 1 }],
+    };
+    const withHours = (
+      openingHours: unknown,
+      qrOrderingEnabled = true,
+      timezone: string | undefined = 'America/Santiago',
+    ) => ({
+      ...availableTable({ qrOrderingEnabled, openingHours }),
+      branch: {
+        ...availableTable().branch,
+        restaurant: { status: RestaurantStatus.ACTIVE, timezone },
+        settings: { qrOrderingEnabled, openingHours },
+      },
+    });
+    const setNow = (iso: string) => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(iso));
+    };
+    const storedOrder = () => ({
+      id: 'order-9',
+      status: OrderStatus.AWAITING_PAYMENT,
+      createdAt: new Date('2026-12-07T12:00:00.000Z'),
+      notes: null,
+      tableSession: { tableId: 'table-1' },
+      orderItems: [
+        {
+          id: 'order-item-9',
+          menuItemId: 'menu-item-1',
+          nameSnapshot: 'Pisco Sour',
+          priceSnapshot: new Prisma.Decimal(5900),
+          quantity: 1,
+          notes: null,
+          status: OrderItemStatus.PENDING,
+          modifiers: [],
+        },
+      ],
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('creates the order inside the opening hours', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+
+      await expect(placeOrder(service)).resolves.toMatchObject({
+        orderId: 'order-1',
+      });
+    });
+
+    it('creates the order when there is no schedule', async () => {
+      setNow('2026-12-07T03:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(null));
+
+      await expect(placeOrder(service)).resolves.toMatchObject({
+        orderId: 'order-1',
+      });
+    });
+
+    it('rejects outside the opening hours with the reason and the next opening, without resolving items or opening a transaction', async () => {
+      setNow('2026-12-11T21:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+
+      const error = await placeOrder(service).catch(
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getStatus()).toBe(400);
+      expect((error as BadRequestException).getResponse()).toEqual({
+        code: 'QR_ORDERING_CLOSED',
+        reason: 'OUTSIDE_HOURS',
+        nextOpenAt: '2026-12-14T11:00:00.000Z',
+        message:
+          'Ahora estamos fuera de horario y no recibimos pedidos por QR.',
+      });
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(orderFindFirstMock).not.toHaveBeenCalled();
+    });
+
+    it('lets the manual switch win over an open schedule', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS, false));
+
+      await expect(placeOrder(service)).rejects.toMatchObject({
+        response: { code: 'QR_ORDERING_CLOSED', reason: 'MANUAL' },
+      });
+    });
+
+    it('looks the key up exactly once when closed and the key is new', async () => {
+      setNow('2026-12-11T21:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+      orderFindFirstMock.mockResolvedValue(null);
+
+      await expect(
+        service.execute('qr-token-1', dto, KEY),
+      ).rejects.toMatchObject({
+        response: { code: 'QR_ORDERING_CLOSED', reason: 'OUTSIDE_HOURS' },
+      });
+      expect(orderFindFirstMock).toHaveBeenCalledTimes(1);
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('replays the original order for the same key after the schedule closed', async () => {
+      setNow('2026-12-11T21:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const result = await service.execute('qr-token-1', dto, KEY);
+
+      expect(result.orderId).toBe('order-9');
+      expect(resolveMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('replays the original order for the same key after a manual close', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS, false));
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const result = await service.execute('qr-token-1', dto, KEY);
+
+      expect(result.orderId).toBe('order-9');
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 IDEMPOTENCY_KEY_REUSED for a closed branch when the key belongs to another payload', async () => {
+      setNow('2026-12-11T21:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const error = await service
+        .execute(
+          'qr-token-1',
+          { items: [{ menuItemId: 'menu-item-1', quantity: 3 }] },
+          KEY,
+        )
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'IDEMPOTENCY_KEY_REUSED',
+      });
+    });
+
+    it('does not read the order table on the open path without a key', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+
+      await placeOrder(service);
+
+      expect(orderFindFirstMock).not.toHaveBeenCalled();
+    });
+
+    it('propagates ITEM_OUT_OF_SCHEDULE from the resolver when the branch is open', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+      resolveMock.mockRejectedValue(
+        new BadRequestException({ code: 'ITEM_OUT_OF_SCHEDULE' }),
+      );
+
+      await expect(placeOrder(service)).rejects.toMatchObject({
+        response: { code: 'ITEM_OUT_OF_SCHEDULE' },
+      });
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('prefers the replay over ITEM_OUT_OF_SCHEDULE for an open branch', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(withHours(WEEKDAYS));
+      resolveMock.mockRejectedValue(
+        new BadRequestException({ code: 'ITEM_OUT_OF_SCHEDULE' }),
+      );
+      orderFindFirstMock.mockResolvedValue(storedOrder());
+
+      const result = await service.execute('qr-token-1', dto, KEY);
+
+      expect(result.orderId).toBe('order-9');
+    });
+
+    it('falls back to America/Santiago for an invalid or missing timezone', async () => {
+      setNow('2026-12-11T21:00:00-03:00');
+
+      for (const timezone of ['Mars/Olympus', undefined]) {
+        tableFindUniqueMock.mockResolvedValue(
+          withHours(WEEKDAYS, true, timezone),
+        );
+
+        await expect(placeOrder(service)).rejects.toMatchObject({
+          response: { reason: 'OUTSIDE_HOURS' },
+        });
+      }
+    });
+
+    it('evaluates the schedule in the timezone of the restaurant', async () => {
+      setNow('2026-12-07T10:00:00-03:00');
+      tableFindUniqueMock.mockResolvedValue(
+        withHours(WEEKDAYS, true, 'Asia/Tokyo'),
+      );
+
+      await expect(placeOrder(service)).rejects.toMatchObject({
+        response: { reason: 'OUTSIDE_HOURS' },
+      });
+    });
+
+    it('reads the restaurant timezone in the table lookup', async () => {
+      tableFindUniqueMock.mockResolvedValue(withHours(null));
+
+      await placeOrder(service);
+
+      expect(tableFindUniqueMock.mock.calls[0][0]).toMatchObject({
+        include: {
+          branch: {
+            include: {
+              settings: true,
+              restaurant: { select: { status: true, timezone: true } },
+            },
+          },
+        },
+      });
+    });
   });
 
   it('treats a branch without a settings row as QR ordering enabled, like the menu endpoint', async () => {

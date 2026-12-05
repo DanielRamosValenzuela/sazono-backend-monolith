@@ -12,6 +12,7 @@ import {
   type ModifierTreeGroup,
   type ModifierTreeOption,
 } from '../domain/modifier-tree';
+import { parseStoredAvailability } from '../domain/availability-schedule';
 import type {
   MenuDetailResponseDto,
   MenuListItemResponseDto,
@@ -224,6 +225,7 @@ type MenuDetailWithRelations = {
     sortOrder: number;
     status: MenuCategoryStatus;
     parentId: string | null;
+    availability: unknown;
     items: Array<{
       id: string;
       name: string;
@@ -306,6 +308,7 @@ export const mapMenuDetail = (
     sortOrder: category.sortOrder,
     status: category.status,
     parentId: category.parentId,
+    availability: parseStoredAvailability(category.availability),
     translations: translationsByEntity.get(category.id) ?? [],
     items: category.items.map((item) => ({
       menuItemId: item.id,
@@ -343,6 +346,7 @@ type QrMenuSource = {
     sortOrder: number;
     status: MenuCategoryStatus;
     parentId: string | null;
+    availability: unknown;
     items: Array<{
       id: string;
       name: string;
@@ -384,7 +388,15 @@ const toQrModifierGroup = (
 
 export type QrMenuContent = Omit<
   QrMenuResponseDto,
-  'qrOrderingEnabled' | 'table' | 'restaurantName' | 'branchName'
+  | 'qrOrderingEnabled'
+  | 'orderingClosedReason'
+  | 'nextOpenAt'
+  | 'timeZone'
+  | 'hasSchedule'
+  | 'hiddenCategories'
+  | 'table'
+  | 'restaurantName'
+  | 'branchName'
 >;
 
 export const mapQrMenu = (
@@ -409,6 +421,7 @@ export const mapQrMenu = (
       sortOrder: category.sortOrder,
       status: category.status,
       parentId: category.parentId,
+      availability: parseStoredAvailability(category.availability),
       items: category.items.map((item) => {
         const translation = translationOf(item.id);
 

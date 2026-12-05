@@ -5,7 +5,10 @@ import {
   PreparationStationStatus,
   Prisma,
 } from '@prisma/client';
+import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { safeTimeZone } from '../../../common/time/restaurant-time';
+import { firstOutOfScheduleAncestor } from '../../menus/domain/availability-schedule';
 import { categoryPathOf } from '../../menus/application/menu-category-tree';
 import {
   resolveModifierSelection,
@@ -37,14 +40,17 @@ export type OrderableMenuItem = {
 
 @Injectable()
 export class OrderableMenuItemResolverService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly branchTimezoneService: BranchTimezoneService,
+  ) {}
   async resolve(
     branchId: string,
     itemDtos: CreateOrderItemDto[],
   ): Promise<OrderableMenuItem[]> {
     const menuItemIds = [...new Set(itemDtos.map((item) => item.menuItemId))];
 
-    const [branchSettings, menuItems] = await Promise.all([
+    const [branchSettings, menuItems, clock] = await Promise.all([
       this.prisma.branchSettings.findUnique({
         where: {
           branchId,
@@ -54,7 +60,11 @@ export class OrderableMenuItemResolverService {
         },
       }),
       this.loadMenuItems(menuItemIds),
+      this.branchTimezoneService.findClock(branchId),
     ]);
+
+    const now = new Date();
+    const timeZone = safeTimeZone(clock?.timeZone);
 
     const defaultMenu = branchSettings?.defaultMenu;
 
@@ -93,6 +103,26 @@ export class OrderableMenuItemResolverService {
         throw new BadRequestException(
           `El item "${menuItem.name}" no esta disponible para ordenar.`,
         );
+      }
+
+      const outOfSchedule = firstOutOfScheduleAncestor(
+        [
+          menuItem.menuCategory,
+          menuItem.menuCategory.parent,
+          menuItem.menuCategory.parent?.parent,
+        ].filter((category) => category !== null && category !== undefined),
+        now,
+        timeZone,
+      );
+
+      if (outOfSchedule) {
+        throw new BadRequestException({
+          code: 'ITEM_OUT_OF_SCHEDULE',
+          message: `El ítem "${menuItem.name}" no está disponible en este horario.`,
+          itemName: menuItem.name,
+          categoryName: outOfSchedule.categoryName,
+          nextAvailableAt: outOfSchedule.nextAvailableAt?.toISOString() ?? null,
+        });
       }
 
       if (

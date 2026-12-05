@@ -9,10 +9,15 @@ import {
 import { CACHE_STORE } from '../../../common/cache/cache-store';
 import type { CacheStore } from '../../../common/cache/cache-store';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { safeTimeZone } from '../../../common/time/restaurant-time';
 import {
   isQrBranchAvailable,
   isQrOrderingEnabled,
 } from '../../floor/domain/qr-branch-availability';
+import {
+  evaluateQrOrdering,
+  partitionCategoriesBySchedule,
+} from '../domain/availability-schedule';
 import { keepReachableCategories } from './menu-category-tree';
 import {
   groupTranslationsByEntity,
@@ -47,10 +52,13 @@ export class GetPublishedMenuByQrService {
           select: {
             name: true,
             status: true,
-            restaurant: { select: { name: true, status: true } },
+            restaurant: {
+              select: { name: true, status: true, timezone: true },
+            },
             settings: {
               select: {
                 qrOrderingEnabled: true,
+                openingHours: true,
                 defaultMenu: {
                   select: {
                     id: true,
@@ -84,8 +92,15 @@ export class GetPublishedMenuByQrService {
       );
     }
 
+    const now = new Date();
+    const timeZone = safeTimeZone(table.branch.restaurant.timezone);
+    const ordering = evaluateQrOrdering({
+      manualEnabled: isQrOrderingEnabled(table.branch.settings),
+      openingHours: table.branch.settings?.openingHours,
+      now,
+      timeZone,
+    });
     const qrContext = {
-      qrOrderingEnabled: isQrOrderingEnabled(table.branch.settings),
       table: { code: table.code, name: table.name },
       restaurantName: table.branch.restaurant.name,
       branchName: table.branch.name,
@@ -103,16 +118,79 @@ export class GetPublishedMenuByQrService {
       defaultMenu.version,
       translationLocale,
     );
-    const cached = await this.cache.get<QrMenuContent>(cacheKey);
+    let content = await this.cache.get<QrMenuContent>(cacheKey);
 
-    if (cached) {
-      return { ...cached, ...qrContext };
+    if (!content) {
+      content = await this.buildMenu(defaultMenu.id, translationLocale);
+      await this.cache.set(cacheKey, content, QR_MENU_CACHE_TTL_MS);
     }
 
-    const content = await this.buildMenu(defaultMenu.id, translationLocale);
-    await this.cache.set(cacheKey, content, QR_MENU_CACHE_TTL_MS);
+    return {
+      ...content,
+      ...this.applySchedule(content, ordering, now, timeZone),
+      ...qrContext,
+    };
+  }
 
-    return { ...content, ...qrContext };
+  private applySchedule(
+    content: QrMenuContent,
+    ordering: ReturnType<typeof evaluateQrOrdering>,
+    now: Date,
+    timeZone: string,
+  ): Pick<
+    QrMenuResponseDto,
+    | 'categories'
+    | 'qrOrderingEnabled'
+    | 'orderingClosedReason'
+    | 'nextOpenAt'
+    | 'timeZone'
+    | 'hasSchedule'
+    | 'hiddenCategories'
+  > {
+    const closed = {
+      qrOrderingEnabled: ordering.open,
+      orderingClosedReason: ordering.closedReason,
+      nextOpenAt: ordering.nextOpenAt?.toISOString() ?? null,
+      timeZone,
+    };
+    const hasCategoryWindows = content.categories.some((category) =>
+      Boolean(category.availability),
+    );
+    const hasSchedule = ordering.hasHours || hasCategoryWindows;
+
+    if (!ordering.open || !hasCategoryWindows) {
+      return {
+        ...closed,
+        categories: content.categories,
+        hasSchedule,
+        hiddenCategories: [],
+      };
+    }
+
+    const { visibleIds, hidden } = partitionCategoriesBySchedule(
+      content.categories.map((category) => ({
+        id: category.menuCategoryId,
+        parentId: category.parentId,
+        name: category.name,
+        availability: category.availability,
+        hasItems: category.items.length > 0,
+      })),
+      now,
+      timeZone,
+    );
+
+    return {
+      ...closed,
+      categories: content.categories.filter((category) =>
+        visibleIds.has(category.menuCategoryId),
+      ),
+      hasSchedule,
+      hiddenCategories: hidden.map((category) => ({
+        menuCategoryId: category.id,
+        name: category.name,
+        nextAvailableAt: category.nextAvailableAt?.toISOString() ?? null,
+      })),
+    };
   }
 
   private async buildMenu(

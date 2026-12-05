@@ -45,12 +45,14 @@ describe('mapMenuDetail', () => {
     id: string,
     parentId: string | null,
     sortOrder: number,
+    availability: unknown = null,
   ) => ({
     id,
     name: id,
     sortOrder,
     status: 'ACTIVE' as const,
     parentId,
+    availability,
     items: [],
   });
 
@@ -100,6 +102,7 @@ describe('mapMenuDetail', () => {
       },
     ]);
     expect(Object.keys(detail.categories[0]).sort()).toEqual([
+      'availability',
       'items',
       'menuCategoryId',
       'name',
@@ -108,6 +111,40 @@ describe('mapMenuDetail', () => {
       'status',
       'translations',
     ]);
+  });
+
+  it.each([
+    [
+      'a valid window',
+      { days: [3, 1], from: '07:00', until: '12:00' },
+      { days: [1, 3], from: '07:00', until: '12:00' },
+    ],
+    [
+      'a day only window',
+      { days: [2] },
+      { days: [2], from: null, until: null },
+    ],
+    ['null', null, null],
+    ['undefined', undefined, null],
+    ['a corrupt string', 'x', null],
+    ['a corrupt array', [], null],
+    ['an object without shape', { foo: 1 }, null],
+    [
+      'a window without restriction',
+      { days: null, from: null, until: null },
+      null,
+    ],
+  ])('maps %s to an explicit availability key', (_label, stored, expected) => {
+    const detail = mapMenuDetail(
+      { ...baseMenu, categories: [category('c', null, 0, stored)] },
+      false,
+    );
+    const json = JSON.parse(JSON.stringify(detail)) as {
+      categories: Array<Record<string, unknown>>;
+    };
+
+    expect(detail.categories[0].availability).toEqual(expected);
+    expect(json.categories[0]).toHaveProperty('availability', expected);
   });
 });
 
@@ -357,6 +394,33 @@ describe('mapQrMenu', () => {
     expect(result.categories[0].name).toBe('Fondos');
     expect(result.categories[0].items[0].name).toBe('Beef');
     expect(result.categories[0].items[0].description).toBe('Con papas');
+  });
+
+  it.each([
+    [
+      'a valid window',
+      { days: [5], from: '20:00', until: '02:00' },
+      { days: [5], from: '20:00', until: '02:00' },
+    ],
+    ['null', null, null],
+    ['undefined from an old cached menu', undefined, null],
+    ['a corrupt value', 42, null],
+  ])('keeps the availability key with %s', (_label, stored, expected) => {
+    const source = menu([]) as unknown as {
+      categories: Array<Record<string, unknown>>;
+    };
+
+    source.categories[0].availability = stored;
+
+    const result = mapQrMenu(
+      source as unknown as Parameters<typeof mapQrMenu>[0],
+    );
+    const json = JSON.parse(JSON.stringify(result)) as {
+      categories: Array<Record<string, unknown>>;
+    };
+
+    expect(result.categories[0].availability).toEqual(expected);
+    expect(json.categories[0]).toHaveProperty('availability', expected);
   });
 });
 

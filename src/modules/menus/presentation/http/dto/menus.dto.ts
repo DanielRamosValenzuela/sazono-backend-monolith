@@ -15,10 +15,12 @@ import {
   ArrayUnique,
   IsArray,
   IsBoolean,
+  IsDefined,
   IsEnum,
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -26,6 +28,8 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { DIETARY_TAGS, type DietaryTag } from '../../../domain/dietary-tags';
 
@@ -400,6 +404,50 @@ export class MenuCategoryResponseDto {
   parentId!: string | null;
 }
 
+export class CategoryAvailabilityDto {
+  @ApiProperty({
+    type: [Number],
+    nullable: true,
+    description:
+      'Dias de la semana (1 = lunes a 7 = domingo) en que la categoria esta disponible. null = todos los dias.',
+  })
+  days!: number[] | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '07:00',
+    description: 'Hora de inicio HH:mm (24 h). null = todo el dia.',
+  })
+  from!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '12:00',
+    description:
+      'Hora de termino HH:mm (24 h). Si es menor o igual que from, termina al dia siguiente (00:00 = fin del dia). null = todo el dia.',
+  })
+  until!: string | null;
+}
+
+export class ScheduleHiddenCategoryDto {
+  @ApiProperty({ format: 'uuid' })
+  menuCategoryId!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Proxima vez que la categoria vuelve a estar vigente (ISO UTC).',
+  })
+  nextAvailableAt!: string | null;
+}
+
 class MenuCategoryDetailResponseDto {
   @ApiProperty({ format: 'uuid' })
   menuCategoryId!: string;
@@ -427,6 +475,15 @@ class MenuCategoryDetailResponseDto {
 
   @ApiProperty({ type: [TranslationResponseDto] })
   translations!: TranslationResponseDto[];
+
+  @ApiProperty({
+    type: CategoryAvailabilityDto,
+    nullable: true,
+    required: false,
+    description:
+      'Ventana horaria de la categoria (null = siempre disponible). La clave siempre viaja; ausente solo con un backend antiguo.',
+  })
+  availability!: CategoryAvailabilityDto | null;
 
   @ApiProperty({ type: [MenuItemSummaryResponseDto] })
   items!: MenuItemSummaryResponseDto[];
@@ -555,6 +612,24 @@ export class MenuDetailResponseDto {
 
   @ApiProperty({ type: [MenuCategoryDetailResponseDto] })
   categories!: MenuCategoryDetailResponseDto[];
+}
+
+export class StaffPublishedMenuResponseDto extends MenuDetailResponseDto {
+  @ApiProperty({
+    type: [ScheduleHiddenCategoryDto],
+    description:
+      'Categorias de nivel superior ocultas ahora por su ventana horaria (maximo 10), con el nombre original de la carta.',
+  })
+  scheduleHidden!: ScheduleHiddenCategoryDto[];
+
+  @ApiProperty({ example: 'America/Santiago' })
+  timeZone!: string;
+
+  @ApiProperty({
+    description:
+      'true si alguna categoria activa de la carta tiene ventana horaria.',
+  })
+  hasSchedule!: boolean;
 }
 
 export class MenuPublishWarningDto {
@@ -698,6 +773,15 @@ export class QrMenuCategoryDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   parentId!: string | null;
 
+  @ApiProperty({
+    type: CategoryAvailabilityDto,
+    nullable: true,
+    required: false,
+    description:
+      'Ventana horaria de la categoria (null = siempre disponible). La clave siempre viaja; ausente solo con un backend antiguo.',
+  })
+  availability!: CategoryAvailabilityDto | null;
+
   @ApiProperty({ type: [QrMenuItemDto] })
   items!: QrMenuItemDto[];
 }
@@ -722,6 +806,47 @@ export class QrMenuResponseDto {
 
   @ApiProperty()
   qrOrderingEnabled!: boolean;
+
+  @ApiProperty({
+    enum: ['MANUAL', 'OUTSIDE_HOURS'],
+    nullable: true,
+    required: false,
+    description:
+      'Motivo por el que no se reciben pedidos por QR (interruptor manual o fuera del horario de atencion). null cuando estan abiertos.',
+  })
+  orderingClosedReason?: 'MANUAL' | 'OUTSIDE_HOURS' | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    required: false,
+    description:
+      'Proxima apertura (ISO UTC) cuando el motivo es OUTSIDE_HOURS.',
+  })
+  nextOpenAt?: string | null;
+
+  @ApiProperty({
+    required: false,
+    example: 'America/Santiago',
+    description: 'Zona horaria IANA de la sucursal.',
+  })
+  timeZone?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'true si la sucursal tiene horario de atencion o alguna categoria tiene ventana horaria (el cliente refresca la carta con mayor frecuencia).',
+  })
+  hasSchedule?: boolean;
+
+  @ApiProperty({
+    type: [ScheduleHiddenCategoryDto],
+    required: false,
+    description:
+      'Categorias de nivel superior ocultas ahora por su ventana horaria (maximo 10). Vacio cuando la sucursal esta cerrada.',
+  })
+  hiddenCategories?: ScheduleHiddenCategoryDto[];
 
   @ApiProperty({ type: [QrMenuCategoryDto] })
   categories!: QrMenuCategoryDto[];
@@ -1088,4 +1213,75 @@ export class MenuItemAvailabilityResponseDto {
 
   @ApiProperty()
   isAvailable!: boolean;
+}
+
+const TIME_OF_DAY_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TIME_OF_DAY_MESSAGE = 'La hora debe tener el formato HH:mm (24 horas).';
+
+export class CategoryAvailabilityInputDto {
+  @ApiPropertyOptional({
+    type: [Number],
+    nullable: true,
+    minItems: 1,
+    maxItems: 7,
+    description:
+      'Dias de la semana (1 = lunes a 7 = domingo). Sin el campo o null = todos los dias.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(7, { each: true })
+  days?: number[] | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '07:00',
+    description:
+      'Hora de inicio HH:mm (24 h). Va junto con until; ambos null = todo el dia.',
+  })
+  @IsOptional()
+  @Matches(TIME_OF_DAY_PATTERN, { message: TIME_OF_DAY_MESSAGE })
+  from?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '12:00',
+    description:
+      'Hora de termino HH:mm (24 h). Si es menor o igual que from, termina al dia siguiente (00:00 = fin del dia).',
+  })
+  @IsOptional()
+  @Matches(TIME_OF_DAY_PATTERN, { message: TIME_OF_DAY_MESSAGE })
+  until?: string | null;
+}
+
+export class SetCategoryAvailabilityDto {
+  @ApiProperty({
+    type: CategoryAvailabilityInputDto,
+    nullable: true,
+    description:
+      'Ventana horaria de la categoria. null la quita. La clave es obligatoria.',
+  })
+  @ValidateIf((dto: SetCategoryAvailabilityDto) => dto.availability !== null)
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CategoryAvailabilityInputDto)
+  availability!: CategoryAvailabilityInputDto | null;
+}
+
+export class CategoryAvailabilityResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  menuCategoryId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  menuId!: string;
+
+  @ApiProperty({ type: CategoryAvailabilityDto, nullable: true })
+  availability!: CategoryAvailabilityDto | null;
 }
