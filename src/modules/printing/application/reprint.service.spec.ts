@@ -106,6 +106,25 @@ describe('ReprintService', () => {
     expect(error.message).toBe('Solo se reimprimen comandas.');
   });
 
+  it.each(['PRECUENTA', 'RECEIPT', 'CREDIT_NOTE', 'Z_REPORT'])(
+    'answers 409 when reprinting a %s document',
+    async (kind) => {
+      const { service, prisma, tx } = setup();
+
+      prisma.printJob.findFirst.mockResolvedValue({
+        ...original,
+        kind,
+        stationTicketId: null,
+      });
+
+      const error = await service.reprintJob('job-0', actor).catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.message).toBe('Solo se reimprimen comandas.');
+      expect(tx.printJob.create).not.toHaveBeenCalled();
+    },
+  );
+
   it('locks the ticket row before computing the next reprint number', async () => {
     const { service, events } = setup();
 

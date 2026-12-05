@@ -3,6 +3,8 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { ReportsModule } from '../reports/reports.module';
+import { BillPrintService } from './application/bill-print.service';
 import { DeviceProtocolService } from './application/device-protocol.service';
 import { bindTicketCounterClient } from './application/enqueue-station-ticket-print';
 import { PrintAlertsService } from './application/print-alerts.service';
@@ -20,16 +22,22 @@ import { SimulatedTransport } from './infrastructure/simulated.transport';
 import { Tcp9100Transport } from './infrastructure/tcp9100.transport';
 import { DeviceAuthGuard } from './presentation/http/device-auth.guard';
 import { DevicePrintController } from './presentation/http/device-print.controller';
+import { BillPrintController } from './presentation/http/bill-print.controller';
 import { PrintingAdminController } from './presentation/http/printing-admin.controller';
 
 @Module({
-  imports: [AuditModule, AuthModule, NotificationsModule],
-  controllers: [PrintingAdminController, DevicePrintController],
+  imports: [AuditModule, AuthModule, NotificationsModule, ReportsModule],
+  controllers: [
+    PrintingAdminController,
+    BillPrintController,
+    DevicePrintController,
+  ],
   providers: [
     PrintingConfigService,
     PrintAlertsService,
     PrintWakeService,
     PrintersService,
+    BillPrintService,
     PrintJobsService,
     PrintDevicesService,
     DeviceProtocolService,

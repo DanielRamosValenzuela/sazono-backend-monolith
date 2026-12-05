@@ -575,7 +575,10 @@ function zCashRows(input: ZReportInput): BillRow[] {
   const rows: BillRow[] = [];
 
   for (const cashier of input.cashClosing.rows) {
-    rows.push(row(sanitizeText(cashier.name ?? 'Sin asignar'), '', true));
+    const name =
+      cashier.name ?? (input.cashierScoped ? input.printedBy : 'Sin asignar');
+
+    rows.push(row(sanitizeText(name), '', true));
     rows.push(money('Ventas en efectivo', Number(cashier.cashSales)));
     rows.push(money('Ingresos', Number(cashier.cashIn)));
     rows.push(money('Egresos', Number(cashier.cashOut)));

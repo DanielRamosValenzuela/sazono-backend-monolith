@@ -26,6 +26,7 @@ const config = {
   failedRetentionDays: 90,
   pendingMaxMinutes: 360,
   testPendingMaxMinutes: 15,
+  billPendingMaxMinutes: 15,
 } as unknown as PrintingConfigService;
 
 const doc = {
@@ -213,6 +214,44 @@ describe('PrintQueueService', () => {
         where: { id: { in: ['o1'] } },
         data: expect.objectContaining({ lastError: 'TICKET_NOT_PENDING' }),
       });
+    });
+
+    it('hands out bill documents that have no station ticket without discarding them', async () => {
+      const { prisma, queue } = setup();
+
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 'b1', was_claimed: false },
+        { id: 'b2', was_claimed: false },
+      ]);
+      prisma.printJob.findMany.mockResolvedValue([
+        {
+          id: 'b1',
+          kind: 'PRECUENTA',
+          reprintOfId: null,
+          idempotencyKey: 'PRECUENTA:b:P:p:1',
+          lastError: null,
+          printer: {},
+          stationTicket: null,
+        },
+        {
+          id: 'b2',
+          kind: 'Z_REPORT',
+          reprintOfId: null,
+          idempotencyKey: 'Z_REPORT:b:d:s:P:p:1',
+          lastError: null,
+          printer: {},
+          stationTicket: null,
+        },
+      ]);
+
+      const claimed = await queue.claim({
+        limit: 5,
+        leaseSeconds: 30,
+        claimedBy: 'server',
+      });
+
+      expect(claimed.map((c) => c.job.id)).toEqual(['b1', 'b2']);
+      expect(prisma.printJob.updateMany).not.toHaveBeenCalled();
     });
 
     it('never drops void slips for a cancelled ticket', async () => {
@@ -714,6 +753,7 @@ describe('PrintReconcilerService', () => {
     prisma.printJob.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 2 })
+      .mockResolvedValueOnce({ count: 0 })
       .mockResolvedValueOnce({ count: 0 });
     prisma.printer.updateMany.mockResolvedValue({ count: 3 });
     prisma.printer.findMany.mockResolvedValue([
@@ -839,6 +879,7 @@ describe('PrintReconcilerService', () => {
 
       prisma.printJob.updateMany
         .mockResolvedValueOnce({ count: 2 })
+        .mockResolvedValueOnce({ count: 3 })
         .mockResolvedValueOnce({ count: 2 })
         .mockResolvedValueOnce({ count: 1 });
       prisma.printJob.findMany.mockResolvedValue([
@@ -849,12 +890,24 @@ describe('PrintReconcilerService', () => {
 
       await expect(
         reconcilerFor(prisma, alerts).expireStalePending(now),
-      ).resolves.toBe(5);
+      ).resolves.toBe(8);
 
       expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(1, {
         where: {
           status: 'PENDING',
           kind: 'TEST',
+          nextAttemptAt: { lt: new Date('2026-11-25T11:45:00Z') },
+        },
+        data: {
+          status: 'CANCELLED',
+          leaseUntil: null,
+          lastError: expect.stringContaining('EXPIRED_NO_CONSUMER'),
+        },
+      });
+      expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(2, {
+        where: {
+          status: 'PENDING',
+          kind: { in: ['PRECUENTA', 'RECEIPT', 'CREDIT_NOTE', 'Z_REPORT'] },
           nextAttemptAt: { lt: new Date('2026-11-25T11:45:00Z') },
         },
         data: {
@@ -872,7 +925,7 @@ describe('PrintReconcilerService', () => {
           },
         }),
       );
-      expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(2, {
+      expect(prisma.printJob.updateMany).toHaveBeenNthCalledWith(3, {
         where: { id: { in: ['j1', 'j2'] }, status: 'PENDING' },
         data: {
           status: 'FAILED',
@@ -899,6 +952,69 @@ describe('PrintReconcilerService', () => {
           displayNumber: '#02-001',
         },
       );
+    });
+
+    it('cancels bill documents after 15 minutes with their own limit and leaves comandas to the 6 hour rule', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.printJob.updateMany.mockResolvedValue({ count: 0 });
+      prisma.printJob.findMany.mockResolvedValue([]);
+
+      const reconciler = reconcilerFor(prisma, alerts);
+
+      await reconciler.expireStalePending(now);
+
+      type UpdateArgs = {
+        where: { kind: { in?: string[] }; nextAttemptAt: { lt: Date } };
+      };
+      const calls = (
+        prisma.printJob.updateMany.mock.calls as [UpdateArgs][]
+      ).map(([args]) => args);
+      const documents = calls.find((args) =>
+        args.where.kind.in?.includes('RECEIPT'),
+      );
+
+      expect(documents?.where.nextAttemptAt.lt).toEqual(
+        new Date('2026-11-25T11:45:00Z'),
+      );
+      expect((documents?.where.kind as { in: string[] }).in).not.toContain(
+        'COMANDA',
+      );
+      expect(prisma.printJob.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            kind: { in: ['COMANDA', 'VOID'] },
+            nextAttemptAt: { lt: new Date('2026-11-25T06:00:00Z') },
+          }),
+        }),
+      );
+    });
+
+    it('purges failed bill documents together with the other kinds after the retention', async () => {
+      const { prisma, alerts } = setup();
+
+      prisma.printJob.deleteMany.mockResolvedValue({ count: 1 });
+
+      await expect(reconcilerFor(prisma, alerts).purgeOld(now)).resolves.toBe(
+        2,
+      );
+      expect(prisma.printJob.deleteMany).toHaveBeenNthCalledWith(2, {
+        where: {
+          status: 'FAILED',
+          kind: {
+            in: [
+              'COMANDA',
+              'VOID',
+              'TEST',
+              'PRECUENTA',
+              'RECEIPT',
+              'CREDIT_NOTE',
+              'Z_REPORT',
+            ],
+          },
+          updatedAt: { lt: new Date('2026-08-27T12:00:00Z') },
+        },
+      });
     });
 
     it('leaves younger jobs alone and does not alert when a worker claimed them first', async () => {

@@ -1,5 +1,12 @@
-import { PrintJobStatus } from '@prisma/client';
+import { PrintJobKind, PrintJobStatus } from '@prisma/client';
 import { computePrintNextAttemptAt } from './retry-policy';
+
+export const BILL_DOCUMENT_KINDS: PrintJobKind[] = [
+  PrintJobKind.PRECUENTA,
+  PrintJobKind.RECEIPT,
+  PrintJobKind.CREDIT_NOTE,
+  PrintJobKind.Z_REPORT,
+];
 
 const TRANSITIONS: Record<PrintJobStatus, PrintJobStatus[]> = {
   [PrintJobStatus.PENDING]: [PrintJobStatus.CLAIMED, PrintJobStatus.CANCELLED],

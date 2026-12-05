@@ -59,6 +59,7 @@ export type PrinterResponse = {
   autoCut: boolean;
   cashDrawer: boolean;
   printVoidSlips: boolean;
+  printReceipts: boolean;
   active: boolean;
   status: Printer['status'];
   lastSeenAt: string | null;
@@ -95,12 +96,29 @@ export function mapPrinter(printer: PrinterWithLinks): PrinterResponse {
     autoCut: printer.autoCut,
     cashDrawer: printer.cashDrawer,
     printVoidSlips: printer.printVoidSlips,
+    printReceipts: printer.printReceipts,
     active: printer.active,
     status: printer.status,
     lastSeenAt: printer.lastSeenAt?.toISOString() ?? null,
     lastError: printer.lastError,
     stationIds: printer.stations.map((s) => s.preparationStationId),
     deviceIds: printer.devices.map((d) => d.deviceId),
+  };
+}
+
+function replaceStations(
+  ids: string[],
+): Prisma.PrinterStationUpdateManyWithoutPrinterNestedInput {
+  if (ids.length === 0) {
+    return { deleteMany: {} };
+  }
+
+  return {
+    deleteMany: { preparationStationId: { notIn: ids } },
+    createMany: {
+      data: ids.map((id) => ({ preparationStationId: id })),
+      skipDuplicates: true,
+    },
   };
 }
 
@@ -141,10 +159,10 @@ export class PrintersService {
   async capabilities(
     authUser: JwtPayload,
     branchId: string,
-  ): Promise<{ tcpEnabled: boolean }> {
+  ): Promise<{ tcpEnabled: boolean; billPrinting: true }> {
     await this.branchAccess.ensureAccess(authUser, branchId, PRINT_READ_ROLES);
 
-    return { tcpEnabled: this.config.tcpEnabled };
+    return { tcpEnabled: this.config.tcpEnabled, billPrinting: true };
   }
 
   async create(
@@ -188,6 +206,9 @@ export class PrintersService {
               : {}),
             ...(dto.printVoidSlips !== undefined
               ? { printVoidSlips: dto.printVoidSlips }
+              : {}),
+            ...(dto.printReceipts !== undefined
+              ? { printReceipts: dto.printReceipts }
               : {}),
             ...(dto.active !== undefined ? { active: dto.active } : {}),
             stations: {
@@ -238,12 +259,16 @@ export class PrintersService {
     );
     const current = await this.loadPrinter(branchId, printerId);
     const name = dto.name?.trim();
+    const stationIds = dto.stationIds
+      ? Array.from(new Set(dto.stationIds))
+      : null;
 
     if (name && name !== current.name) {
       await this.assertNameFree(branchId, name);
     }
 
     this.assertCodepage(dto.codepage);
+    await this.assertStations(branchId, dto.stationIds);
 
     const transport = dto.transport ?? current.transport;
     const connectionTouched =
@@ -282,7 +307,11 @@ export class PrintersService {
       ...(dto.printVoidSlips !== undefined
         ? { printVoidSlips: dto.printVoidSlips }
         : {}),
+      ...(dto.printReceipts !== undefined
+        ? { printReceipts: dto.printReceipts }
+        : {}),
       ...(dto.active !== undefined ? { active: dto.active } : {}),
+      ...(stationIds ? { stations: replaceStations(stationIds) } : {}),
     };
     const { updated, cancelledJobs } = await this.persistUpdate(
       printerId,
@@ -316,6 +345,10 @@ export class PrintersService {
       after: {
         name: updated.name,
         transport: updated.transport,
+        ...(stationIds ? { stationIds } : {}),
+        ...(dto.printReceipts !== undefined
+          ? { printReceipts: updated.printReceipts }
+          : {}),
         ...(cancelledJobs > 0 ? { cancelledJobs } : {}),
       },
     });
@@ -601,7 +634,10 @@ export class PrintersService {
     });
 
     if (!printer) {
-      throw new NotFoundException('La impresora indicada no existe.');
+      throw new NotFoundException({
+        message: 'La impresora indicada no existe.',
+        code: 'PRINTER_NOT_FOUND',
+      });
     }
 
     return printer;
@@ -658,7 +694,7 @@ export class PrintersService {
     return result.connection;
   }
 
-  private assertTcpAllowed(transport: Printer['transport']): void {
+  assertTcpAllowed(transport: Printer['transport']): void {
     if (transport === PrinterTransport.TCP && !this.config.tcpEnabled) {
       throw new ConflictException({
         message:
@@ -717,9 +753,10 @@ export class PrintersService {
     });
 
     if (found !== unique.length) {
-      throw new BadRequestException(
-        'Alguna estacion no pertenece a la sucursal.',
-      );
+      throw new BadRequestException({
+        message: 'Alguna estacion no pertenece a la sucursal.',
+        code: 'STATION_NOT_IN_BRANCH',
+      });
     }
   }
 }
