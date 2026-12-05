@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { ipOnlyThrottleTracker } from '../../../../common/http/ip-throttle-tracker';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -38,7 +39,9 @@ export class LeadsController {
   ) {}
 
   @Post()
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({
+    default: { limit: 3, ttl: 60_000, getTracker: ipOnlyThrottleTracker },
+  })
   @ApiOperation({
     summary:
       'Registra un lead desde la landing publica (contacto o solicitud de demo). Sin autenticacion.',

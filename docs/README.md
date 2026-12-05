@@ -67,3 +67,4 @@ Estos documentos existen para que una IA que trabaje en backend tenga el context
 
 R5-D02. [Avisos entre roles y canal en vivo de sucursal](r5-d02-avisos-entre-roles.md)
 - [r5-d01 Horarios de atención y ventanas horarias por categoría](r5-d01-horarios.md)
+- [Correo transaccional: aviso de lead y recuperación de contraseña (r5-d09)](r5-d09-correo-transaccional.md)

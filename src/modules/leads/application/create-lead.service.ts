@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { LeadStatus, type Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { LeadNotificationService } from './lead-notification.service';
 import type {
   CreateLeadDto,
   LeadResponseDto,
@@ -18,7 +19,10 @@ export class CreateLeadService {
     { at: number; lead: Promise<LeadResponseDto> }
   >();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notification: LeadNotificationService,
+  ) {}
 
   execute(dto: CreateLeadDto): Promise<LeadResponseDto> {
     const data = {
@@ -78,6 +82,9 @@ export class CreateLeadService {
 
     const lead = await this.prisma.lead.create({ data });
     this.logger.log(`Nuevo lead ${lead.id} (${lead.intent}) recibido.`);
+    void this.notification.notify(lead).catch(() => {
+      this.logger.warn('No se pudo preparar el aviso del lead.');
+    });
 
     return {
       leadId: lead.id,

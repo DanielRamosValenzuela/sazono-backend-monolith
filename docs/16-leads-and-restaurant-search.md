@@ -33,6 +33,10 @@ Antispam, sin que el cliente lo note (la respuesta es la misma):
 - Un lead con el mismo `email` e `intent` que otro creado en las últimas 24 horas no crea una fila nueva: responde con el `leadId` del existente y los datos recién enviados (`status` `NEW`).
 - Dos envíos idénticos en menos de 60 segundos comparten la misma llamada (caché en memoria del proceso).
 
+### Aviso por correo
+
+Con el correo transaccional configurado (`MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL`; doc `r5-d09-correo-transaccional`), cada lead nuevo dispara en segundo plano un aviso a `LEAD_NOTIFY_EMAILS` (o, si falta, a los `platform_admin` activos) con los datos del contacto y `reply_to` igual al correo del lead. No lo disparan el honeypot, la coalescencia de 60 s ni el duplicado de 24 horas, y un fallo del correo nunca hace fallar el alta. Hay un tope de 10 avisos por hora y 30 por 24 horas por destinatario. El límite de 3 por minuto de `POST /leads` cuenta solo por IP: una cabecera `Authorization: Device ...` rotativa ya no lo evade.
+
 ### Estados y seguimiento
 
 `status`: `NEW` (recién llegado) → `CONTACTED` (ya se le escribió) → `CLOSED` (cerrado). Es un seguimiento manual del equipo de plataforma: no hay flujo automático y el cambio acepta cualquier valor desde cualquier estado (se puede volver de `CLOSED` a `NEW`). No deja registro de auditoría.

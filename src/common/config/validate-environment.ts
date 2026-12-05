@@ -13,6 +13,7 @@ import {
   getMetadataStorage,
   validateSync,
 } from 'class-validator';
+import { isEmailAddress, isMailFrom } from '../validation/email-address';
 
 function toBoolean(value: unknown, fallback: boolean): boolean {
   if (typeof value === 'boolean') {
@@ -540,6 +541,73 @@ class EnvironmentVariables {
     protocols: ['https'],
   })
   STAFF_APP_DOWNLOAD_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  MAIL_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  MAIL_FROM?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(254)
+  MAIL_REPLY_TO?: string;
+
+  @IsOptional()
+  @IsUrl({
+    require_protocol: true,
+    require_tld: false,
+    protocols: ['http', 'https'],
+  })
+  MAIL_API_BASE_URL = 'https://api.resend.com';
+
+  @IsOptional()
+  @IsUrl({
+    require_protocol: true,
+    require_tld: false,
+    protocols: ['http', 'https'],
+  })
+  UI_PUBLIC_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  LEAD_NOTIFY_EMAILS?: string;
+
+  @Transform(({ value }) => toNumber(value, 10000))
+  @IsInt()
+  @Min(1000)
+  MAIL_TIMEOUT_MS = 10000;
+
+  @Transform(({ value }) => toBoolean(value, true))
+  @IsBoolean()
+  MAIL_WORKER_ENABLED = true;
+
+  @Transform(({ value }) => toNumber(value, 10000))
+  @IsInt()
+  @Min(2000)
+  MAIL_WORKER_INTERVAL_MS = 10000;
+
+  @Transform(({ value }) => toNumber(value, 10))
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  MAIL_WORKER_BATCH_SIZE = 10;
+
+  @Transform(({ value }) => toNumber(value, 6))
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  MAIL_MAX_ATTEMPTS = 6;
+
+  @Transform(({ value }) => toNumber(value, 30))
+  @IsInt()
+  @Min(1)
+  MAIL_RETRY_BASE_SECONDS = 30;
 }
 
 const MERCADOPAGO_REQUIRED_VARIABLE_NAMES: Array<keyof EnvironmentVariables> = [
@@ -615,6 +683,70 @@ function validatePairingSecret(validatedConfig: EnvironmentVariables): void {
   ) {
     throw new Error(
       'En produccion se requiere PRINTING_PAIRING_SECRET (minimo 32 caracteres) o PAYMENTS_ENCRYPTION_KEY para firmar los codigos de emparejamiento de impresion.',
+    );
+  }
+}
+
+const MAX_LEAD_NOTIFY_EMAILS = 5;
+
+function validateMailCrossFields(validatedConfig: EnvironmentVariables): void {
+  const problems: string[] = [];
+
+  if (validatedConfig.MAIL_API_KEY) {
+    const missingVariableNames = (
+      ['MAIL_FROM', 'UI_PUBLIC_URL'] as Array<keyof EnvironmentVariables>
+    ).filter((variableName) => !validatedConfig[variableName]);
+
+    if (missingVariableNames.length > 0) {
+      problems.push(
+        `MAIL_API_KEY requiere las siguientes variables: ${missingVariableNames.join(', ')}`,
+      );
+    }
+  }
+
+  if (validatedConfig.MAIL_FROM && !isMailFrom(validatedConfig.MAIL_FROM)) {
+    problems.push('MAIL_FROM debe ser un correo o "Nombre <correo>"');
+  }
+
+  if (
+    validatedConfig.MAIL_REPLY_TO &&
+    !isEmailAddress(validatedConfig.MAIL_REPLY_TO)
+  ) {
+    problems.push('MAIL_REPLY_TO debe ser un correo válido');
+  }
+
+  if (validatedConfig.LEAD_NOTIFY_EMAILS) {
+    const addresses = validatedConfig.LEAD_NOTIFY_EMAILS.split(',').map(
+      (address) => address.trim(),
+    );
+
+    if (addresses.length > MAX_LEAD_NOTIFY_EMAILS) {
+      problems.push(
+        `LEAD_NOTIFY_EMAILS admite como máximo ${MAX_LEAD_NOTIFY_EMAILS} correos`,
+      );
+    }
+
+    if (addresses.some((address) => !isEmailAddress(address))) {
+      problems.push('LEAD_NOTIFY_EMAILS contiene un correo inválido');
+    }
+  }
+
+  if (validatedConfig.NODE_ENV === 'production') {
+    for (const variableName of [
+      'MAIL_API_BASE_URL',
+      'UI_PUBLIC_URL',
+    ] as const) {
+      const value = validatedConfig[variableName];
+
+      if (value && !value.toLowerCase().startsWith('https://')) {
+        problems.push(`${variableName} debe usar https en producción`);
+      }
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Configuración de correo inválida: ${problems.join('; ')}.`,
     );
   }
 }
@@ -724,6 +856,7 @@ export function validateEnvironment(rawConfig: Record<string, unknown>) {
   validateMercadoPagoCrossFields(validatedConfig);
   validateTransbankCrossFields(validatedConfig);
   validatePairingSecret(validatedConfig);
+  validateMailCrossFields(validatedConfig);
   validateProductionSafety(validatedConfig);
 
   return validatedConfig;

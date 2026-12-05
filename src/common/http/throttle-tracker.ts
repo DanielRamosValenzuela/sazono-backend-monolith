@@ -19,7 +19,7 @@ const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
 const IPV6_GROUPS = 8;
 const IPV6_PREFIX_GROUPS = 4;
 
-function ipBucket(ip: string): string {
+export function ipBucket(ip: string): string {
   const mapped = IPV4_MAPPED.exec(ip);
 
   if (mapped) {
