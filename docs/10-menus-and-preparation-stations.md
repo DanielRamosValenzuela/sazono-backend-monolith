@@ -40,6 +40,9 @@ Este slice deja la primera base real de carta digital para el MVP:
 - `DELETE /api/v1/menus/items/:menuItemId` — elimina un item de una carta DRAFT (204)
 - `DELETE /api/v1/menus/modifier-groups/:modifierGroupId?detach=true|false` — elimina un grupo de modificadores con sus opciones (204)
 - `DELETE /api/v1/menus/modifier-options/:modifierOptionId` — elimina una opción de modificador con sus sub-grupos (204)
+- `GET /api/v1/menus/:menuId/export?format=json|csv` — descarga la carta como archivo (solo `ADMIN`, doc 62)
+- `POST /api/v1/menus/import/preview` y `POST /api/v1/menus/import` — multipart (`file`, `branchId`, `name`, `createMissingStations`, `defaultStationId`): revisan e importan un JSON de Sazono o un CSV como carta nueva en `DRAFT` (solo `ADMIN`, doc 62)
+- `POST /api/v1/menus/:menuId/copy-to-branch/preview` y `POST /api/v1/menus/:menuId/copy-to-branch` — copian una carta a otra sucursal del mismo restaurante como `DRAFT` (`ADMIN` en ambas sucursales, doc 62)
 
 `PATCH /menus/modifier-options/:modifierOptionId` (solo `ADMIN`) cambia `name`, `priceDelta`, `isAvailable` y `sortOrder` también en una carta publicada, porque las opciones son compartidas. Solo escribe lo que cambió de verdad (`priceDelta` se compara como decimal, así `1000` y `1000.00` son iguales): si no cambia nada responde con la opción sin abrir transacción, sin auditoría ni invalidar caché. Si cambia algo, el `update` y la fila de auditoría `MODIFIER_OPTION_UPDATED` (`entityType` `MODIFIER_OPTION`, `before`/`after` solo con las claves que cambiaron y el precio como texto) van en una sola transacción, y después de confirmarla se invalida una vez el caché del menú QR de la sucursal (30 s) para que el comensal vea el precio nuevo al instante, porque el pedido toma `priceDelta` de la base de datos. `PATCH .../availability` conserva su acción `MODIFIER_OPTION_AVAILABILITY_CHANGED`.
 

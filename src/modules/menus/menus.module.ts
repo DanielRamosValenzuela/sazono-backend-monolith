@@ -43,10 +43,14 @@ import { UpsertMenuCategoryTranslationService } from './application/upsert-menu-
 import { UpsertMenuItemTranslationService } from './application/upsert-menu-item-translation.service';
 import { MenusController } from './presentation/http/menus.controller';
 import { QrMenuController } from './presentation/http/qr-menu.controller';
+import { CopyMenuToBranchService } from './application/copy-menu-to-branch.service';
+import { ExportMenuService } from './application/export-menu.service';
+import { ImportMenuService } from './application/import-menu.service';
+import { MenuTransferController } from './presentation/http/menu-transfer.controller';
 
 @Module({
   imports: [AuthModule, AuditModule],
-  controllers: [MenusController, QrMenuController],
+  controllers: [MenusController, QrMenuController, MenuTransferController],
   providers: [
     CreatePreparationStationService,
     ListPreparationStationsService,
@@ -88,6 +92,9 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     UpdateMenuService,
     JwtAuthGuard,
     ProfileTypeGuard,
+    ExportMenuService,
+    ImportMenuService,
+    CopyMenuToBranchService,
   ],
 })
 export class MenusModule {}

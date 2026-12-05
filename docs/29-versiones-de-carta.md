@@ -32,6 +32,10 @@ Solo se elimina una carta en DRAFT. Una carta PUBLISHED (o la carta por defecto)
 
 La eliminación borra, en una transacción, las traducciones de las categorías e items, luego las categorías de la más profunda a la raíz (la autorrelación `parentId` es `ON DELETE RESTRICT`, así que no se puede borrar un padre antes que sus hijos) y al final la carta. Los items, imágenes y vínculos de modificadores caen por `ON DELETE CASCADE` al borrar sus categorías. La eliminación queda en la auditoría como `MENU_DELETED` (antes: nombre, estado y cantidad de categorías e items), y al terminar se quitan del bucket las imágenes que ningún otro item usa (un fallo del storage no revierte el borrado). Eliminar solo una categoría, un item, un grupo de modificadores o una opción (con sus reglas de conflicto) está en el doc 10.
 
+## Copiar a otra sucursal y duplicar
+
+Duplicar vive dentro de una sucursal y comparte los grupos de modificadores. Copiar a otra sucursal (`POST /menus/:menuId/copy-to-branch`, doc 62) usa el mismo flujo de revisión y escritura que importar un archivo: empareja las estaciones por nombre (o las crea si el administrador lo autoriza) y, para cada grupo de modificadores, reutiliza el grupo de la sucursal de destino con la misma estructura o crea uno nuevo, porque los grupos son por sucursal. La carta de origen no se modifica y la copia siempre queda en `DRAFT`. Hasta que lleguen las fases siguientes, la copia no lleva las ventanas horarias de categoría ni las traducciones de modificadores.
+
 ## Flujo recomendado para cambiar un precio
 
 1. `POST /menus/:menuId/duplicate` sobre la carta publicada.
