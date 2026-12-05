@@ -26,7 +26,7 @@ remaining = total - pagado           pagado = total_anterior - remaining_anterio
 | `POST .../discounts/preview` | idem | No persiste. |
 | `POST .../discounts/:discountId/void` | idem | ADMIN/SUPERVISOR cualquiera. CASHIER solo uno propio sin aprobador. |
 | `GET .../discounts` | idem | Incluye anulados y los umbrales de la sucursal. |
-| `GET /reports/branches/:branchId/discounts` | ADMIN, SUPERVISOR, CASHIER (solo lo suyo de hoy) | Query `from`, `to`, `cashierId`, `reasonCode`, `voided`. Maximo 500 filas (`truncated`). |
+| `GET /reports/branches/:branchId/discounts` | ADMIN, SUPERVISOR, CASHIER (solo lo suyo de hoy) | Query `from`, `to`, `cashierId`, `reasonCode`, `voided`, `format` (`json`/`csv`) y `locale` (`es`/`en`, solo CSV). `rows` se corta en 500 (`truncated`), pero `totals`, `byReason`, `byCashier`, `byApprover` y `totalRows` cubren todo el filtro. `format=csv` exporta hasta 10.000 filas con una fila final `RESULTADO TRUNCADO` si hay más. |
 
 Body de crear / previsualizar:
 
@@ -80,4 +80,4 @@ Errores con `code`: `DISCOUNT_BILL_NOT_PAYABLE`, `DISCOUNT_BILL_HAS_REFUNDS`, `D
 
 - `analytics/` (modulo obsoleto reemplazado por `reports`) no resta descuentos.
 - El bloqueo de anular lineas con `refunded_quantity > 0` pertenece a M8c.
-- Cursor keyset del reporte de descuentos: hoy limite fijo de 500 filas.
+- Cursor keyset del reporte de descuentos: `rows` tiene un limite fijo de 500 filas (los totales ya cubren todo el filtro); el CSV llega a 10.000.

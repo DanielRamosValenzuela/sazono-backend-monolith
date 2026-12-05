@@ -64,7 +64,7 @@ export class GetWasteReportService {
     const text = WASTE_CSV_TEXT[normalizeCsvLocale(query.locale)];
     const lines: CsvCell[][] = report.rows.map((row) => [
       row.itemName,
-      row.station,
+      row.station === '-' ? null : row.station,
       row.quantity,
       Number(row.amount),
       row.refunds,

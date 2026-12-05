@@ -138,6 +138,25 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_paid_paid_at_idx
   ON payments (paid_at) INCLUDE (bill_id) WHERE status = 'PAID';
 ```
 
+## Vistas guardadas
+
+Las vistas guardadas de los reportes viven en el servidor: tabla `report_saved_views`, una fila por (usuario staff, sucursal, nombre sin distinguir mayúsculas). Son privadas: el usuario sale siempre del token (`BranchAccessService.ensureAccess`), nunca del cuerpo. Tope blando de 20 por usuario y sucursal (la lista devuelve como máximo 50 filas). Roles: ADMIN, SUPERVISOR y CASHIER; WAITER, KITCHEN y BAR reciben 403. Sin filas en `audit_logs`.
+
+| Ruta | Respuesta |
+| --- | --- |
+| `GET /reports/branches/:branchId/saved-views` | `{ views, limit: 20 }`, orden `updatedAt desc, id asc`. |
+| `POST /reports/branches/:branchId/saved-views` | 201 siempre. `{ view, replaced }`: guardar un nombre existente lo reemplaza conservando el id. Cuerpo: `name` (1 a 40, sin caracteres de control), `tab` opcional (`sales`, `payments`, `refunds`, `salesBy`, `tips`, `openTabs`, `hierarchy`, `discounts`, `waste`), `filters` (solo las 17 claves de filtro con su formato, sin fechas; se guarda el resultado normalizado) y `sort` opcional (`date`, `total`, `tip`, `order` con `asc` o `desc`). |
+| `POST /reports/branches/:branchId/saved-views/import` | 201. Importa 1 a 20 vistas del navegador, idempotente por nombre: `{ imported, skipped, views, limit }`. Throttle 10 por minuto. Un elemento inválido rechaza todo el lote. |
+| `DELETE /reports/branches/:branchId/saved-views/:viewId` | 204. Una vista ajena o inexistente responde 404 `REPORT_VIEW_NOT_FOUND`. |
+
+Errores: 409 `REPORT_VIEW_LIMIT_REACHED` (con `limit`) al guardar un nombre nuevo con 20 vistas, 404 `REPORT_VIEW_NOT_FOUND` y 503 `REPORT_VIEWS_UNAVAILABLE` cuando la tabla aún no existe en la base (el servicio convierte el error de Prisma P2021/P2010 sobre `report_saved_views`; la UI cae a modo dispositivo con `localStorage`).
+
+El tope se controla en la aplicación y es blando ante dos guardados simultáneos con nombres distintos del mismo usuario. La migración desde el navegador (clave `sazono.reports.views.<branchId>`) la hace la UI con un único `POST .../import` la primera vez que el usuario abre el menú de vistas; solo se borra la clave local si la respuesta es 2xx.
+
+### Exportación CSV de descuentos y merma
+
+`GET /reports/branches/:branchId/discounts` y `GET /reports/branches/:branchId/waste` aceptan `format=csv` y `locale=es|en` (solo con CSV). Mismas convenciones que los demás CSV (BOM, `;`, CRLF, decimales con coma, protección de fórmulas, rango máximo 92 días). Descuentos exporta hasta 10.000 filas y agrega la fila `RESULTADO TRUNCADO` si hay más; merma agrupa por producto y estación y termina con una fila `TOTAL`. Los textos de ambos idiomas viven en `application/discounts-waste-csv-text.ts`.
+
 ## Verificación
 
 - Unit tests: DTO (válidos, inválidos, límites, texto tipo inyección), `parseReportFilters`, cursores por orden, forma y parametrización del SQL, alcance por rol, detalle, opciones y CSV con filtros.
