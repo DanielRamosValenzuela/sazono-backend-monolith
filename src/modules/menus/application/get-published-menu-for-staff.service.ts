@@ -109,7 +109,7 @@ export class GetPublishedMenuForStaffService {
       reachable,
       true,
       groupTranslationsByEntity(translations),
-      true,
+      false,
       true,
     );
   }

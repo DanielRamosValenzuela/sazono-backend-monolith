@@ -248,6 +248,38 @@ describe('GetPublishedMenuForStaffService', () => {
       ).toEqual([]);
     });
 
+    it('keeps the staff view of options: raw availability and children of unavailable options', async () => {
+      const childGroup = { ...modifierGroup, id: 'g-2', options: [] };
+      const { service } = build(
+        menuWith([
+          {
+            ...item('item-1', true),
+            modifierGroups: [
+              {
+                sortOrder: 0,
+                modifierGroup: {
+                  ...modifierGroup,
+                  options: [
+                    {
+                      ...modifierGroup.options[0],
+                      isAvailable: false,
+                      childGroups: [childGroup],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      );
+
+      const result = await service.execute(authUser, query);
+      const option = result.categories[0].items[0].modifierGroups[0].options[0];
+
+      expect(option.isAvailable).toBe(false);
+      expect(option.childGroups).toHaveLength(1);
+    });
+
     it('skips the translations query when there is nothing to translate', async () => {
       const { service, translationFindMany } = build({
         ...menuWith([]),
