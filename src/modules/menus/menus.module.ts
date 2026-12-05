@@ -15,6 +15,7 @@ import { DeleteMenuItemService } from './application/delete-menu-item.service';
 import { DeleteMenuItemTranslationService } from './application/delete-menu-item-translation.service';
 import { DeleteMenuService } from './application/delete-menu.service';
 import { DeleteModifierGroupService } from './application/delete-modifier-group.service';
+import { DeleteModifierTranslationService } from './application/delete-modifier-translation.service';
 import { DeleteModifierOptionService } from './application/delete-modifier-option.service';
 import { DuplicateMenuService } from './application/duplicate-menu.service';
 import { GetMenuDetailService } from './application/get-menu-detail.service';
@@ -41,6 +42,7 @@ import { UploadModifierOptionImageService } from './application/upload-modifier-
 import { UploadMenuItemImageService } from './application/upload-menu-item-image.service';
 import { UpsertMenuCategoryTranslationService } from './application/upsert-menu-category-translation.service';
 import { UpsertMenuItemTranslationService } from './application/upsert-menu-item-translation.service';
+import { UpsertModifierTranslationService } from './application/upsert-modifier-translation.service';
 import { MenusController } from './presentation/http/menus.controller';
 import { QrMenuController } from './presentation/http/qr-menu.controller';
 
@@ -86,6 +88,8 @@ import { QrMenuController } from './presentation/http/qr-menu.controller';
     DeleteMenuCategoryTranslationService,
     DeleteMenuItemTranslationService,
     UpdateMenuService,
+    UpsertModifierTranslationService,
+    DeleteModifierTranslationService,
     JwtAuthGuard,
     ProfileTypeGuard,
   ],

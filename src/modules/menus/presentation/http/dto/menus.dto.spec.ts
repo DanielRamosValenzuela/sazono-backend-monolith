@@ -15,6 +15,7 @@ import {
   UpdatePreparationStationDto,
   UpsertCategoryTranslationDto,
   UpsertItemTranslationDto,
+  UpsertModifierTranslationDto,
 } from './menus.dto';
 
 const UUID = '4a8bd1b7-6473-4ae9-92bd-0c476b8ca676';
@@ -194,6 +195,9 @@ describe('required names', () => {
     expect(await errorsOf(UpsertItemTranslationDto, { name })).toEqual([
       'name',
     ]);
+    expect(await errorsOf(UpsertModifierTranslationDto, { name })).toEqual([
+      'name',
+    ]);
   });
 
   it.each(blanks)('rejects blank %p on every update DTO', async (name) => {
@@ -320,5 +324,17 @@ describe('menu item dietary tags validation', () => {
     expect(await errorsOf(UpdateMenuItemDto, { dietaryTags })).toEqual([
       'dietaryTags',
     ]);
+  });
+
+  it('limits modifier translation names to 120 characters and rejects extra fields', async () => {
+    expect(
+      await errorsOf(UpsertModifierTranslationDto, { name: 'a'.repeat(120) }),
+    ).toEqual([]);
+    expect(
+      await errorsOf(UpsertModifierTranslationDto, { name: 'a'.repeat(121) }),
+    ).toEqual(['name']);
+    expect(
+      await errorsOf(UpsertModifierTranslationDto, { name: 'x', foo: 1 }),
+    ).toEqual(['foo']);
   });
 });

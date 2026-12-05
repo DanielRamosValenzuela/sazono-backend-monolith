@@ -33,6 +33,7 @@ import { UploadMenuItemImageService } from './menus/application/upload-menu-item
 import { UploadModifierOptionImageService } from './menus/application/upload-modifier-option-image.service';
 import { UpsertMenuCategoryTranslationService } from './menus/application/upsert-menu-category-translation.service';
 import { UpsertMenuItemTranslationService } from './menus/application/upsert-menu-item-translation.service';
+import { UpsertModifierTranslationService } from './menus/application/upsert-modifier-translation.service';
 import { CancelOrderService } from './orders/application/cancel-order.service';
 import { CreateWaiterOrderService } from './orders/application/create-waiter-order.service';
 import { DeliverOrderService } from './orders/application/deliver-order.service';
@@ -117,6 +118,16 @@ const CASES: Array<[new (...args: never[]) => object, string, string]> = [
   [UploadModifierOptionImageService, 'execute', 'MODIFIER_OPTION_NOT_FOUND'],
   [UpsertMenuCategoryTranslationService, 'execute', 'MENU_CATEGORY_NOT_FOUND'],
   [UpsertMenuItemTranslationService, 'execute', 'MENU_ITEM_NOT_FOUND'],
+  [
+    UpsertModifierTranslationService,
+    'executeForGroup',
+    'MODIFIER_GROUP_NOT_FOUND',
+  ],
+  [
+    UpsertModifierTranslationService,
+    'executeForOption',
+    'MODIFIER_OPTION_NOT_FOUND',
+  ],
   [CancelOrderService, 'execute', 'ORDER_NOT_FOUND'],
   [CreateWaiterOrderService, 'execute', 'TABLE_SESSION_NOT_FOUND'],
   [DeliverOrderService, 'execute', 'ORDER_NOT_FOUND'],

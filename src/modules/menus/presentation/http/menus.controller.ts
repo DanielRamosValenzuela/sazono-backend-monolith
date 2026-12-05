@@ -36,6 +36,7 @@ import { DeleteMenuItemService } from '../../application/delete-menu-item.servic
 import { DeleteMenuItemTranslationService } from '../../application/delete-menu-item-translation.service';
 import { DeleteMenuService } from '../../application/delete-menu.service';
 import { DeleteModifierGroupService } from '../../application/delete-modifier-group.service';
+import { DeleteModifierTranslationService } from '../../application/delete-modifier-translation.service';
 import { DeleteModifierOptionService } from '../../application/delete-modifier-option.service';
 import { DuplicateMenuService } from '../../application/duplicate-menu.service';
 import { GetMenuDetailService } from '../../application/get-menu-detail.service';
@@ -61,6 +62,7 @@ import { UploadModifierOptionImageService } from '../../application/upload-modif
 import { UploadMenuItemImageService } from '../../application/upload-menu-item-image.service';
 import { UpsertMenuCategoryTranslationService } from '../../application/upsert-menu-category-translation.service';
 import { UpsertMenuItemTranslationService } from '../../application/upsert-menu-item-translation.service';
+import { UpsertModifierTranslationService } from '../../application/upsert-modifier-translation.service';
 import {
   CreateMenuCategoryDto,
   CreateMenuDto,
@@ -96,6 +98,7 @@ import {
   UpdatePreparationStationDto,
   UpsertCategoryTranslationDto,
   UpsertItemTranslationDto,
+  UpsertModifierTranslationDto,
 } from './dto/menus.dto';
 
 @ApiTags('menus')
@@ -140,6 +143,8 @@ export class MenusController {
     private readonly deleteMenuItemService: DeleteMenuItemService,
     private readonly deleteModifierGroupService: DeleteModifierGroupService,
     private readonly deleteModifierOptionService: DeleteModifierOptionService,
+    private readonly upsertModifierTranslationService: UpsertModifierTranslationService,
+    private readonly deleteModifierTranslationService: DeleteModifierTranslationService,
   ) {}
 
   @Post('preparation-stations')
@@ -319,7 +324,7 @@ export class MenusController {
   deleteMenuCategoryTranslation(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('menuCategoryId', ParseUUIDPipe) menuCategoryId: string,
-    @Param('locale') locale: string,
+    @Param('locale', LocalePipe) locale: string,
   ): Promise<void> {
     return this.deleteMenuCategoryTranslationService.execute(
       authUser,
@@ -567,7 +572,7 @@ export class MenusController {
   deleteMenuItemTranslation(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
-    @Param('locale') locale: string,
+    @Param('locale', LocalePipe) locale: string,
   ): Promise<void> {
     return this.deleteMenuItemTranslationService.execute(
       authUser,
@@ -710,6 +715,88 @@ export class MenusController {
     @Param('menuItemId', ParseUUIDPipe) menuItemId: string,
   ): Promise<void> {
     return this.deleteMenuItemService.execute(authUser, menuItemId);
+  }
+
+  @Put('modifier-groups/:modifierGroupId/translations/:locale')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Crea o reemplaza la traducción del nombre de un grupo de modificadores (es o en). Se puede editar con la carta publicada.',
+  })
+  upsertModifierGroupTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierGroupId', ParseUUIDPipe) modifierGroupId: string,
+    @Param('locale', LocalePipe) locale: string,
+    @Body() dto: UpsertModifierTranslationDto,
+  ): Promise<{ locale: string; name: string; description: null }> {
+    return this.upsertModifierTranslationService.executeForGroup(
+      authUser,
+      modifierGroupId,
+      locale,
+      dto,
+    );
+  }
+
+  @Delete('modifier-groups/:modifierGroupId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traducción del nombre de un grupo de modificadores. Es idempotente.',
+  })
+  deleteModifierGroupTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierGroupId', ParseUUIDPipe) modifierGroupId: string,
+    @Param('locale', LocalePipe) locale: string,
+  ): Promise<void> {
+    return this.deleteModifierTranslationService.executeForGroup(
+      authUser,
+      modifierGroupId,
+      locale,
+    );
+  }
+
+  @Put('modifier-options/:modifierOptionId/translations/:locale')
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Crea o reemplaza la traducción del nombre de una opción de modificador (es o en). Se puede editar con la carta publicada.',
+  })
+  upsertModifierOptionTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+    @Param('locale', LocalePipe) locale: string,
+    @Body() dto: UpsertModifierTranslationDto,
+  ): Promise<{ locale: string; name: string; description: null }> {
+    return this.upsertModifierTranslationService.executeForOption(
+      authUser,
+      modifierOptionId,
+      locale,
+      dto,
+    );
+  }
+
+  @Delete('modifier-options/:modifierOptionId/translations/:locale')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.STAFF)
+  @ApiOperation({
+    summary:
+      'Elimina la traducción del nombre de una opción de modificador. Es idempotente.',
+  })
+  deleteModifierOptionTranslation(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('modifierOptionId', ParseUUIDPipe) modifierOptionId: string,
+    @Param('locale', LocalePipe) locale: string,
+  ): Promise<void> {
+    return this.deleteModifierTranslationService.executeForOption(
+      authUser,
+      modifierOptionId,
+      locale,
+    );
   }
 
   @Delete('modifier-groups/:modifierGroupId')
