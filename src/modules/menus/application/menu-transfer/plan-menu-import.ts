@@ -7,6 +7,10 @@ import {
   PreparationStationType,
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import {
+  normalizeCategoryAvailability,
+  type CategoryAvailability,
+} from '../../domain/availability-schedule';
 import { DIETARY_TAGS } from '../../domain/dietary-tags';
 import {
   MAX_CATEGORIES,
@@ -28,7 +32,6 @@ import {
   MAX_URL,
   PRICE_DELTA_PATTERN,
   PRICE_PATTERN,
-  TRANSFER_LOCALES,
   issueSeverity,
   makeIssue,
   type ContextStation,
@@ -55,6 +58,7 @@ import {
   assertValidGroupShape,
 } from '../../domain/modifier-tree';
 import { MAX_CATEGORY_DEPTH } from '../menu-category-tree';
+import { normalizeTranslationLocale } from '../translation-locale';
 import { groupSignature } from './menu-group-signature';
 import { isAllowedMenuImageUrl } from './menu-image-url';
 import { cleanText, hasInvalidChars, normalizeKey } from './menu-transfer-text';
@@ -185,6 +189,7 @@ type OptionNode = {
   name: string;
   priceDelta: string;
   isAvailable: boolean;
+  translations: ReadTranslation[];
   childGroups: GroupNode[];
 };
 
@@ -196,6 +201,7 @@ type GroupNode = {
   minSelect: number;
   maxSelect: number | null;
   isRequired: boolean;
+  translations: ReadTranslation[];
   options: OptionNode[];
 };
 
@@ -626,6 +632,12 @@ class Planner {
       minSelect,
       maxSelect: maxSelect ?? null,
       isRequired: this.bool(record, 'isRequired', path, false),
+      translations: this.readTranslations(
+        own(record, 'translations'),
+        path,
+        MAX_GROUP_NAME,
+        false,
+      ),
       options: this.readOptions(record, path, depth),
     };
   }
@@ -689,6 +701,12 @@ class Planner {
         name: name ?? '',
         priceDelta,
         isAvailable: this.bool(option, 'isAvailable', optionPath, true),
+        translations: this.readTranslations(
+          own(option, 'translations'),
+          optionPath,
+          MAX_OPTION_NAME,
+          false,
+        ),
         childGroups: this.readChildGroups(option, optionPath, depth),
       });
     });
@@ -831,6 +849,7 @@ class Planner {
       name: name ?? '',
       sortOrder,
       status,
+      availability: this.readAvailability(record, path),
     });
 
     for (const translation of this.readTranslations(
@@ -850,6 +869,26 @@ class Planner {
 
     this.readCategoryItems(record, path, id);
     this.readCategoryChildren(record, path, id, level);
+  }
+
+  private readAvailability(
+    record: Rec,
+    path: string,
+  ): CategoryAvailability | null {
+    const raw = own(record, 'availability');
+
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+
+    const result = normalizeCategoryAvailability(raw);
+
+    if (!result.ok) {
+      this.sink.add('CATEGORY_AVAILABILITY_INVALID', `${path}.availability`);
+      return null;
+    }
+
+    return result.value;
   }
 
   private readCategoryItems(
@@ -930,9 +969,9 @@ class Planner {
     const seen = new Set<string>();
 
     for (const key of Object.keys(record)) {
-      const locale = key.trim().toLowerCase().split(/[-_]/)[0];
+      const locale = normalizeTranslationLocale(key);
 
-      if (!(TRANSFER_LOCALES as readonly string[]).includes(locale)) {
+      if (!locale) {
         this.sink.add(
           'TRANSLATION_LOCALE_UNSUPPORTED',
           `${path}.translations`,
@@ -969,7 +1008,7 @@ class Planner {
 
       if (name !== undefined) {
         result.push({
-          locale: locale as TransferLocale,
+          locale,
           name,
           description: description ?? null,
         });
@@ -1428,6 +1467,7 @@ class Planner {
       isRequired: node.isRequired,
       sortOrder,
     });
+    this.planModifierTranslations('MODIFIER_GROUP', id, node.translations);
 
     node.options.forEach((option, optionIndex) => {
       const optionId = randomUUID();
@@ -1442,6 +1482,11 @@ class Planner {
         isAvailable: option.isAvailable,
         sortOrder: optionIndex,
       });
+      this.planModifierTranslations(
+        'MODIFIER_OPTION',
+        optionId,
+        option.translations,
+      );
 
       option.childGroups.forEach((child, childIndex) => {
         this.planGroup(child, level + 1, optionId, childIndex);
@@ -1449,6 +1494,22 @@ class Planner {
     });
 
     return id;
+  }
+
+  private planModifierTranslations(
+    entityType: 'MODIFIER_GROUP' | 'MODIFIER_OPTION',
+    entityId: string,
+    translations: ReadTranslation[],
+  ): void {
+    for (const translation of translations) {
+      this.translations.push({
+        entityType,
+        entityId,
+        locale: translation.locale,
+        fieldName: 'name',
+        translatedValue: translation.name,
+      });
+    }
   }
 
   private finalizeItems(): void {

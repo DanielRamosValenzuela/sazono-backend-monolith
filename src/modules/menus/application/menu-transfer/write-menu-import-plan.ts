@@ -11,6 +11,7 @@ import { nextMenuVersion } from '../menu-version';
 import { normalizeKey } from './menu-transfer-text';
 
 const MAX_LEVEL = 3;
+const TRANSLATION_CHUNK = 5000;
 
 export type WriteMenuImportResult = {
   menu: MenuListItemResponseDto;
@@ -137,6 +138,11 @@ export async function writeMenuImportPlan(
         sortOrder: category.sortOrder,
         status: category.status,
         parentId: category.parentId,
+        ...(category.availability === null
+          ? {}
+          : {
+              availability: category.availability,
+            }),
       })),
     });
   }
@@ -189,15 +195,21 @@ export async function writeMenuImportPlan(
     await tx.menuItemModifierGroup.createMany({ data: links });
   }
 
-  if (plan.translations.length > 0) {
+  for (
+    let start = 0;
+    start < plan.translations.length;
+    start += TRANSLATION_CHUNK
+  ) {
     await tx.translation.createMany({
-      data: plan.translations.map((translation) => ({
-        entityType: translation.entityType,
-        entityId: translation.entityId,
-        locale: translation.locale,
-        fieldName: translation.fieldName,
-        translatedValue: translation.translatedValue,
-      })),
+      data: plan.translations
+        .slice(start, start + TRANSLATION_CHUNK)
+        .map((translation) => ({
+          entityType: translation.entityType,
+          entityId: translation.entityId,
+          locale: translation.locale,
+          fieldName: translation.fieldName,
+          translatedValue: translation.translatedValue,
+        })),
       skipDuplicates: true,
     });
   }

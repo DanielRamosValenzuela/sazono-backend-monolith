@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { TranslationEntityType, type Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../../common/prisma/prisma.service';
 import { MODIFIER_GROUP_TREE_INCLUDE } from '../modifier-group-include';
+import { collectModifierEntityIds } from '../modifier-translations';
 
 export const MENU_TRANSFER_SOURCE_INCLUDE = {
   branch: { select: { name: true } },
@@ -49,6 +50,14 @@ export function loadMenuTransferTranslations(
   prisma: PrismaService,
   menu: MenuTransferSource,
 ) {
+  const modifierIds = collectModifierEntityIds(
+    menu.categories.flatMap((category) =>
+      category.items.flatMap((item) =>
+        item.modifierGroups.map((link) => link.modifierGroup),
+      ),
+    ),
+  );
+
   return prisma.translation.findMany({
     where: {
       OR: [
@@ -64,6 +73,19 @@ export function loadMenuTransferTranslations(
             ),
           },
         },
+        ...(modifierIds.length === 0
+          ? []
+          : [
+              {
+                entityType: {
+                  in: [
+                    TranslationEntityType.MODIFIER_GROUP,
+                    TranslationEntityType.MODIFIER_OPTION,
+                  ],
+                },
+                entityId: { in: modifierIds },
+              },
+            ]),
       ],
     },
   });
