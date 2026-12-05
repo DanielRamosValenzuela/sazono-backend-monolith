@@ -42,6 +42,60 @@ Otras variables que cambian el comportamiento en producción (el default del có
 | `TRUST_PROXY_HOPS` | `0` (de 0 a 10) | Saltos de proxy confiables para `req.ip`; no se recomienda con una URL de backend pública |
 | `PRISMA_CONNECT_ON_STARTUP` | `false` | Con `true` el arranque espera la conexión a la base (`$connect()`); con `false` conecta de forma diferida. El `.env.example` lo sugiere en `true` para producción |
 
+## Referencia de variables de entorno
+
+Toda variable que lee el código está declarada y validada en `validate-environment.ts`, aparece en `.env.example` con su propósito y se describe aquí. Un valor vacío cuenta como no definido. Solo estas son obligatorias en producción: `JWT_ACCESS_TOKEN_SECRET`, `JWT_REFRESH_TOKEN_SECRET`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL` y una de `PRINTING_PAIRING_SECRET` o `PAYMENTS_ENCRYPTION_KEY`. Ninguna variable de las rondas 4 y 5 es obligatoria mientras su funcionalidad no se active (el spec `validate-environment.round5.spec.ts` arranca en producción con solo las obligatorias y comprueba que esta tabla, el código y `.env.example` listan las mismas variables).
+
+La columna Producción dice qué debe poner el dueño en Render; "default" significa que no hace falta definirla.
+
+| Variable | Default | Qué hace | Producción |
+| --- | --- | --- | --- |
+| `NODE_ENV`, `PORT`, `API_PREFIX`, `LOG_LEVEL` | sin definir (fuera de producción), `3000`, `api`, `info` | Entorno, puerto, prefijo de rutas y nivel de log (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`) | `NODE_ENV=production`; el resto, default (Render inyecta `PORT`) |
+| `SWAGGER_ENABLED` | `true` fuera de producción, `false` en producción | Expone `/docs` | default |
+| `CORS_ENABLED`, `CORS_ORIGIN` | `true`, `*` | CORS (ver "Cabeceras y CORS") | origen de la UI o `CORS_ENABLED=false` |
+| `TRUST_PROXY_HOPS`, `PROXY_SHARED_SECRET` | `0` (0 a 10), sin definir (mínimo 32 caracteres) | IP real del cliente detrás del proxy de la UI | `PROXY_SHARED_SECRET` igual a `BACKEND_PROXY_SECRET` de la UI |
+| `THROTTLE_TTL_SECONDS`, `THROTTLE_LIMIT` | `60`, `100` | Límite de peticiones por ruta y cliente | subir `THROTTLE_LIMIT` si un local con varias tablets recibe 429 |
+| `JWT_ACCESS_TOKEN_SECRET`, `JWT_REFRESH_TOKEN_SECRET` | `change-me`, `change-me-refresh` (solo desarrollo) | Firman access y refresh tokens | obligatorias: secretos propios, distintos, de 32 caracteres o más |
+| `JWT_ACCESS_TOKEN_EXPIRES_IN`, `JWT_REFRESH_TOKEN_EXPIRES_IN` | `15m`, `30d` | Duración de los tokens. Formato: número con unidad opcional (`15m`, `8h`, `30d`, `3600`); otro formato impide el arranque. El `8h` que figura en el código y en `.env.example` nunca se usa: el default de la validación (`15m`) manda cuando la variable falta | decisión del dueño: `8h` para una jornada sin renovaciones o `15m` con renovación automática de la UI |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | vacías | Identidad compartida (Supabase Auth) | obligatorias |
+| `DATABASE_URL`, `DIRECT_URL` | sin definir | Pooler de sesión (runtime) y conexión directa (migraciones) | `DATABASE_URL` obligatoria |
+| `PRISMA_CONNECT_ON_STARTUP`, `DB_POOL_MAX`, `DB_TX_MAX_WAIT_MS`, `DB_TX_TIMEOUT_MS` | `false`, `10`, `10000`, `15000` | Conexión al arrancar, tamaño del pool y tiempos de las transacciones | `PRISMA_CONNECT_ON_STARTUP=true`; el resto, default |
+| `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_DEBUG` | `false`, `sazono-backend-monolith`, sin definir, `false` | Trazas OpenTelemetry opcionales | default |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | sin definir | Push FCM a la app Android y a los dispositivos de impresión. Sin las tres el push es un no-op silencioso | las tres, copiadas del JSON de la cuenta de servicio (la clave con `\n` literales) |
+| `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL` | `0`, sin definir, sin definir | Versión mínima de la app Android (ver "Versión mínima de la app Android") | subir el mínimo solo después de instalar la versión nueva en todas las tabletas; la URL debe ser `https` |
+| `BRANCH_PULSE_ENABLED` | `true` fuera de producción, `false` en producción | Canal en vivo de sucursal (`docs/r5-d02-avisos-entre-roles.md`) | `true` solo tras confirmar el plan de Vercel del proxy |
+| `MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL` | sin definir | Correo transaccional (`docs/r5-d09-correo-transaccional.md`). Con `MAIL_API_KEY` las otras dos son obligatorias; sin ella no se envía nada y la recuperación de contraseña responde 503 `MAIL_NOT_CONFIGURED` | las tres para activar el correo; remitente con dominio verificado (SPF/DKIM) y `UI_PUBLIC_URL` con `https` |
+| `LEAD_NOTIFY_EMAILS` | sin definir (se avisa a los `platform_admin` activos) | Hasta 5 correos que reciben el aviso de cada lead | los correos del dueño |
+| `MAIL_REPLY_TO`, `MAIL_API_BASE_URL` | sin definir, `https://api.resend.com` | Responder a y URL de la API de correo (`https` en producción) | default |
+| `MAIL_TIMEOUT_MS`, `MAIL_WORKER_ENABLED`, `MAIL_WORKER_INTERVAL_MS`, `MAIL_WORKER_BATCH_SIZE`, `MAIL_MAX_ATTEMPTS`, `MAIL_RETRY_BASE_SECONDS` | `10000` (1000 a 60000), `true`, `10000` (2000 a 3600000), `10` (1 a 50), `6` (1 a 20), `30` (1 a 3600) | Ajuste del worker de la bandeja `email_outbox` | default |
+| `PAYMENTS_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM (32 bytes en base64) de los tokens de pasarela y de los tokens tributarios | obligatoria en cuanto se conecte una pasarela o un proveedor tributario (`openssl rand -base64 32`) |
+| `PAYMENTS_QR_GATEWAY_REQUIRED`, `PAYMENTS_APPLICATION_FEE_BPS` | `true`, `0` (0 a 10000) | Exige pasarela en el pago QR; comisión reservada en basis points | `true`; `0` |
+| `PAYMENTS_OAUTH_UI_RETURN_URL` | sin definir | Página de la UI a la que vuelve el OAuth de Mercado Pago | URL pública de `/admin/payments` si se activa Mercado Pago |
+| `MERCADOPAGO_ENABLED` | `false` | Activa Mercado Pago; con `true` exige `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET`, `MERCADOPAGO_OAUTH_REDIRECT_URI`, `MERCADOPAGO_WEBHOOK_URL`, `MERCADOPAGO_WEBHOOK_SECRET`, `PAYMENTS_OAUTH_UI_RETURN_URL` y `PAYMENTS_ENCRYPTION_KEY` | las credenciales de producción del panel de Mercado Pago |
+| `MERCADOPAGO_ENVIRONMENT`, `MERCADOPAGO_API_MODE`, `MERCADOPAGO_OAUTH_PKCE_ENABLED`, `MERCADOPAGO_TIMEOUT_MS`, `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS` | sin definir (`sandbox` o `production`), `payments` (`orders`), `false`, `15000`, `300` | Ambiente, API usada para cobrar, PKCE, timeout y tolerancia anti-replay del webhook | `production`; `orders`; `false`; default; default |
+| `MERCADOPAGO_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_INTERVAL_MS`, `MERCADOPAGO_RECONCILIATION_MIN_AGE_MINUTES`, `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` | `true`, `300000`, `5`, sin definir | Conciliación de intentos `PENDING` y token de prueba de los terminales Point con `testMode` | default; el token solo en QA |
+| `TRANSBANK_ENABLED` | `false` | Activa Transbank; con `true` exige `TRANSBANK_MALL_COMMERCE_CODE`, `TRANSBANK_API_KEY` y `TRANSBANK_RETURN_URL` | los datos asignados por Transbank |
+| `TRANSBANK_ENVIRONMENT`, `TRANSBANK_TIMEOUT_MS`, `TRANSBANK_RECONCILIATION_ENABLED`, `TRANSBANK_RECONCILIATION_INTERVAL_MS`, `TRANSBANK_RECONCILIATION_MIN_AGE_MINUTES` | sin definir (`integration` o `production`), `15000`, `true`, `300000`, `10` | Ambiente, timeout y conciliación | `production`; el resto, default |
+| `REFUND_RECONCILIATION_ENABLED`, `REFUND_RECONCILIATION_INTERVAL_MS`, `REFUND_RECONCILIATION_MIN_AGE_MINUTES`, `REFUND_RECONCILIATION_MAX_ATTEMPTS`, `REFUND_RECONCILIATION_MAX_AGE_HOURS` | `true`, `120000`, `2`, `10`, `48` | Conciliación de reembolsos de pasarela pendientes | default |
+| `OPENFACTURA_SANDBOX_BASE_URL`, `OPENFACTURA_PRODUCTION_BASE_URL`, `OPENFACTURA_TIMEOUT_MS` | `https://dev-api.haulmer.com`, `https://api.haulmer.com`, `15000` | URLs del proveedor tributario (la API key va cifrada por restaurante) | default |
+| `TAX_DOCUMENTS_WORKER_ENABLED`, `TAX_DOCUMENTS_WORKER_INTERVAL_MS`, `TAX_DOCUMENTS_WORKER_BATCH_SIZE`, `TAX_DOCUMENTS_MAX_ATTEMPTS`, `TAX_DOCUMENTS_RETRY_BASE_SECONDS` | `true`, `15000`, `10`, `8`, `30` | Worker de emisión de boletas | default |
+| `CARD_TERMINALS_ALLOW_SIMULATED` | `true` fuera de producción, `false` en producción | Permite terminales `SIMULATED` | default (`true` solo en un QA con `NODE_ENV=production`) |
+| `CARD_TERMINAL_WORKER_ENABLED`, `CARD_TERMINAL_WORKER_INTERVAL_MS`, `CARD_TERMINAL_IDLE_INTERVAL_MS`, `CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS`, `CARD_TERMINAL_SIMULATOR_DELAY_MS` | `true`, `4000`, `20000`, `120`, `4000` | Reconciliador de cobros con terminal de tarjeta | default |
+| `PRINTING_WORKER_ENABLED`, `PRINTING_WORKER_INTERVAL_MS`, `PRINTING_IDLE_INTERVAL_MS`, `PRINTING_RECONCILE_INTERVAL_MS`, `PRINTING_WORKER_BATCH_SIZE`, `PRINTING_MAX_ATTEMPTS`, `PRINTING_RETRY_BASE_SECONDS`, `PRINTING_PENDING_MAX_MINUTES` | `true`, `2000`, `10000`, `60000`, `10`, `6`, `5`, `360` | Worker de impresión y su reconciliador | default |
+| `PRINTING_TCP_ENABLED`, `PRINTING_TCP_CONNECT_TIMEOUT_MS`, `PRINTING_TCP_WRITE_TIMEOUT_MS` | `false`, `3000`, `5000` | Transporte TCP 9100 desde el backend (solo redes privadas) | `false` salvo impresoras en la red del backend |
+| `PRINTING_PAIRING_SECRET`, `PRINTING_PAIRING_TTL_MINUTES`, `PRINTING_LONGPOLL_MAX_SECONDS`, `PRINTING_DEVICE_POLL_FALLBACK_MS`, `PRINTING_WAKE_PUSH_ENABLED` | sin definir (mínimo 32 caracteres), `10`, `25`, `20000`, `true` | Emparejamiento y espera de los dispositivos de impresión | `PRINTING_PAIRING_SECRET` o `PAYMENTS_ENCRYPTION_KEY`; el resto, default |
+| `KITCHEN_READY_VISIBLE_MINUTES`, `KITCHEN_STALE_TICKET_HOURS` | `10`, `12` | Minutos que un ticket `READY` sigue visible y horas tras las que un ticket sin terminar se oculta | default |
+| `PLATFORM_FEE_SCHEDULER_ENABLED`, `COUNTER_SESSIONS_SWEEP_ENABLED`, `READY_ORDERS_AUTO_DELIVER_ENABLED`, `QR_UNPAID_ORDERS_EXPIRE_ENABLED`, `PAYMENTS_MAINTENANCE_ENABLED` | `true` cada una | Jobs en proceso (ver "Jobs en proceso e instancias") | default con una sola instancia |
+
+Qué debe poner el dueño en Render por funcionalidad (todo lo demás tiene un default válido):
+
+- Correo (aviso de lead y recuperación de contraseña): `MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL` y, para elegir quién recibe los avisos, `LEAD_NOTIFY_EMAILS`.
+- Push y avisos a dispositivos: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.
+- Canal en vivo de sucursal: `BRANCH_PULSE_ENABLED=true`.
+- Actualización obligatoria de la app Android: `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL`.
+- Sesiones: decidir `JWT_ACCESS_TOKEN_EXPIRES_IN` (ver la tabla).
+- Pagos y boletas: `PAYMENTS_ENCRYPTION_KEY` y las variables de `MERCADOPAGO_*` o `TRANSBANK_*` de la pasarela que se use.
+
 ## IP real del cliente detrás del proxy de la UI
 
 El navegador nunca llama al backend directo: todo pasa por `/api/backend` de sazono-ui. Para que el límite de peticiones y la auditoría usen la IP del visitante y no la del proxy:

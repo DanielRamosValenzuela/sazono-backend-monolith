@@ -721,6 +721,56 @@ describe('TaxDocumentsService.reissue', () => {
     ).resolves.toBeDefined();
   });
 
+  it('allows a pending manual-review document older than the dedupe window', async () => {
+    const ctx = buildReissue({
+      createdAt: new Date(Date.now() - 21 * 60 * 60 * 1000),
+    });
+
+    await expect(
+      ctx.service.reissue(authUser, 'td-1', meta),
+    ).resolves.toBeDefined();
+    expect(ctx.tx.taxDocument.updateMany).toHaveBeenCalledWith({
+      where: { id: 'td-1', status: 'PENDING', nextAttemptAt: null },
+      data: { status: TaxDocumentStatus.VOIDED, nextAttemptAt: null },
+    });
+  });
+
+  it('refuses a pending manual-review document still inside the dedupe window', async () => {
+    const ctx = buildReissue({
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    });
+
+    await expect(
+      ctx.service.reissue(authUser, 'td-1', meta),
+    ).rejects.toMatchObject({
+      response: { code: 'TAX_DOCUMENT_NOT_REISSUABLE' },
+    });
+  });
+
+  it('refuses an old pending document that is still retrying automatically', async () => {
+    const ctx = buildReissue({
+      createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
+      nextAttemptAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(
+      ctx.service.reissue(authUser, 'td-1', meta),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('refuses an old pending document that already has a provider token', async () => {
+    const ctx = buildReissue({
+      createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
+      providerDocId: 'tok1',
+    });
+
+    await expect(
+      ctx.service.reissue(authUser, 'td-1', meta),
+    ).rejects.toMatchObject({
+      response: { code: 'TAX_DOCUMENT_NOT_REISSUABLE' },
+    });
+  });
+
   it('refuses issued documents and credit notes', async () => {
     const issued = buildReissue({ status: TaxDocumentStatus.ISSUED });
     const note = buildReissue({

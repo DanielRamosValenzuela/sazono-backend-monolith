@@ -52,3 +52,7 @@ Se corrió una revisión adversarial (3 dimensiones en paralelo — permisos de 
 1. Relajar esa regla solo para mesas marcadas como virtuales (`Table.isVirtual` o similar) y crear una única mesa "Mesa virtual" por sucursal que admita N sesiones concurrentes.
 2. Un pool de mesas virtuales reusables ("Para llevar 1", "Para llevar 2"...) sin tocar la regla existente.
 3. Un modelo `CounterOrder` separado que no dependa de `Table` en absoluto — más limpio conceptualmente, pero duplica bastante de lo que ya hace `TableSession`/`Bill`.
+
+## Nombre de quien atiende (`assignedStaffName`)
+
+`GET /floor/tables` (`currentSession`) y `GET /floor/tables/:tableId/current-session` devuelven además `assignedStaffName` (string o `null`, campo opcional): nombre y inicial del apellido de quien atiende la mesa, por ejemplo `María P.`. Sale `null` si la sucursal tiene la asignación apagada, si la mesa no tiene responsable o si ese responsable no es staff de esta sucursal y este restaurante (se busca con el restaurante de la sucursal y un rol de la sucursal, así que nunca cruza tenants). No se expone correo ni otros datos. La lista de mesas resuelve todos los nombres con una sola consulta (`assigned-staff-names.ts`). El `403 TABLE_ASSIGNED_TO_OTHER_STAFF` sigue trayendo solo `assignedStaffUserId`.
