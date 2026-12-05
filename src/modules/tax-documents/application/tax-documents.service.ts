@@ -34,6 +34,7 @@ import { buildSnapshotEmitter, isTaxSnapshot } from '../domain/tax-snapshot';
 import {
   TAX_DOCUMENT_LIST_SELECT,
   billLabelOf,
+  isManualRetryNeeded,
   isRetryable,
   mapTaxDocument,
 } from './tax-document-mapper';
@@ -278,9 +279,10 @@ export class TaxDocumentsService {
     const doc = await this.loadForStaff(authUser, id, [Role.ADMIN]);
     const snapshot = doc.requestSnapshot;
     const inManualReview =
-      doc.status === TaxDocumentStatus.PENDING &&
-      doc.nextAttemptAt === null &&
-      doc.lastError === DEDUPE_REVIEW_CODE;
+      isManualRetryNeeded(doc) &&
+      (doc.lastError === DEDUPE_REVIEW_CODE ||
+        (!doc.providerDocId &&
+          isOutsideDedupeWindow(doc.createdAt, new Date())));
 
     if (
       doc.type !== TaxDocumentType.BOLETA_AFECTA ||

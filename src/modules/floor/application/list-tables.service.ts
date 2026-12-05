@@ -5,6 +5,7 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
+import { loadAssignedStaffNames } from './assigned-staff-names';
 import type {
   ListTablesQueryDto,
   TableResponseDto,
@@ -55,6 +56,14 @@ export class ListTablesService {
         }),
       ]);
 
+    const staffNames = isTableAssignmentEnabled
+      ? await loadAssignedStaffNames(
+          this.prisma,
+          query.branchId,
+          tables.map((table) => table.tableSessions[0]?.assignedStaffUserId),
+        )
+      : new Map<string, string>();
+
     return tables.map((table) => ({
       tableId: table.id,
       branchId: table.branchId,
@@ -73,6 +82,10 @@ export class ListTablesService {
             assignedStaffUserId: isTableAssignmentEnabled
               ? table.tableSessions[0].assignedStaffUserId
               : null,
+            assignedStaffName:
+              staffNames.get(
+                table.tableSessions[0].assignedStaffUserId ?? '',
+              ) ?? null,
             guestCount: table.tableSessions[0].guestCount,
           }
         : null,

@@ -53,6 +53,15 @@ class CurrentTableSessionSummaryDto {
   @ApiProperty({ nullable: true, required: false })
   assignedStaffUserId!: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    example: 'María P.',
+    description:
+      'Nombre y inicial del apellido de quien atiende la mesa; solo con asignación de mesas activa.',
+  })
+  assignedStaffName?: string | null;
+
   @ApiProperty({ nullable: true, required: false })
   guestCount!: number | null;
 }
@@ -213,6 +222,15 @@ export class TableSessionResponseDto {
 
   @ApiProperty({ nullable: true, required: false })
   assignedStaffUserId!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    example: 'María P.',
+    description:
+      'Nombre y inicial del apellido de quien atiende la mesa; solo con asignación de mesas activa.',
+  })
+  assignedStaffName?: string | null;
 
   @ApiProperty({ nullable: true, required: false })
   guestCount!: number | null;
