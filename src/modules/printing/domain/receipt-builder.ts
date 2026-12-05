@@ -247,3 +247,50 @@ export function buildVoidDocument(
 
   return { ...original, kind: 'VOID', copies: 1, banners };
 }
+
+export const MOVE_NOTICE_BANNER = 'CAMBIO DE MESA';
+
+export function buildMoveNoticeDocument(
+  original: ReceiptDocument,
+  input: {
+    now: Date;
+    timezone: string;
+    fromLabel: string;
+    toLabel: string;
+    byLabel: string | null;
+    ticketNumbers: string[];
+  },
+): ReceiptDocument {
+  const toLabel = sanitizeText(input.toLabel);
+  const by = optionalText(input.byLabel)?.toUpperCase() ?? null;
+  const numbers = input.ticketNumbers.map(sanitizeText).join(', ');
+  const banners = [
+    MOVE_NOTICE_BANNER,
+    `${sanitizeText(input.fromLabel)} -> ${toLabel}`,
+  ];
+
+  if (numbers.length > 0) {
+    banners.push(`Comanda ${numbers}`);
+  }
+
+  if (by) {
+    banners.push(`Cambiado por: ${by}`);
+  }
+
+  return {
+    ...original,
+    kind: 'COMANDA',
+    copies: 1,
+    banners,
+    lines: [],
+    meta: {
+      ...original.meta,
+      printedAtLabel: formatLocalDateTime(input.now, input.timezone),
+      createdAtIso: input.now.toISOString(),
+      placeLabel: toLabel,
+      staffLabel: '',
+      customerLabel: null,
+      orderNotes: null,
+    },
+  };
+}

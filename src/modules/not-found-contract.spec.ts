@@ -5,6 +5,7 @@ import { AssignTableSessionService } from './floor/application/assign-table-sess
 import { CloseTableSessionService } from './floor/application/close-table-session.service';
 import { DeleteTableZoneService } from './floor/application/delete-table-zone.service';
 import { GetCurrentTableSessionService } from './floor/application/get-current-table-session.service';
+import { MoveTableSessionService } from './floor/application/move-table-session.service';
 import { OpenTableSessionService } from './floor/application/open-table-session.service';
 import { RenameCounterSessionService } from './floor/application/rename-counter-session.service';
 import { RenameTableZoneService } from './floor/application/rename-table-zone.service';
@@ -89,6 +90,7 @@ const CASES: Array<[new (...args: never[]) => object, string, string]> = [
   [CloseTableSessionService, 'execute', 'TABLE_SESSION_NOT_FOUND'],
   [DeleteTableZoneService, 'execute', 'ZONE_NOT_FOUND'],
   [GetCurrentTableSessionService, 'execute', 'TABLE_NOT_FOUND'],
+  [MoveTableSessionService, 'execute', 'TABLE_SESSION_NOT_FOUND'],
   [OpenTableSessionService, 'execute', 'TABLE_NOT_FOUND'],
   [RenameCounterSessionService, 'execute', 'TABLE_SESSION_NOT_FOUND'],
   [RenameTableZoneService, 'execute', 'ZONE_NOT_FOUND'],

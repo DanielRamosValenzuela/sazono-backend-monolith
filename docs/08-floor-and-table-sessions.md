@@ -22,6 +22,8 @@ El modulo `floor` cubre la operacion basica del salon:
 - `GET /api/v1/floor/tables/:tableId/current-session`
 - `POST /api/v1/floor/table-sessions/:tableSessionId/close`
 - `POST /api/v1/floor/table-sessions/:tableSessionId/assign` (ver "Asignacion formal" mas abajo)
+- `POST /api/v1/floor/table-sessions/:tableSessionId/move` (cambia la cuenta a otra mesa libre, ver "Mover y unir mesas")
+- `POST /api/v1/floor/table-sessions/:tableSessionId/merge` (une esta cuenta a la de otra mesa abierta, ver "Mover y unir mesas")
 - `POST /api/v1/floor/counter-sessions`, `GET /api/v1/floor/counter-sessions?branchId=&mine=`, `PATCH /api/v1/floor/counter-sessions/:tableSessionId` (pedidos de mesa virtual, ver doc 26)
 
 ## Reglas activas
@@ -38,6 +40,7 @@ El modulo `floor` cubre la operacion basica del salon:
 - `open-table-session`, `get-current-session` y `set-zone` sobre la mesa virtual, y `assign-table-session` sobre una sesion de mesa virtual, responden `400`
 - no se puede abrir sesion sobre una mesa `DISABLED`; el QR de una mesa `DISABLED` responde como mesa inexistente
 - nombres de zona y codigo/nombre de mesa se recortan (`trim`), no pueden quedar vacios (codigo hasta 20 y nombre hasta 60 caracteres) y su unicidad por sucursal ignora mayusculas (`409` si 'm01' ya existe como 'M01'); el indice unico en base de datos queda pendiente
+- mover una cuenta a otra mesa cambia solo `table_sessions.table_id` bajo el candado de la cuenta; unir absorbe una cuenta limpia en otra (ver "Mover y unir mesas"); abrir una mesa responde `409 BILL_BUSY` (reintentable) si pierde un interbloqueo contra un mover en vez de un 500
 - deshabilitar una mesa o cambiar su codigo exige que no tenga cuenta activa (`409 TABLE_HAS_ACTIVE_SESSION`); el codigo es unico por sucursal sin distinguir mayusculas (`409 TABLE_CODE_TAKEN`); renombrar y cambiar la capacidad se permite siempre
 - eliminar una mesa con historial de cuentas responde `409 TABLE_HAS_HISTORY` (se deshabilita en su lugar, porque borrarla arrastraria cuentas y pagos); rotar el QR, editar y eliminar quedan en `audit_logs` (`TABLE_QR_ROTATED`, `TABLE_UPDATED`, `TABLE_DELETED`)
 
@@ -48,6 +51,45 @@ Las tres rutas buscan la mesa por id (404 `TABLE_NOT_FOUND` si no existe), exige
 - `PATCH /api/v1/floor/tables/:tableId` (`ADMIN` o `SUPERVISOR`). Body con cualquiera de `code` (hasta 20), `name` (hasta 60), `capacity` (entero de 1 a 24) y `status` (solo `AVAILABLE` o `DISABLED`; `AVAILABLE` rehabilita una mesa `DISABLED`, no cambia el estado de una mesa en servicio). Los textos se recortan y no pueden quedar vacíos. Solo se escribe lo que cambia: si nada cambia responde la mesa sin tocarla y sin auditoría. Conflictos: 409 `TABLE_CODE_TAKEN` (otra mesa de la sucursal ya usa ese código, sin distinguir mayúsculas), 409 `TABLE_HAS_ACTIVE_SESSION` (se intentó deshabilitar o cambiar el código con una cuenta abierta; se verifica bajo `SELECT ... FOR UPDATE` de la fila de la mesa) y 400 `TABLE_CODE_RESERVED` (`MOSTRADOR` es el código de la mesa virtual). Audita `TABLE_UPDATED` con los valores anteriores y los cambios.
 - `POST /api/v1/floor/tables/:tableId/rotate-qr` (solo `ADMIN`, sin cuerpo). Genera un `qrToken` nuevo (UUID); el token anterior ya no corresponde a ninguna mesa, así que el QR impreso viejo deja de funcionar y hay que imprimir el nuevo. Audita `TABLE_QR_ROTATED`.
 - `DELETE /api/v1/floor/tables/:tableId` (solo `ADMIN`). Responde 204. Solo borra una mesa que nunca tuvo una sesión (cada sesión crea su cuenta); con cualquier historial responde 409 `TABLE_HAS_HISTORY` y la salida es deshabilitarla con `PATCH`. Audita `TABLE_DELETED` con el código y el nombre.
+
+## Mover y unir mesas
+
+Dos operaciones sobre una sesion activa de mesa (nunca de mostrador: `400 COUNTER_SESSION_NOT_MOVABLE`). La sucursal sale siempre de la sesion de origen leida de la base, nunca del cuerpo; `ensureAccess` valida rol y restaurante activo antes de revelar estado.
+
+### Mover (`POST /floor/table-sessions/:tableSessionId/move`)
+
+Roles `ADMIN`, `SUPERVISOR`, `CASHIER`, `WAITER`. Body `{ targetTableId, expectedTableId? }`. Responde 200 con los campos de `TableSessionResponseDto` mas `previousTableId` y `moved`.
+
+- la mesa destino debe ser de la misma sucursal (otra sucursal o inexistente: `404 TABLE_NOT_FOUND`), no virtual (`400 TABLE_VIRTUAL`), no `DISABLED` (`400 TABLE_DISABLED`) y sin sesion activa (`409 TABLE_OCCUPIED`; tambien cuando el indice unico parcial `table_sessions_one_active_per_table` rechaza el UPDATE). Una mesa `OCCUPIED` sin sesion activa (fantasma) se puede usar, igual que al abrir una mesa
+- la cuenta, los pedidos y las comandas siguen a la sesion: no se reescribe nada de ellos. La cocina, las cuentas abiertas y los reportes leen la mesa por join en vivo
+- orden de candados: la cuenta primero (`lockBill`), despues las escrituras de sesion y mesas. No se toma `SELECT ... FOR UPDATE` de las filas de mesa antes del UPDATE de la sesion: la autoridad es el indice unico parcial. Un interbloqueo contra una apertura simultanea responde `409 BILL_BUSY` y un pool agotado `503 SERVER_BUSY`
+- mientras la sesion tenga pedidos `DRAFT`, `AWAITING_PAYMENT` o `PAYMENT_FAILED` responde `409 SESSION_HAS_PENDING_QR_PAYMENT` (`orderCount`): el pago QR exige que la sesion este en la mesa del QR
+- idempotente por estado: si la sesion ya esta en la mesa destino responde 200 `moved=false` sin escribir. `expectedTableId` (la mesa desde la que el cliente cree mover) distingue un reintento de otra persona que ya la movio a otro lado: `409 TABLE_SESSION_TABLE_CHANGED` con `currentTableId`
+- no cambia `guestCount` ni el mesero asignado. El aviso del comensal (llamar al mesero o pedir la cuenta) se reubica a la mesa nueva despues del commit (`TableAssistanceService.relocate`); si falla solo se registra
+- las comandas pendientes de imprimir (`PENDING` o `FAILED`) de los pedidos que siguen en cocina cambian `meta.placeLabel` en su lugar; para las ya impresas (`PRINTED` o `CLAIMED`) con ticket `PENDING` o `IN_PROGRESS` se encola una hoja corta de aviso por impresora (`printVoidSlips` activo), ver doc 48. Las reimpresiones usan siempre la mesa vigente
+- audita `TABLE_SESSION_MOVED` con `before { tableId, tableCode, billId }` y `after { tableId, tableCode }`. Mover es reversible: se mueve de vuelta
+
+### Unir (`POST /floor/table-sessions/:tableSessionId/merge`)
+
+Roles `ADMIN`, `SUPERVISOR`, `CASHIER` (el mesero no une). La sesion de la ruta es la que se absorbe (origen); el cuerpo trae `targetTableSessionId`, la que se queda con la cuenta (destino, misma sucursal; si no existe o es de otra sucursal: `404 TABLE_SESSION_NOT_FOUND`). Mismo id: `400 MERGE_SAME_SESSION`.
+
+- origen: cuenta `OPEN` con total igual a lo que falta por cobrar, propina 0 y ningun pago (`PENDING`, `AUTHORIZED`, `PAID` ni `REFUNDED`): si no, `409 MERGE_SOURCE_HAS_PAYMENTS` (la salida es hacerlo al reves: la mesa con el pago se queda con la cuenta). Destino: cuenta `OPEN` o `PARTIALLY_PAID` (`PAID`: `409 MERGE_TARGET_PAID`; sesion cerrada: `409 MERGE_TARGET_NOT_ACTIVE`)
+- ninguna de las dos con descuento activo (`409 MERGE_BILL_HAS_DISCOUNT`), division activa (`409 MERGE_BILL_HAS_SPLIT`) ni cobro de terminal activo (`409 BILL_HAS_ACTIVE_CHARGE`); ningun intento de pago `PENDING` de los ultimos 15 minutos (`PAYMENT_IN_PROGRESS_WINDOW_MS`) en cualquiera (`409 PAYMENT_IN_PROGRESS`); el origen sin pedidos QR esperando pago (`409 SESSION_HAS_PENDING_QR_PAYMENT`); ambas con cuenta (`409 MERGE_SESSION_WITHOUT_BILL`)
+- una sola transaccion. Candados: las dos cuentas con `lockBillContext` en orden ascendente de id (dos uniones cruzadas no se cruzan), despues la mesa de origen
+- `billing/application/merge-bills.ts`: los pedidos pasan a la cuenta y sesion destino, las lineas de cuenta (tambien las anuladas), los intentos de pago y los pagos fallidos o cancelados tambien (una conciliacion tardia acredita la cuenta viva; los pagos sobre cuentas `VOID` se rechazan). Los `bill_discounts` no se mueven (`UNIQUE (bill_id, idempotency_key)`): los anulados quedan como historial de la cuenta absorbida. Destino: `subtotal = subtotal destino + subtotal origen`, `total = subtotal + propina destino`, `remaining = total - pagado`, estado `OPEN` si no hay pagos, `PAID` si no queda saldo y `PARTIALLY_PAID` en otro caso
+- el origen queda con la sesion `CLOSED` (`closeReason` "Cuenta unida a la mesa <codigo> (cuenta #<numero>)", cerrada por quien une), la cuenta `VOID` con totales 0 y la mesa `AVAILABLE`; `guestCount` del destino pasa a la suma (null cuenta como 0 si el otro no es null), el mesero asignado del destino se conserva y el aviso del comensal de la mesa de origen se descarta
+- impresion igual que al mover (las comandas de los pedidos que pasan a la mesa destino se corrigen o se avisan)
+- idempotente por estado: si el origen ya esta `CLOSED` y existe una fila `TABLE_SESSIONS_MERGED` con `after.targetTableSessionId` igual al destino pedido responde 200 `merged=false` (la busqueda va dentro de la transaccion, tras los candados); si no, `409 TABLE_SESSION_NOT_ACTIVE`. Unir **no es reversible**
+- audita `TABLE_SESSIONS_MERGED` (entidad origen) y `TABLE_SESSION_MERGE_RECEIVED` (entidad destino)
+- respuesta 200: `merged`, `sourceTableSessionId`, `sourceTableId`, `targetTableSessionId`, `targetTableId`, `targetBillId`, `mergedOrderCount`, `mergedItemCount`, `mergedAmount` (subtotal movido) y `bill { billId, status, totalAmount, remainingAmount }` de la cuenta destino
+
+### Limitaciones aceptadas
+
+- el `qrToken` pertenece a la mesa fisica y no se mueve: tras mover o unir, quien escanea la mesa nueva ve la cuenta; quien dejo abierta la pagina del QR de la mesa vieja ve la mesa libre y, si pide algo, abre una sesion nueva ahi. El enlace del recibo QR de la mesa vieja deja de resolver la cuenta
+- un pedido de mesero o QR reenviado con la misma clave de idempotencia desde la sesion vieja responde 400 o `IDEMPOTENCY_KEY_REUSED` tras un mover o unir (no duplica el pedido)
+- los reportes historicos muestran la mesa final del pedido; el recorrido solo esta en `audit_logs`
+- la cuenta absorbida aparece como `VOID` ("Anulada") en los listados de cuentas con su motivo; los reportes de ventas solo cuentan cuentas `PAID`
+- no hay deshacer de una union, ni traspaso parcial de productos, ni intercambio de dos mesas ocupadas
 
 ## Avisos del comensal (llamar al mesero y pedir la cuenta)
 
@@ -101,6 +143,7 @@ Endpoint nuevo, mismos roles que `counter-sessions` (`COUNTER_SESSION_ROLES`: AD
   - `CASHIER` puede abrir con origen `CASHIER`
   - `ADMIN` y `SUPERVISOR` pueden operar ambos origenes internos
 - cerrar sesion manualmente: `ADMIN`, `SUPERVISOR`, `WAITER` o `CASHIER`
+- mover una cuenta de mesa: `ADMIN`, `SUPERVISOR`, `WAITER` o `CASHIER`; unir cuentas: `ADMIN`, `SUPERVISOR` o `CASHIER`; `KITCHEN` y `BAR` reciben 403 en ambas
 - sesiones de mesa virtual (`/floor/counter-sessions`): `ADMIN`, `SUPERVISOR`, `WAITER`, `CASHIER`, no `KITCHEN`; `WAITER` tambien puede cobrar, cerrar y abandonar solo sesiones de mesa virtual (doc 26)
 
 ## Alcance actual

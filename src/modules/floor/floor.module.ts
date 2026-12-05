@@ -30,6 +30,8 @@ import { AbandonStaleCounterSessionsService } from './application/abandon-stale-
 import { AbandonStaleCounterSessionsScheduler } from './infrastructure/abandon-stale-counter-sessions.scheduler';
 import { QrAssistanceController } from './presentation/http/qr-assistance.controller';
 import { FloorController } from './presentation/http/floor.controller';
+import { MergeTableSessionsService } from './application/merge-table-sessions.service';
+import { MoveTableSessionService } from './application/move-table-session.service';
 
 @Module({
   imports: [AuthModule, AuditModule],
@@ -60,6 +62,8 @@ import { FloorController } from './presentation/http/floor.controller';
     RenameCounterSessionService,
     AbandonStaleCounterSessionsService,
     AbandonStaleCounterSessionsScheduler,
+    MoveTableSessionService,
+    MergeTableSessionsService,
     JwtAuthGuard,
     ProfileTypeGuard,
   ],

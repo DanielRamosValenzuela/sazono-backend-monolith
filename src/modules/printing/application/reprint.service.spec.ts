@@ -129,4 +129,85 @@ describe('ReprintService', () => {
       'create ST:st-1:P:pr-1:R2',
     ]);
   });
+
+  it('uses the current table label when the session moved after printing', async () => {
+    const { service, prisma, tx } = setup();
+
+    prisma.printJob.findFirst.mockResolvedValue({
+      ...original,
+      stationTicket: {
+        order: {
+          tableSession: {
+            isCounter: false,
+            ticketNumber: null,
+            table: { code: 'B2' },
+          },
+        },
+      },
+    });
+
+    await service.reprintJob('job-0', actor);
+
+    const created = tx.printJob.create.mock.calls[0][0] as unknown as {
+      data: { document: { meta: { placeLabel: string } } };
+    };
+
+    expect(created.data.document.meta.placeLabel).toBe('MESA B2');
+  });
+
+  it('keeps the counter ticket number as the place label', async () => {
+    const { service, prisma, tx } = setup();
+
+    prisma.printJob.findFirst.mockResolvedValue({
+      ...original,
+      stationTicket: {
+        order: {
+          tableSession: {
+            isCounter: true,
+            ticketNumber: 12,
+            table: { code: 'MOSTRADOR' },
+          },
+        },
+      },
+    });
+
+    await service.reprintJob('job-0', actor);
+
+    const created = tx.printJob.create.mock.calls[0][0] as unknown as {
+      data: { document: { meta: { placeLabel: string } } };
+    };
+
+    expect(created.data.document.meta.placeLabel).toBe('#12');
+  });
+
+  it('keeps the stored document when the ticket relation is missing', async () => {
+    const { service, tx } = setup();
+
+    await service.reprintJob('job-0', actor);
+
+    const created = tx.printJob.create.mock.calls[0][0] as unknown as {
+      data: { document: { meta: { placeLabel: string } } };
+    };
+
+    expect(created.data.document.meta.placeLabel).toBe('MESA 7');
+  });
+
+  it('refuses to reprint a table change notice before writing anything', async () => {
+    const { service, prisma, tx } = setup();
+
+    prisma.printJob.findFirst.mockResolvedValue({
+      ...original,
+      reprintOfId: 'job-0',
+      idempotencyKey: 'ST:st-1:P:pr-1:MV1764877000000',
+    });
+
+    const error = await service.reprintJob('job-0', actor).catch((e) => e);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(error.getResponse()).toMatchObject({
+      code: 'PRINT_NOTICE_NOT_REPRINTABLE',
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.printJob.create).not.toHaveBeenCalled();
+  });
 });

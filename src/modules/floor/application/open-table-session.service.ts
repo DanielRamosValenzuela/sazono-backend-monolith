@@ -20,6 +20,7 @@ import type {
   TableSessionResponseDto,
 } from '../presentation/http/dto/floor.dto';
 import { allocateBillNumber } from '../../billing/application/allocate-bill-number';
+import { mapBillLockConflict } from '../../billing/application/map-bill-lock-conflict';
 
 @Injectable()
 export class OpenTableSessionService {
@@ -80,53 +81,55 @@ export class OpenTableSessionService {
     let tableSession;
 
     try {
-      tableSession = await this.prisma.$transaction(async (tx) => {
-        const existingActiveSession = await tx.tableSession.findFirst({
-          where: {
-            tableId: table.id,
-            status: {
-              in: ACTIVE_TABLE_SESSION_STATUSES,
+      tableSession = await mapBillLockConflict(
+        this.prisma.$transaction(async (tx) => {
+          const existingActiveSession = await tx.tableSession.findFirst({
+            where: {
+              tableId: table.id,
+              status: {
+                in: ACTIVE_TABLE_SESSION_STATUSES,
+              },
             },
-          },
-        });
+          });
 
-        if (existingActiveSession) {
-          throw new ConflictException(
-            'La mesa ya tiene una sesion activa y no puede abrir otra.',
-          );
-        }
+          if (existingActiveSession) {
+            throw new ConflictException(
+              'La mesa ya tiene una sesion activa y no puede abrir otra.',
+            );
+          }
 
-        const createdSession = await tx.tableSession.create({
-          data: {
-            tableId: table.id,
-            branchId: table.branchId,
-            openedBySource: dto.openedBySource,
-            openedByStaffUserId: context.staffUserId,
-            assignedStaffUserId: initialAssignedStaffUserId,
-            guestCount: dto.guestCount,
-          },
-        });
+          const createdSession = await tx.tableSession.create({
+            data: {
+              tableId: table.id,
+              branchId: table.branchId,
+              openedBySource: dto.openedBySource,
+              openedByStaffUserId: context.staffUserId,
+              assignedStaffUserId: initialAssignedStaffUserId,
+              guestCount: dto.guestCount,
+            },
+          });
 
-        await tx.bill.create({
-          data: {
-            tableSessionId: createdSession.id,
-            branchId: table.branchId,
-            number: await allocateBillNumber(tx, table.branchId),
-            status: BillStatus.OPEN,
-          },
-        });
+          await tx.bill.create({
+            data: {
+              tableSessionId: createdSession.id,
+              branchId: table.branchId,
+              number: await allocateBillNumber(tx, table.branchId),
+              status: BillStatus.OPEN,
+            },
+          });
 
-        await tx.table.update({
-          where: {
-            id: table.id,
-          },
-          data: {
-            status: TableStatus.OCCUPIED,
-          },
-        });
+          await tx.table.update({
+            where: {
+              id: table.id,
+            },
+            data: {
+              status: TableStatus.OCCUPIED,
+            },
+          });
 
-        return createdSession;
-      });
+          return createdSession;
+        }),
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

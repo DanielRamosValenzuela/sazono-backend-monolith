@@ -221,6 +221,7 @@ export class CreateQrOrderService {
         const stillActive = await tx.tableSession.count({
           where: {
             id: existingSession.id,
+            tableId: table.id,
             status: {
               in: ACTIVE_TABLE_SESSION_STATUSES,
             },

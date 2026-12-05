@@ -582,3 +582,91 @@ export class CounterBoardResponseDto {
   @ApiProperty({ type: CounterBoardSectionsDto })
   sections!: CounterBoardSectionsDto;
 }
+
+export class MoveTableSessionDto {
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'Mesa destino. Debe ser de la misma sucursal, no virtual, no deshabilitada y sin cuenta activa.',
+  })
+  @IsUUID()
+  targetTableId!: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Mesa en la que el cliente cree que está la cuenta. Permite distinguir un reintento de otra persona que ya la movió (409 TABLE_SESSION_TABLE_CHANGED).',
+  })
+  @IsOptional()
+  @IsUUID()
+  expectedTableId?: string;
+}
+
+export class MergeTableSessionsDto {
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'Sesión que se queda con la cuenta. La sesión de la ruta es la que se absorbe.',
+  })
+  @IsUUID()
+  targetTableSessionId!: string;
+}
+
+export class MoveTableSessionResponseDto extends TableSessionResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  previousTableId!: string;
+
+  @ApiProperty({
+    description: 'false si la sesión ya estaba en la mesa destino (reintento).',
+  })
+  moved!: boolean;
+}
+
+export class MergedBillSummaryDto {
+  @ApiProperty({ format: 'uuid' })
+  billId!: string;
+
+  @ApiProperty({ enum: BillStatus, enumName: 'BillStatus' })
+  status!: BillStatus;
+
+  @ApiProperty({ example: '18000' })
+  totalAmount!: string;
+
+  @ApiProperty({ example: '18000' })
+  remainingAmount!: string;
+}
+
+export class MergeTableSessionsResponseDto {
+  @ApiProperty({
+    description:
+      'false si el origen ya estaba unido a ese destino (reintento).',
+  })
+  merged!: boolean;
+
+  @ApiProperty({ format: 'uuid' })
+  sourceTableSessionId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  sourceTableId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  targetTableSessionId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  targetTableId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  targetBillId!: string;
+
+  @ApiProperty()
+  mergedOrderCount!: number;
+
+  @ApiProperty({ description: 'Líneas de cuenta movidas.' })
+  mergedItemCount!: number;
+
+  @ApiProperty({ example: '9000', description: 'Subtotal movido en CLP.' })
+  mergedAmount!: string;
+
+  @ApiProperty({ type: MergedBillSummaryDto })
+  bill!: MergedBillSummaryDto;
+}

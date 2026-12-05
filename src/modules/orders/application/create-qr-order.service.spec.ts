@@ -201,6 +201,46 @@ describe('CreateQrOrderService', () => {
     expect(sessionCreateMock).toHaveBeenCalledTimes(1);
   });
 
+  it('only keeps the session while it is still on the table of the QR', async () => {
+    sessionFindFirstMock.mockResolvedValue({
+      id: 'session-9',
+      bill: { id: 'bill-9' },
+    });
+    sessionCountMock.mockResolvedValue(1);
+
+    await placeOrder(service);
+
+    expect(sessionCountMock).toHaveBeenCalledWith({
+      where: {
+        id: 'session-9',
+        tableId: 'table-1',
+        status: { in: ['OPEN', 'PAYMENT_COMPLETED'] },
+      },
+    });
+  });
+
+  it('opens a fresh session on the QR table when the found one moved to another table during the lock wait', async () => {
+    sessionFindFirstMock
+      .mockResolvedValueOnce({ id: 'session-9', bill: { id: 'bill-9' } })
+      .mockResolvedValueOnce(null);
+    sessionCountMock.mockImplementation((args) =>
+      Promise.resolve(
+        (args as { where: { tableId?: string } }).where.tableId ? 0 : 1,
+      ),
+    );
+
+    await placeOrder(service);
+
+    expect(transactionMock).toHaveBeenCalledTimes(2);
+    expect(sessionCreateMock).toHaveBeenCalledTimes(1);
+    expect(sessionCreateMock.mock.calls[0][0]).toMatchObject({
+      data: { tableId: 'table-1', openedBySource: 'QR' },
+    });
+    expect(orderCreateMock.mock.calls[0][0]).toMatchObject({
+      data: { tableSessionId: 'session-1', billId: 'bill-1' },
+    });
+  });
+
   it('does not retry errors that are not unique violations', async () => {
     const failure = new Error('boom');
     transactionMock.mockRejectedValue(failure);
