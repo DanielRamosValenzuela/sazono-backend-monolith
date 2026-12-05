@@ -21,6 +21,7 @@ Este slice cierra los flujos operativos finales del MVP backend:
 - `GET /api/v1/qr/split-participants/:participantToken`: detalle y contexto de la parte (ver "Detalle del participante")
 - `POST /api/v1/qr/split-participants/:participantToken/pay`: cobro con pasarela embebida (Mercado Pago)
 - `POST /api/v1/qr/split-participants/:participantToken/pay/redirect`: cobro con pasarela de redirección (Transbank)
+- `GET /api/v1/qr/tables/:qrToken/bill/items`, `GET /api/v1/qr/tables/:qrToken/bill/splits/current`, `POST /api/v1/qr/tables/:qrToken/bill/splits` y `POST /api/v1/qr/tables/:qrToken/bill/splits/current/cancel`: división iniciada por el comensal (ver "División iniciada por el comensal")
 
 ## Endpoints orders (staff)
 
@@ -65,6 +66,57 @@ Endpoint público, sin JWT: el `participantToken` que entrega el personal en el 
 - `payableAmount` es `min(parte pendiente, saldo de la cuenta)`. La parte pendiente es `allocatedAmount - paidAmount` (nunca menor que 0) solo si el participante está en `PENDING`, `PARTIALLY_PAID` o `FAILED`; en `PAID` o `CANCELLED` es 0.
 - `outOfSync` es `true` cuando la parte pendiente supera el saldo real de la cuenta (la cuenta cambió después de dividirla). El pago se rechaza con 409 `SPLIT_OUT_OF_SYNC` (trae `remainingAmount`) y hay que pedir un enlace nuevo al personal.
 - `options[]` son las cuentas de pasarela `CONNECTED` del restaurante, ordenadas por `displayPriority` descendente, luego `connectedAt` y `id`. Cada opción trae `provider`, `checkoutMode` (`embedded` o `redirect`), `publicKey` (solo en las embebidas), `environment` e `isPreferred` (la primera de la lista). Una pasarela embebida sin llave pública se omite. Si no queda ninguna, el arreglo va vacío y solo se puede pagar con el personal. Tiene la misma forma que `GET /qr/tables/:qrToken/payment-config` (se arma con `buildPaymentOptions`): una opción `embedded` se cobra con `POST .../pay` y una `redirect`, con `POST .../pay/redirect`.
+
+### División iniciada por el comensal
+
+Desde la carta QR cualquier comensal puede dividir la cuenta sin esperar al personal. La división usa el mismo motor y las mismas tablas que la del personal (`bill_splits`, `bill_split_participants`) y el pago de cada parte no cambia: `POST /qr/split-participants/:participantToken/pay` y `/pay/redirect`. Lo nuevo es crear, leer y cancelar la división desde el QR de la mesa y reservar productos para que dos personas no paguen lo mismo.
+
+Endpoints públicos (solo el `qrToken` de la mesa como credencial):
+
+| Método y ruta | Uso | Límite por IP |
+| --- | --- | --- |
+| `GET /api/v1/qr/tables/:qrToken/bill` | Suma `splitBillEnabled` (`true` solo si la sucursal tiene ajustes y `splitBillEnabled`) y `activeSplit` (`null` o `{ billSplitId, status, splitMode, createdBySource, participantCount, paidCount }`) | el global |
+| `GET /api/v1/qr/tables/:qrToken/bill/items` | `{ billId, billRemainingAmount, items[] }` con `billItemId`, `description`, `quantity`, `availableQuantity` y `amountByQuantity[]` (monto CLP de elegir 1, 2, ... unidades); máximo 300 líneas | 60 por minuto |
+| `GET /api/v1/qr/tables/:qrToken/bill/splits/current` | La división activa con `participantToken` solo en partes pagables (`PENDING`, `PARTIALLY_PAID`, `FAILED`) o `null` | 120 por minuto |
+| `POST /api/v1/qr/tables/:qrToken/bill/splits` | Crea la división (201); cabecera opcional `Idempotency-Key` | 10 por minuto |
+| `POST /api/v1/qr/tables/:qrToken/bill/splits/current/cancel` | Cancela la división activa creada por un comensal (200) | 10 por minuto |
+| `GET /api/v1/qr/split-participants/:participantToken` | Suma `splitMode` e `items[]` (`description`, `quantity`, `amount`; vacío salvo `BY_ITEM`) | el global |
+
+Un `null` (sin cuenta o sin división activa) viaja como `200` con cuerpo vacío, igual que `GET /qr/tables/:qrToken/bill`: el cliente debe tratar un cuerpo vacío como `null`. Las dos lecturas con tokens y los dos `POST` responden `Cache-Control: private, no-store`. Con una mesa virtual (mostrador), un QR deshabilitado o inexistente las cuatro rutas responden 404 igual que el resto de las rutas QR.
+
+Cuerpo de creación (estricto: los tipos se validan sobre el valor crudo, así que `"3"` o `"false"` responden 400 `VALIDATION_FAILED`):
+
+- `mode: "EQUAL"` con `people` entero de 2 a 10: parte la cuenta en partes iguales (`BillSplitMode.BY_AMOUNT`). Cada parte lleva `floor(saldo / personas)` y las primeras `saldo - base * personas` partes llevan un peso más; la última parte absorbe cualquier fracción, así que la suma es exactamente el saldo bloqueado.
+- `mode: "ITEMS"` con `items[]` de 1 a 50 pares `{ billItemId, quantity }` (cantidad 1 a 99): crea la parte 0 con los productos elegidos (`BillSplitMode.BY_ITEM`, sus montos congelados) y, si queda saldo, una parte `Resto` con lo demás. Si lo elegido cubre todo el saldo crea una sola parte.
+- `replaceActive` (opcional, `false` por defecto): reemplaza la división activa si la creó un comensal.
+- `items` con `EQUAL` o `people` con `ITEMS` responden 400 `VALIDATION_FAILED`; un `billItemId` repetido responde 400 `SPLIT_ITEMS_INVALID`.
+
+Reglas:
+
+- Solo con `splitBillEnabled` en la sucursal (sin fila de ajustes cuenta como apagado) y con la cuenta `OPEN` o `PARTIALLY_PAID` con saldo. El backend no exige una pasarela conectada: la UI oculta las acciones cuando `payment-config` no trae opciones.
+- Mínimo `DINER_SPLIT_MIN_SHARE` = 500 CLP por parte pagable, máximo `DINER_SPLIT_MAX_PEOPLE` = 10 personas y máximo `DINER_SPLIT_MAX_PER_BILL` = 30 divisiones creadas por comensales por cuenta en cualquier estado (`bill-split-allocation.ts`). En `ITEMS` el resto también debe ser 0 o al menos 500.
+- Una sola división activa por cuenta (`bill_splits_one_active_per_bill_idx`). El comensal solo cancela o reemplaza las divisiones con `created_by_source = DINER`; las del personal solo las cancela el personal (`POST /payments/bills/:billId/splits/current/cancel`, ADMIN, SUPERVISOR o CASHIER).
+- Reemplazar o cancelar se bloquea con 409 `SPLIT_PAYMENT_PENDING` mientras haya un intento `PENDING` con `providerReference` de los últimos 15 minutos (`PAYMENT_IN_PROGRESS_WINDOW_MS`), mismo helper (`assertNoSplitPaymentInProgress`) que el cancelar del personal.
+- Las partes pagadas se conservan; solo se cancelan las que no se han pagado (`cancelUnpaidSplitShares`).
+- Reservas: cada producto elegido queda en `bill_split_participant_items` con cantidad y monto congelado. Cuenta como reservado mientras la parte no esté `CANCELLED` (`PENDING`, `PARTIALLY_PAID`, `FAILED` y `PAID`), así que cancelar libera solo. `availableQuantity = quantity - reservado`; `availableAmount = max(0, total - descuento - reservado)` (un descuento aplicado después de reservar nunca produce montos negativos) y la última unidad toma todo el monto disponible para que la suma de las partes calce al peso. Solo se ofrecen líneas `OPEN` sin reembolsos.
+- Idempotencia: `Idempotency-Key` (8 a 100 caracteres `[A-Za-z0-9._:-]`, `bill_splits.idempotency_key` con índice único `(bill_id, idempotency_key)`). La misma clave con el mismo cuerpo devuelve la división ya creada sin insertar otra; con otro modo, otro número de personas u otros productos responde 409 `SPLIT_IDEMPOTENCY_KEY_REUSED`.
+- Pago parcial libre: con una división activa, `POST /qr/tables/:qrToken/bill/payments` y `/bill/payments/redirect` con un monto menor al saldo responden 409 `SPLIT_ACTIVE_PARTIAL_BLOCKED` antes de cobrar. Pagar el saldo completo sigue permitido y cancela las partes sin pagar (regla C028, `reconcileBillSplit`). El pago completo por redirección (Webpay) ahora también reconcilia en `finalizeBillApproved`.
+- Si la cuenta cambia (más productos, descuento, pago parcial del personal) las partes sin pagar se cancelan solas y `GET .../bill/splits/current` responde `null`; la UI ofrece volver a dividir.
+
+Orden de bloqueo y transacciones: crear y cancelar toman primero la fila de la cuenta (`lockAndReadBill` / `lockBill`, `FOR NO KEY UPDATE`) y leen estado y saldo de esa fila; nunca se bloquea un participante antes que la cuenta. El reemplazo (cancelar y crear) ocurre en la misma transacción. Las validaciones que no necesitan bloqueo (sesión, cuenta, `splitBillEnabled`, forma del cuerpo) corren antes. Un `P2002` aborta la transacción en Postgres, por eso se captura fuera de `prisma.$transaction` y recién ahí se relee con el cliente normal (replay por clave o `SPLIT_ALREADY_ACTIVE`).
+
+Personal: `GET /billing/branches/:branchId/open-bills` (ADMIN, SUPERVISOR, CASHIER) y `GET /billing/table-sessions/:tableSessionId/current-bill` (también WAITER) traen `activeSplit` con la misma forma que el resumen del comensal; es `null` si la cuenta no está `OPEN` ni `PARTIALLY_PAID`, aunque quede una división huérfana. Ambas consultas fijan `relationLoadStrategy: "join"` de forma explícita. Medido contando las sentencias del driver `pg` contra la QA: `open-bills` y `current-bill` quedan en 1 statement con y sin la división (antes y después; el valor por defecto de Prisma 7 ya es join), `GET .../bill` y `splits/current` en 1, `bill/items` en 2 (sesión con cuenta y líneas con reservas) y el detalle del participante en 2 (incluye la lectura de propina existente). Las respuestas de crear y leer la división del personal agregan `createdBySource` (`STAFF` o `DINER`).
+
+Auditoría (misma transacción, actor y rol nulos, `ip` y `userAgent` de la solicitud, nunca un `participantToken`): `BILL_SPLIT_CREATED_BY_DINER` (`after`: `billId`, `mode`, `participantCount`, `amounts`, `items`, `origin: "DINER"`), `BILL_SPLIT_REPLACED_BY_DINER` (`previousSplitId`, `splitId`) y `BILL_SPLIT_CANCELLED_BY_DINER`.
+
+Riesgos conocidos:
+
+- El QR de la mesa es la única credencial: quien lo tenga puede crear, cancelar o reemplazar divisiones del comensal mientras la cuenta tenga saldo. Lo acotan los límites por IP, el tope de 30 por cuenta, que no toca divisiones del personal ni mueve dinero y la auditoría; el personal siempre puede dividir y cancelar.
+- Un comensal puede reemplazar la parte sin pagar de otro en el modo productos. Con redirección el intento pendiente lo bloquea 15 minutos; con tarjeta embebida el cobro y el registro están separados por segundos y, si la parte se anuló entre ambos, la compensación existente reembolsa el cobro.
+- Si el personal reembolsa el pago de una parte pagada, sus productos reservados no se liberan automáticamente.
+- El mínimo de 500 CLP es una constante adoptada sin confirmar con los mínimos de Mercado Pago o Transbank.
+- El webhook de Mercado Pago (`finalizeFromWebhook`) no reconcilia divisiones: una división puede quedar `OPEN` en una cuenta ya pagada hasta limpiarse a mano; `activeSplit` y `splits/current` la ocultan si la cuenta no está `OPEN` ni `PARTIALLY_PAID`.
+- Crear una división toma unos 10 a 12 statements bajo el bloqueo de la cuenta (unos 2,5 s desde la QA remota, milisegundos en producción) y bloquea los pagos de esa cuenta durante ese tiempo.
 
 ### Entrega
 
