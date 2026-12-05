@@ -19,7 +19,10 @@ export class GetRestaurantBySlugService {
     });
 
     if (!restaurant) {
-      throw new NotFoundException('No existe un restaurante con esa URL.');
+      throw new NotFoundException({
+        code: 'RESTAURANT_NOT_FOUND',
+        message: 'No existe un restaurante con esa URL.',
+      });
     }
 
     return {

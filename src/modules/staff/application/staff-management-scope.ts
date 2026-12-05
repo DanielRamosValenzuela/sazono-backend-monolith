@@ -20,9 +20,10 @@ export function assertStaffVisibleToAdmin(
   roles: ScopedRole[],
 ): void {
   if (!isStaffVisibleToAdmin(adminBranchIds, roles)) {
-    throw new NotFoundException(
-      'El usuario staff no existe en el restaurante autenticado.',
-    );
+    throw new NotFoundException({
+      code: 'STAFF_USER_NOT_FOUND',
+      message: 'El usuario staff no existe en el restaurante autenticado.',
+    });
   }
 }
 

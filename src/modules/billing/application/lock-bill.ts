@@ -61,7 +61,10 @@ export async function lockAndReadBill(
   );
 
   if (!row) {
-    throw new NotFoundException('La cuenta indicada no existe.');
+    throw new NotFoundException({
+      code: 'BILL_NOT_FOUND',
+      message: 'La cuenta indicada no existe.',
+    });
   }
 
   return {

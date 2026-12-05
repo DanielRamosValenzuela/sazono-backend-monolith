@@ -54,7 +54,10 @@ export class CreatePendingCreditNoteService {
     });
 
     if (!refund) {
-      throw new NotFoundException('El reembolso no existe.');
+      throw new NotFoundException({
+        code: 'REFUND_NOT_FOUND',
+        message: 'El reembolso no existe.',
+      });
     }
 
     const boleta = await client.taxDocument.findFirst({

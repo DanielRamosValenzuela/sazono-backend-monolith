@@ -60,9 +60,10 @@ export class SetTableZoneService {
       });
 
       if (!zone) {
-        throw new BadRequestException(
-          'La zona indicada no existe en esta sucursal.',
-        );
+        throw new NotFoundException({
+          code: 'ZONE_NOT_FOUND',
+          message: 'La zona indicada no existe en esta sucursal.',
+        });
       }
     }
 

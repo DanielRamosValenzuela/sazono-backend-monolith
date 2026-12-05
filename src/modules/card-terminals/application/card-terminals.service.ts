@@ -344,7 +344,10 @@ export class CardTerminalsService {
     });
 
     if (!terminal) {
-      throw new NotFoundException('El terminal indicado no existe.');
+      throw new NotFoundException({
+        code: 'TERMINAL_NOT_FOUND',
+        message: 'El terminal indicado no existe.',
+      });
     }
 
     return terminal;

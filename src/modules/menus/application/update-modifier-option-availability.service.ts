@@ -36,9 +36,10 @@ export class UpdateModifierOptionAvailabilityService {
     });
 
     if (!option) {
-      throw new NotFoundException(
-        'La opcion de modificador indicada no existe.',
-      );
+      throw new NotFoundException({
+        code: 'MODIFIER_OPTION_NOT_FOUND',
+        message: 'La opción de modificador indicada no existe.',
+      });
     }
 
     const { branchId } = option.modifierGroup;

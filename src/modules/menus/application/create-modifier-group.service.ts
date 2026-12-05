@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ModifierSelectionType, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -56,9 +60,10 @@ export class CreateModifierGroupService {
         !parentOption ||
         parentOption.modifierGroup.branchId !== dto.branchId
       ) {
-        throw new BadRequestException(
-          'La opcion padre indicada no existe en la sucursal.',
-        );
+        throw new NotFoundException({
+          code: 'MODIFIER_OPTION_NOT_FOUND',
+          message: 'La opción padre indicada no existe en la sucursal.',
+        });
       }
 
       depth = modifierGroupDepth(parentOption.modifierGroup) + 1;

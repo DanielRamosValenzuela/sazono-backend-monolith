@@ -189,7 +189,10 @@ export class PrintJobsService {
     });
 
     if (!job) {
-      throw new NotFoundException('El trabajo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_JOB_NOT_FOUND',
+        message: 'El trabajo indicado no existe.',
+      });
     }
 
     if (!isReceiptDocument(job.document)) {
@@ -213,7 +216,10 @@ export class PrintJobsService {
       : null;
 
     if (query.printerId && !printer) {
-      throw new NotFoundException('La impresora indicada no existe.');
+      throw new NotFoundException({
+        code: 'PRINTER_NOT_FOUND',
+        message: 'La impresora indicada no existe.',
+      });
     }
 
     const station = query.stationId
@@ -223,7 +229,10 @@ export class PrintJobsService {
       : null;
 
     if (query.stationId && !station) {
-      throw new NotFoundException('La estacion indicada no existe.');
+      throw new NotFoundException({
+        code: 'PREPARATION_STATION_NOT_FOUND',
+        message: 'La estación indicada no existe.',
+      });
     }
 
     const branch = await this.prisma.branch.findUnique({
@@ -358,7 +367,10 @@ export class PrintJobsService {
     });
 
     if (!job) {
-      throw new NotFoundException('El trabajo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_JOB_NOT_FOUND',
+        message: 'El trabajo indicado no existe.',
+      });
     }
 
     return job;

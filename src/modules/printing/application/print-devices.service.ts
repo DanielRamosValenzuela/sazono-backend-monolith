@@ -100,9 +100,11 @@ export async function replaceDevicePrinters(
     });
 
     if (found !== ids.length) {
-      throw new BadRequestException(
-        'Alguna impresora no existe en la sucursal o no puede ser atendida por este tipo de dispositivo.',
-      );
+      throw new BadRequestException({
+        code: 'PRINTER_NOT_ASSIGNABLE',
+        message:
+          'Alguna impresora no existe en la sucursal o no puede ser atendida por este tipo de dispositivo.',
+      });
     }
   }
 
@@ -294,7 +296,10 @@ export class PrintDevicesService {
       });
 
       if (removed.count === 0) {
-        throw new NotFoundException('El dispositivo indicado no existe.');
+        throw new NotFoundException({
+          code: 'PRINT_DEVICE_NOT_FOUND',
+          message: 'El dispositivo indicado no existe.',
+        });
       }
 
       await this.audit.record(null, {
@@ -381,7 +386,10 @@ export class PrintDevicesService {
     });
 
     if (!device) {
-      throw new NotFoundException('El dispositivo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_DEVICE_NOT_FOUND',
+        message: 'El dispositivo indicado no existe.',
+      });
     }
 
     return device;

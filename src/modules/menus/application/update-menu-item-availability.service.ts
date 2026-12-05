@@ -47,7 +47,10 @@ export class UpdateMenuItemAvailabilityService {
     });
 
     if (!item) {
-      throw new NotFoundException('El item indicado no existe.');
+      throw new NotFoundException({
+        code: 'MENU_ITEM_NOT_FOUND',
+        message: 'El ítem indicado no existe.',
+      });
     }
 
     const { branchId, status } = item.menuCategory.menu;

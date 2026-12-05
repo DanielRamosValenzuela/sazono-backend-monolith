@@ -170,7 +170,10 @@ export class TerminalChargesService {
     });
 
     if (!bill) {
-      throw new NotFoundException('La cuenta indicada no existe.');
+      throw new NotFoundException({
+        code: 'BILL_NOT_FOUND',
+        message: 'La cuenta indicada no existe.',
+      });
     }
 
     if (
@@ -199,7 +202,10 @@ export class TerminalChargesService {
     });
 
     if (!terminal) {
-      throw new NotFoundException('El terminal indicado no existe.');
+      throw new NotFoundException({
+        code: 'TERMINAL_NOT_FOUND',
+        message: 'El terminal indicado no existe.',
+      });
     }
 
     if (!terminal.active) {
@@ -575,7 +581,10 @@ export class TerminalChargesService {
     const charge = await this.advance.advance(chargeId);
 
     if (!charge) {
-      throw new NotFoundException('El cobro indicado no existe.');
+      throw new NotFoundException({
+        code: 'TERMINAL_CHARGE_NOT_FOUND',
+        message: 'El cobro indicado no existe.',
+      });
     }
 
     return mapTerminalCharge(charge);
@@ -600,7 +609,10 @@ export class TerminalChargesService {
     });
 
     if (!charge) {
-      throw new NotFoundException('El cobro indicado no existe.');
+      throw new NotFoundException({
+        code: 'TERMINAL_CHARGE_NOT_FOUND',
+        message: 'El cobro indicado no existe.',
+      });
     }
 
     return charge;

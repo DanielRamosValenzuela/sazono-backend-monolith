@@ -555,7 +555,10 @@ export class BillPrintService {
     ]);
 
     if (!branch) {
-      throw new NotFoundException('La sucursal indicada no existe.');
+      throw new NotFoundException({
+        code: 'BRANCH_NOT_FOUND',
+        message: 'La sucursal indicada no existe.',
+      });
     }
 
     const printer = this.resolvePrinter(printers, dto.printerId);

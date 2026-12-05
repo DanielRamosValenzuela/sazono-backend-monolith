@@ -1,4 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
 import { Role, TableStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { SetTableZoneService } from './set-table-zone.service';
@@ -97,7 +96,10 @@ describe('SetTableZoneService', () => {
 
     await expect(
       service.execute(authUser, 'table-1', { zoneId: 'zone-other-branch' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'ZONE_NOT_FOUND' },
+    });
     expect(updateTableMock).not.toHaveBeenCalled();
   });
 

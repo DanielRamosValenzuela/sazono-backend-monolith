@@ -29,9 +29,10 @@ export class SetPreferredPaymentAccountService {
       );
 
     if (updatedCount === 0) {
-      throw new NotFoundException(
-        'No existe una cuenta de esa pasarela para este restaurante.',
-      );
+      throw new NotFoundException({
+        code: 'PAYMENT_ACCOUNT_NOT_FOUND',
+        message: 'No existe una cuenta de esa pasarela para este restaurante.',
+      });
     }
 
     const account =
@@ -41,9 +42,10 @@ export class SetPreferredPaymentAccountService {
       );
 
     if (!account) {
-      throw new NotFoundException(
-        'No existe una cuenta de esa pasarela para este restaurante.',
-      );
+      throw new NotFoundException({
+        code: 'PAYMENT_ACCOUNT_NOT_FOUND',
+        message: 'No existe una cuenta de esa pasarela para este restaurante.',
+      });
     }
 
     return mapPaymentAccountToStatusResponse(account);

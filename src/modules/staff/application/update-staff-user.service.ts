@@ -162,9 +162,10 @@ export class UpdateStaffUserService {
     });
 
     if (!targetStaffUser) {
-      throw new NotFoundException(
-        'El usuario staff no existe en el restaurante autenticado.',
-      );
+      throw new NotFoundException({
+        code: 'STAFF_USER_NOT_FOUND',
+        message: 'El usuario staff no existe en el restaurante autenticado.',
+      });
     }
 
     assertStaffVisibleToAdmin(
@@ -444,9 +445,11 @@ export class UpdateStaffUserService {
     });
 
     if (branches.length !== branchIds.length) {
-      throw new BadRequestException(
-        'Una o mas sucursales no existen o no pertenecen al restaurante autenticado.',
-      );
+      throw new BadRequestException({
+        code: 'BRANCH_SCOPE_INVALID',
+        message:
+          'Una o mas sucursales no existen o no pertenecen al restaurante autenticado.',
+      });
     }
   }
 

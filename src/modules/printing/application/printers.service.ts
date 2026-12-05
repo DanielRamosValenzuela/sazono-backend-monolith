@@ -489,7 +489,10 @@ export class PrintersService {
     });
 
     if (!station) {
-      throw new NotFoundException('La estacion indicada no existe.');
+      throw new NotFoundException({
+        code: 'PREPARATION_STATION_NOT_FOUND',
+        message: 'La estación indicada no existe.',
+      });
     }
 
     if (dto.printerIds) {

@@ -134,7 +134,10 @@ export class TableAssistanceService {
     });
 
     if (!table) {
-      throw new NotFoundException('La mesa indicada no existe.');
+      throw new NotFoundException({
+        code: 'TABLE_NOT_FOUND',
+        message: 'La mesa indicada no existe.',
+      });
     }
 
     await this.branchAccessService.ensureAccess(
