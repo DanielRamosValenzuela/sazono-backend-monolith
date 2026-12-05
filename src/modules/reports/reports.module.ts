@@ -65,5 +65,6 @@ import { ReportsSavedViewsController } from './presentation/http/reports-saved-v
     JwtAuthGuard,
     ProfileTypeGuard,
   ],
+  exports: [GetDailyZService],
 })
 export class ReportsModule {}

@@ -30,7 +30,7 @@ Devolver un ticket desde el tablero no imprime.
 
 ## 4. Documento y renderers
 
-`ReceiptDocument` v1 (JSON en `PrintJob.document`): `kind COMANDA|VOID|TEST`, `copies`, `header {station, number}`, `meta {printedAtLabel, createdAtIso, placeLabel, staffLabel, customerLabel, orderNotes}`, `banners[]`, `lines[{qty,name,options[],note,allergens?[]}]`, `footer.qrPayload`. Sin precios ni datos de pago. Texto saneado a un repertorio latino (`?` para el resto).
+`ReceiptDocument` v1 (JSON en `PrintJob.document`): `kind COMANDA|VOID|TEST`, `copies`, `header {station, number}`, `meta {printedAtLabel, createdAtIso, placeLabel, staffLabel, customerLabel, orderNotes}`, `banners[]`, `lines[{qty,name,options[],note,allergens?[]}]`, `footer.qrPayload`. Sin precios ni datos de pago. Texto saneado a un repertorio latino (`?` para el resto). Los documentos de cuenta (`PRECUENTA`, `RECEIPT`, `CREDIT_NOTE`, `Z_REPORT`) agregan `bill` con cifras en CLP y se describen en la seccion 9.6.
 
 El layout (`render/receipt-layout.ts`) es unico y lo comparten los tres renderers; los tests comparan el ticket de referencia contra el cuadro del diseno (32 y 48 columnas):
 
@@ -144,16 +144,16 @@ Base: `/api/v1/branches/:branchId/print`. Auth: `Authorization: Bearer <jwt staf
 
 | Metodo y ruta | Rol | Request | Response |
 |---|---|---|---|
-| `GET /capabilities` | R | | `{ tcpEnabled: boolean }` |
+| `GET /capabilities` | R | | `{ tcpEnabled: boolean, billPrinting: true }` (`billPrinting` es siempre `true` en este backend: la UI lo usa para saber si puede enviar `printReceipts` y `stationIds` en el PATCH) |
 | `GET /printers` | R | | `Printer[]` |
 | `POST /printers` | W | `CreatePrinter` | 201 `Printer` |
 | `GET /printers/:printerId` | R | | `Printer` |
-| `PATCH /printers/:printerId` | W | `UpdatePrinter` (parcial) | `Printer` |
+| `PATCH /printers/:printerId` | W | `UpdatePrinter` (parcial; acepta tambien `printReceipts?` y `stationIds?`) | `Printer`. Con `stationIds` el conjunto de estaciones se reemplaza en la misma escritura de Prisma (deleteMany + createMany anidados, atomica); `[]` quita todas, omitido las deja igual y una estacion de otra sucursal responde 400 `STATION_NOT_IN_BRANCH` sin cambios parciales |
 | `DELETE /printers/:printerId` | W | | 204. Borra tambien el historial de trabajos de la impresora (cascade); la UI lo avisa y sugiere desactivar. Borrar una impresora borra tambien su historial de trabajos (`PrintJob.printer` es `onDelete: Cascade`): no se cancelan ni quedan filas. La auditoria `PRINTER_DELETED` registra `after.removedJobs` (cantidad de trabajos eliminados). Para conservar el historial hay que desactivarla (`PATCH active=false`). 409 `PRINTER_HAS_OPEN_JOBS` (con `openJobs`) si hay trabajos CLAIMED (en curso) o, en una impresora activa, comandas o anulaciones (COMANDA/VOID) todavia PENDING: hay que esperar a que se impriman o desactivar la impresora (eso cancela los pendientes) y volver a borrar. Los TEST y los PRINTED/FAILED/CANCELLED nunca bloquean |
 | `PUT /printers/:printerId/stations` | W | `{ stationIds: uuid[] }` (reemplaza) | `Printer` |
 | `POST /printers/:printerId/test` | W | | 202 `{ jobId }` (trabajo `TEST`, clave `TEST:<uuid>`). 409 `PRINTER_INACTIVE` |
 
-`CreatePrinter`: `name` (1-60, unico por sucursal, 409), `transport` (`SIMULATED | TCP | APP_BRIDGE | BROWSER | AGENT`; `CLOUDPRNT` responde 400), `connection?`, `paperWidthMm?` (58|80), `columns?` (32|35|42|48), `codepage?` (`cp858|cp850|cp437|windows1252`), `escTCodepageId?` (0-255 o null), `copies?` (1-5), `autoCut?`, `cashDrawer?`, `printVoidSlips?`, `active?`, `stationIds?`. Defaults: 58 mm, 32 columnas, `cp858`, 1 copia, corte automatico. Una estacion de otra sucursal responde 400.
+`CreatePrinter`: `name` (1-60, unico por sucursal, 409), `transport` (`SIMULATED | TCP | APP_BRIDGE | BROWSER | AGENT`; `CLOUDPRNT` responde 400), `connection?`, `paperWidthMm?` (58|80), `columns?` (32|35|42|48), `codepage?` (`cp858|cp850|cp437|windows1252`), `escTCodepageId?` (0-255 o null), `copies?` (1-5), `autoCut?`, `cashDrawer?`, `printVoidSlips?`, `printReceipts?` (default false), `active?`, `stationIds?`. Defaults: 58 mm, 32 columnas, `cp858`, 1 copia, corte automatico. Una estacion de otra sucursal responde 400.
 
 `connection` por transporte (se normaliza y valida; el resto de claves se descarta):
 
@@ -165,7 +165,7 @@ Base: `/api/v1/branches/:branchId/print`. Auth: `Authorization: Bearer <jwt staf
 
 Cambiar el `transport` de una impresora la desvincula de todos sus dispositivos.
 
-`Printer`: `{ id, branchId, name, transport, connection, paperWidthMm, columns, codepage, escTCodepageId, copies, autoCut, cashDrawer, printVoidSlips, active, status (UNKNOWN|ONLINE|OFFLINE|ERROR), lastSeenAt, lastError, stationIds[], deviceIds[] }`.
+`Printer`: `{ id, branchId, name, transport, connection, paperWidthMm, columns, codepage, escTCodepageId, copies, autoCut, cashDrawer, printVoidSlips, printReceipts, active, status (UNKNOWN|ONLINE|OFFLINE|ERROR), lastSeenAt, lastError, stationIds[], deviceIds[] }`.
 
 ### 9.2 Estaciones y codigo de impresion
 
@@ -184,7 +184,7 @@ Cambiar el `transport` de una impresora la desvincula de todos sus dispositivos.
 
 | Metodo y ruta | Rol | Request | Response |
 |---|---|---|---|
-| `GET /jobs` | R | query `status?`, `kind?` (`COMANDA|VOID|TEST`), `printerId?`, `stationTicketId?`, `from?`, `to?`, `before?` (ISO; pagina por `createdAt` menor), `limit?` (1-100, default 50) | `PrintJob[]`, mas recientes primero |
+| `GET /jobs` | R | query `status?`, `kind?` (`COMANDA|VOID|TEST|PRECUENTA|RECEIPT|CREDIT_NOTE|Z_REPORT`), `printerId?`, `stationTicketId?`, `from?`, `to?`, `before?` (ISO; pagina por `createdAt` menor), `limit?` (1-100, default 50) | `PrintJob[]`, mas recientes primero |
 | `GET /jobs/:jobId` | R | | `PrintJob & { document }` |
 | `GET /jobs/:jobId/preview` | R | | `Preview` del trabajo con la configuracion actual de su impresora |
 | `GET /preview/sample` | R | query `printerId?`, `stationId?`, `columns?` (32|35|42|48), `paperWidthMm?` (58|80) | `Preview` de una comanda de ejemplo (usa el `printCode` de la estacion y el ancho pedido; no guarda nada) |
@@ -219,6 +219,35 @@ Cuando una cuenta cambia de mesa (`POST /floor/table-sessions/:id/move`) o se un
 `pairingCode`: 6 digitos, se muestra una sola vez, vigencia `PRINTING_PAIRING_TTL_MINUTES` (10), un solo uso; en la base solo queda su HMAC-SHA256 con la clave `PRINTING_PAIRING_SECRET` (o `PAYMENTS_ENCRYPTION_KEY` si falta; en produccion se exige una de las dos). Cambiar la clave invalida los codigos vigentes. El dispositivo, al emparejarse, informa su `kind`, su `appVersion` y, opcionalmente, su `name` (si no lo envia o va en blanco se conserva el del admin); el `kind` informado reemplaza el del admin, salvo que dejaria sin servir impresoras ya asignadas (por ejemplo un navegador canjeando el codigo de una tablet con impresoras `APP_BRIDGE`): en ese caso responde 409 `DEVICE_KIND_MISMATCH`, no consume el codigo ni cuenta como fallo de emparejamiento. `PrintDevice`: `{ id, branchId, kind (ANDROID_APP|BROWSER|AGENT), name, active, paired, pairingPending, pairingExpiresAt, appVersion, lastSeenAt, online (latido en los ultimos 90 s), printerIds[] }`; nunca expone el hash del token.
 
 Impresoras que puede atender cada tipo de dispositivo (se valida al asignar): `BROWSER` solo transporte `BROWSER`; `ANDROID_APP` transportes `APP_BRIDGE` y `BROWSER`; `AGENT` transporte `AGENT`. Un restaurante con tablet y otro con PC usan el mismo flujo y las mismas tablas.
+
+### 9.6 Cuentas, comprobantes, reembolsos y Z (ronda 5, D11)
+
+Documentos que no son comandas: `PRECUENTA` (cuenta para el cliente), `RECEIPT` (comprobante de pago), `CREDIT_NOTE` (comprobante interno de reembolso) y `Z_REPORT` (Z diario). Usan la misma cola, el mismo reclamo y los mismos transportes que las comandas; el trabajo no tiene `stationTicketId` y `displayNumber` sale del titulo del documento (`CUENTA #675`, `COMPROBANTE #675`, `REEMBOLSO #675`, `Z DIARIO 2026-12-05`). Los pide personal con JWT (no un dispositivo emparejado) y salen en la impresora que el administrador marca con `printReceipts` (`POST/PATCH /printers`, columna `printers.print_receipts`, default false).
+
+`ReceiptDocument` gana `bill?: { headerLines[], lines[{label,value,strong?}], sections[{title|null, rows[{label,value,strong?}]}], notes[] }` (`lines` queda `[]`, `copies` siempre 1, sin QR). El layout de estos documentos es `render/bill-layout.ts` y los tres renderers lo eligen con `render/layout-document.ts`; `receipt-layout.ts` (comandas) no cambia. Los documentos con `bill` nunca envian el pulso de cajon y se renderizan con una sola copia aunque la impresora tenga `copies` mayor (la vista previa HTML tampoco las repite). No llevan ids, tokens ni datos de pasarela; el RUT es el de la boleta.
+
+Todas las rutas son `/api/v1/branches/:branchId/print/...`, exigen `BranchAccessService.ensureAccess` y filtran por el `branchId` de la ruta (una cuenta o reembolso de otra sucursal responde 404 sin pistas). KITCHEN y BAR reciben 403.
+
+| Metodo y ruta | Rol | Request | Response |
+|---|---|---|---|
+| `GET /receipt-printers` | ADMIN, SUPERVISOR, CASHIER, WAITER | | `{ id, name, status, transport }[]` de las impresoras activas con `printReceipts`, por nombre (sin `connection`). 60/min |
+| `POST /bills/:billId/precuenta` | ADMIN, SUPERVISOR, CASHIER, WAITER | `{ printerId?: uuid }` | 202 `PrintDocumentResponse`. 30/min |
+| `POST /bills/:billId/receipt` | ADMIN, SUPERVISOR, CASHIER, WAITER | `{ printerId?: uuid }` | 202. 30/min |
+| `POST /refunds/:refundId/credit-note` | ADMIN, SUPERVISOR, CASHIER | `{ printerId?: uuid }` | 202. 30/min |
+| `POST /z-report` | ADMIN, SUPERVISOR, CASHIER | `{ date?: 'YYYY-MM-DD', printerId?: uuid }` | 202. 10/min; el cajero recibe solo su cierre de caja (lo decide `GetDailyZService`) |
+
+`PrintDocumentResponse`: `{ jobId, printerId, printerName, printerStatus (UNKNOWN|ONLINE|OFFLINE|ERROR), displayNumber, deduplicated }`.
+
+- Impresora: con `printerId` debe ser de la sucursal (404 `PRINTER_NOT_FOUND`), estar activa y marcada (409 `PRINTER_NOT_FOR_RECEIPTS`); sin `printerId`, 0 elegibles es 409 `NO_RECEIPT_PRINTER`, 1 se usa y mas de 1 es 409 `RECEIPT_PRINTER_REQUIRED` con `printers: [{ id, name }]`. Una impresora TCP con `PRINTING_TCP_ENABLED=false` responde 409 `PRINTING_TCP_DISABLED`.
+- Estados: la cuenta solo se imprime en `OPEN` o `PARTIALLY_PAID` con al menos una linea `OPEN` (409 `BILL_NOT_OPEN`, 409 `BILL_EMPTY`); el comprobante exige al menos un pago `PAID` en cualquier estado de cuenta (409 `BILL_NOT_PAID`); el comprobante de reembolso exige `SUCCEEDED` (409 `REFUND_NOT_COMPLETED`; 404 `REFUND_NOT_FOUND`). Fecha futura del Z: 400 `INVALID_DATE`; formato invalido, `printerId` que no es uuid o campos de mas: 400 `VALIDATION_FAILED`.
+- Contenido: la cuenta lleva Subtotal, Descuento, Propina registrada, Total, Pagado y `SALDO A PAGAR` y, si no hay propina registrada y queda saldo, la propina sugerida (`tipDefaultPercent` de la sucursal si es mayor que 0, si no 10%; informativa, no se suma) con las leyendas "Propina sugerida y voluntaria." y "Este documento no es una boleta ni un comprobante de pago.". El comprobante lista los pagos por medio, el IVA incluido cuando el saldo es 0, lo reembolsado y el estado de la boleta (folio, en emision, pendiente o ninguna). El comprobante de reembolso es interno ("REEMBOLSO #<cuenta>", no es documento tributario) y muestra la nota de credito solo como informacion. El Z agrega la seccion "Por producto" con los 40 primeros productos de `byItem` y una fila "Otros (N productos)". Se imprimen como maximo 300 lineas y 50 pagos, con una nota cuando se recorta. No se imprime ningun QR ni enlace publico (el `qrToken` de la mesa es permanente).
+- Idempotencia: ventana deslizante de 15 s por documento e impresora. Antes de crear se busca, en la misma ronda de lecturas, un trabajo del mismo `kind`, documento e impresora creado en los ultimos 15 s y, si existe, se responde con su `jobId` y `deduplicated=true` sin escribir ni auditar. La clave de `print_jobs.idempotency_key` es `<KIND>:<entidad>:P:<printerId>:<floor(ahoraMs/15000)>` (`PRECUENTA:<billId>`, `RECEIPT:<billId>`, `CREDIT_NOTE:<refundId>`, `Z_REPORT:<branchId>:<fecha>:<staffUserId>`); el cubo solo arbitra carreras con la restriccion unica. Pasada la ventana, imprimir otra vez es una reimpresion intencional.
+- Sin lock de cuenta ni escritura de dinero: el papel refleja el instante de la lectura. La auditoria es de mejor esfuerzo (try/catch con warning, el `actorRole` sale del rol mas alto del usuario) y nunca convierte un trabajo encolado en 500. Despues de encolar se avisa a los dispositivos de la sucursal con `PrintWakeService.notifyBranch`.
+- Vencimiento: los trabajos `PRECUENTA`, `RECEIPT`, `CREDIT_NOTE` y `Z_REPORT` que siguen `PENDING` pasan a `CANCELLED` con `[EXPIRED_NO_CONSUMER]` a los 15 minutos (`PrintingConfigService.billPendingMaxMinutes`); las comandas conservan las 6 horas. `purgeOld` borra los `FAILED` de estos tipos igual que los de comandas (90 dias). `POST /jobs/:id/reprint` responde 409 `Solo se reimprimen comandas.` para ellos: se vuelve a imprimir desde el boton de origen.
+- Auditoria: `BILL_PRECUENTA_PRINTED` y `BILL_RECEIPT_PRINTED` (entidad `Bill`), `REFUND_SLIP_PRINTED` (`Refund`) y `Z_REPORT_PRINTED` (`Branch`, con `after.date`), todas con `after.jobId` y `after.printerId`.
+- Despliegue: la migracion de la ronda 5 (valores del enum `PrintJobKind` y `printers.print_receipts`) va antes del backend; el backend nuevo lee `printers.print_receipts` en cada consulta de impresoras.
+
+`GET /api/v1/branches/:branchId/daily-z` (reportes) devuelve ademas `byItem: [{ name, quantity, amount, share }]`: hasta 200 productos por monto descendente y una fila "(Otros productos)" con la suma del resto; `[]` para el cajero y para dias sin ventas. Usa la misma asignacion de lineas cobradas que `byCategory` (sin consultas nuevas), asi que el monto es un reparto proporcional del total cobrado.
 
 ## 10. Protocolo de dispositivo
 
@@ -288,7 +317,7 @@ Comportamiento del cliente web y Android (sazono-ui):
 
 ## 11. Auditoria
 
-`PRINTER_CREATED`, `PRINTER_UPDATED`, `PRINTER_DELETED`, `PRINT_STATION_UPDATED`, `PRINT_TEST_ENQUEUED`, `PRINT_JOB_REPRINTED`, `PRINT_JOB_RETRIED`, `PRINT_JOB_FAILED`, `PRINTER_OFFLINE`, `PRINTER_ONLINE` (aviso de recuperacion), `PRINT_DEVICE_PAIRING_CREATED`, `PRINT_DEVICE_PAIRED` (con IP), `PRINT_DEVICE_UPDATED`, `PRINT_DEVICE_REVOKED`, `PRINT_DEVICE_DELETED`. Nunca se registra un token ni un codigo de emparejamiento.
+`PRINTER_CREATED`, `PRINTER_UPDATED`, `PRINTER_DELETED`, `PRINT_STATION_UPDATED`, `PRINT_TEST_ENQUEUED`, `PRINT_JOB_REPRINTED`, `PRINT_JOB_RETRIED`, `PRINT_JOB_FAILED`, `PRINTER_OFFLINE`, `PRINTER_ONLINE` (aviso de recuperacion), `PRINT_DEVICE_PAIRING_CREATED`, `PRINT_DEVICE_PAIRED` (con IP), `PRINT_DEVICE_UPDATED`, `PRINT_DEVICE_REVOKED`, `PRINT_DEVICE_DELETED`, `BILL_PRECUENTA_PRINTED`, `BILL_RECEIPT_PRINTED`, `REFUND_SLIP_PRINTED`, `Z_REPORT_PRINTED` (documentos de cuenta, seccion 9.6). `PRINTER_UPDATED` agrega `after.stationIds` y `after.printReceipts` solo cuando vienen en el cuerpo. Nunca se registra un token ni un codigo de emparejamiento.
 
 ## 12. Variables de entorno nuevas
 
@@ -302,6 +331,7 @@ Comportamiento del cliente web y Android (sazono-ui):
 ## 12.1 Limitaciones conocidas
 
 - App Android en segundo plano: el E2E mostro que si la app queda en segundo plano mas de ~1 minuto el bucle de impresion del WebView se detiene (Android congela timers y red) y los trabajos quedan `CLAIMED` hasta que la app vuelve al primer plano; entonces se imprimen con `attempts` 2 (el lease de 45 s vencio y se reclamo de nuevo). Mitigacion actual: el panel "Esta pantalla imprime" muestra en la app nativa el aviso "Mantenga la app abierta y la pantalla encendida para imprimir", y al volver a primer plano (`visibilitychange`, que el WebView de Capacitor emite al reanudar) el cliente aborta el long-poll en curso, abre un ciclo de reclamo inmediato y envia un heartbeat. Solucion de fondo: hito P5b (seccion 13), un servicio nativo en primer plano que imprime con la pantalla apagada.
+- Documentos de cuenta: el push FCM de despertar solo llega a KITCHEN y BAR, asi que una tablet de caja con la app en segundo plano mas de un minuto no imprime la cuenta a tiempo y el trabajo vence a los 15 minutos (el long-poll la encuentra al volver a primer plano). Extender el push a CASHIER queda como seguimiento.
 - El tablero de cocina permite reimprimir con `POST /station-tickets/:stationTicketId/reprint` (solo si el ticket ya tiene trabajos); el cliente pide confirmacion solo cuando la ultima comanda ya salio impresa.
 
 ## 13. Hito P5b: servicio nativo en primer plano (plan tecnico, no implementado)

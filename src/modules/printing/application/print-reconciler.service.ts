@@ -7,6 +7,7 @@ import {
   StationTicketStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { BILL_DOCUMENT_KINDS } from '../domain/print-job-state';
 import { enqueueStationTicketPrintUnsafe } from './enqueue-station-ticket-print';
 import { PrintAlertsService } from './print-alerts.service';
 import { PrintingConfigService } from './printing-config.service';
@@ -240,6 +241,22 @@ export class PrintReconcilerService {
         lastError: EXPIRED_MESSAGE,
       },
     });
+    const documents = await this.prisma.printJob.updateMany({
+      where: {
+        status: PrintJobStatus.PENDING,
+        kind: { in: BILL_DOCUMENT_KINDS },
+        nextAttemptAt: {
+          lt: new Date(
+            now.getTime() - this.config.billPendingMaxMinutes * 60_000,
+          ),
+        },
+      },
+      data: {
+        status: PrintJobStatus.CANCELLED,
+        leaseUntil: null,
+        lastError: EXPIRED_MESSAGE,
+      },
+    });
     const stale = await this.prisma.printJob.findMany({
       where: {
         status: PrintJobStatus.PENDING,
@@ -264,7 +281,7 @@ export class PrintReconcilerService {
       ]);
     }
 
-    let expired = tests.count;
+    let expired = tests.count + documents.count;
 
     for (const jobs of byPrinter.values()) {
       const marked = await this.prisma.printJob.updateMany({
@@ -423,7 +440,12 @@ export class PrintReconcilerService {
       where: {
         status: PrintJobStatus.FAILED,
         kind: {
-          in: [PrintJobKind.COMANDA, PrintJobKind.VOID, PrintJobKind.TEST],
+          in: [
+            PrintJobKind.COMANDA,
+            PrintJobKind.VOID,
+            PrintJobKind.TEST,
+            ...BILL_DOCUMENT_KINDS,
+          ],
         },
         updatedAt: {
           lt: new Date(

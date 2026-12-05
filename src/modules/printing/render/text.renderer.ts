@@ -1,5 +1,6 @@
 import type { ReceiptDocument } from '../domain/receipt-document';
-import { layoutReceipt, type LayoutLine } from './receipt-layout';
+import { layoutDocument } from './layout-document';
+import type { LayoutLine } from './receipt-layout';
 
 export function placeLine(line: LayoutLine, columns: number): string {
   if (line.align === 'center') {
@@ -13,7 +14,7 @@ export function placeLine(line: LayoutLine, columns: number): string {
 
 export function renderText(doc: ReceiptDocument, columns: number): string {
   const copies = Math.max(doc.copies, 1);
-  const lines = layoutReceipt(doc, columns).map((line) =>
+  const lines = layoutDocument(doc, columns).map((line) =>
     placeLine(
       line.kind === 'qr' ? { ...line, text: `[QR] ${line.text}` } : line,
       columns,

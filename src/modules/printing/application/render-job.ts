@@ -45,7 +45,7 @@ export function renderPrinterBytes(
     escTCodepageId: printer.escTCodepageId,
     autoCut: printer.autoCut,
     cashDrawer: printer.cashDrawer,
-    copies: printer.copies,
+    copies: doc.bill ? 1 : printer.copies,
   });
 }
 
@@ -64,7 +64,7 @@ export function renderPrinterHtml(
   const options = {
     columns: printer.columns,
     paperWidthMm: printer.paperWidthMm,
-    copies: printer.copies,
+    copies: doc.bill ? 1 : printer.copies,
   };
 
   return fullDocument

@@ -5,7 +5,8 @@ import {
   isCodepageName,
   type CodepageName,
 } from './codepages';
-import { layoutReceipt, type LayoutLine } from './receipt-layout';
+import { layoutDocument } from './layout-document';
+import type { LayoutLine } from './receipt-layout';
 
 export type EscPosOptions = {
   columns: number;
@@ -85,13 +86,13 @@ export function renderEscPos(
     : 'cp858';
   const escT = options.escTCodepageId ?? ESC_T_IDS[codepage];
   const copies = Math.max(options.copies ?? doc.copies, 1);
-  const layout = layoutReceipt(doc, options.columns);
+  const layout = layoutDocument(doc, options.columns);
   const bytes: number[] = [];
 
   for (let copy = 0; copy < copies; copy += 1) {
     bytes.push(ESC, 0x40, ESC, 0x74, escT);
 
-    if (options.cashDrawer && copy === 0) {
+    if (options.cashDrawer && copy === 0 && !doc.bill) {
       bytes.push(ESC, 0x70, 0x00, 0x19, 0xfa);
     }
 

@@ -92,6 +92,17 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `CONSOLIDATED_BRANCH_FORBIDDEN` | 403    | las mismas rutas con `branchIds` de una sucursal donde no eres ADMIN, de otro restaurante o inexistente (misma respuesta para los tres casos) | |
 | `CONSOLIDATED_TOO_MANY_BRANCHES` | 400   | las mismas rutas con más de 20 sucursales pedidas o elegibles; campo extra `max` (20) | `max` |
 | `PARTICIPANT_NOT_PAYABLE`       | 409    | `POST /qr/split-participants/:participantToken/pay` y `/pay/redirect` cuando el participante ya completó su pago o fue cancelado (comprobación previa, reclamo optimista, reserva del intento y arranque del pago redirect); el mensaje es `Este participante ya completó su pago o fue cancelado.` y la UI refresca el participante al recibirlo (doc 13) |                     |
+| `BILL_NOT_OPEN`                 | 409    | imprimir la cuenta (precuenta) de una cuenta que no está OPEN ni PARTIALLY_PAID (doc 48 sección 9.6) |                     |
+| `BILL_EMPTY`                    | 409    | imprimir la cuenta de una cuenta sin líneas abiertas (doc 48 sección 9.6) |                     |
+| `BILL_NOT_PAID`                 | 409    | imprimir el comprobante de pago de una cuenta sin ningún pago PAID (doc 48 sección 9.6) |                     |
+| `REFUND_NOT_COMPLETED`          | 409    | imprimir el comprobante de un reembolso que no está SUCCEEDED (doc 48 sección 9.6) |                     |
+| `NO_RECEIPT_PRINTER`            | 409    | imprimir cuenta, comprobante, reembolso o Z sin impresora activa marcada para cuentas y comprobantes (doc 48 sección 9.6) |                     |
+| `RECEIPT_PRINTER_REQUIRED`      | 409    | varias impresoras de cuentas y ninguna elegida; el cuerpo trae `printers: [{ id, name }]` (doc 48 sección 9.6) |                     |
+| `PRINTER_NOT_FOR_RECEIPTS`      | 409    | `printerId` de una impresora de la sucursal que está inactiva o no imprime cuentas y comprobantes (doc 48 sección 9.6) |                     |
+| `PRINTER_NOT_FOUND`             | 404    | impresora inexistente o de otra sucursal en las rutas de impresoras y de impresión de cuentas (doc 48) |                     |
+| `STATION_NOT_IN_BRANCH`         | 400    | `PATCH /print/printers/:id` con `stationIds` de una estación que no es de la sucursal; no se guarda nada (doc 48 sección 9.1) |                     |
+| `INVALID_DATE`                  | 400    | fecha futura en `GET /daily-z` y `POST /print/z-report` (mensaje «La fecha no puede ser futura.») |                     |
+| `PRINTING_TCP_DISABLED`         | 409    | crear o editar una impresora TCP, probarla o imprimir en ella con `PRINTING_TCP_ENABLED=false` (doc 48 sección 6) |                     |
 
 ### BILL_NOT_PAYABLE y pagos sobre cuentas resueltas
 

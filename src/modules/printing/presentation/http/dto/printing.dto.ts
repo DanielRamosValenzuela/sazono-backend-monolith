@@ -86,6 +86,10 @@ export class CreatePrinterDto {
 
   @IsOptional()
   @IsBoolean()
+  printReceipts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   active?: boolean;
 
   @IsOptional()
@@ -153,7 +157,35 @@ export class UpdatePrinterDto {
 
   @IsOptional()
   @IsBoolean()
+  printReceipts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  stationIds?: string[];
+}
+
+export class PrintBillDocumentDto {
+  @IsOptional()
+  @IsUUID()
+  printerId?: string;
+}
+
+export class PrintZReportDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha debe tener el formato AAAA-MM-DD.',
+  })
+  date?: string;
+
+  @IsOptional()
+  @IsUUID()
+  printerId?: string;
 }
 
 export class SetPrinterStationsDto {

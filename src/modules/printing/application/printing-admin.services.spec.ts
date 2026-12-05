@@ -375,6 +375,214 @@ describe('PrintersService permissions and isolation', () => {
     );
   });
 
+  describe('atomic update with stations and the receipts flag', () => {
+    const STATION_A = '22222222-2222-2222-2222-222222222222';
+    const STATION_B = '33333333-3333-3333-3333-333333333333';
+    const current = {
+      id: 'p1',
+      name: 'Caja',
+      transport: PrinterTransport.SIMULATED,
+      connection: {},
+      active: true,
+      printReceipts: false,
+      stations: [],
+      devices: [],
+    };
+
+    it('replaces the stations in the same single write as the other fields', async () => {
+      const { prisma, audit, service } = setup();
+
+      prisma.printer.findFirst
+        .mockResolvedValueOnce(current)
+        .mockResolvedValue(null);
+      prisma.preparationStation.count.mockResolvedValue(2);
+      prisma.printer.update.mockResolvedValue({
+        ...current,
+        name: 'Caja 2',
+        printReceipts: true,
+        stations: [
+          { preparationStationId: STATION_A },
+          { preparationStationId: STATION_B },
+        ],
+      });
+
+      const result = await service.update(user, BRANCH, 'p1', {
+        name: 'Caja 2',
+        printReceipts: true,
+        stationIds: [STATION_A, STATION_B, STATION_A],
+      });
+
+      expect(prisma.printer.update).toHaveBeenCalledTimes(1);
+      expect(prisma.printer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'p1' },
+          data: {
+            name: 'Caja 2',
+            printReceipts: true,
+            stations: {
+              deleteMany: {
+                preparationStationId: { notIn: [STATION_A, STATION_B] },
+              },
+              createMany: {
+                data: [
+                  { preparationStationId: STATION_A },
+                  { preparationStationId: STATION_B },
+                ],
+                skipDuplicates: true,
+              },
+            },
+          },
+        }),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        printReceipts: true,
+        stationIds: [STATION_A, STATION_B],
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({
+          action: 'PRINTER_UPDATED',
+          after: expect.objectContaining({
+            stationIds: [STATION_A, STATION_B],
+            printReceipts: true,
+          }),
+        }),
+      );
+    });
+
+    it('removes every station with an empty list and leaves them alone when omitted', async () => {
+      const { prisma, audit, service } = setup();
+
+      prisma.printer.findFirst.mockImplementation(
+        ({ where }: { where: { id?: string } }) =>
+          Promise.resolve(where.id ? current : null),
+      );
+      prisma.printer.update.mockResolvedValue(current);
+
+      await service.update(user, BRANCH, 'p1', { stationIds: [] });
+      await service.update(user, BRANCH, 'p1', { name: 'Otra' });
+
+      expect(prisma.preparationStation.count).not.toHaveBeenCalled();
+      expect(prisma.printer.update).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          data: { stations: { deleteMany: {} } },
+        }),
+      );
+      expect(prisma.printer.update).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ data: { name: 'Otra' } }),
+      );
+      expect(audit.record).toHaveBeenLastCalledWith(
+        null,
+        expect.objectContaining({
+          after: expect.not.objectContaining({
+            stationIds: expect.anything(),
+            printReceipts: expect.anything(),
+          }),
+        }),
+      );
+    });
+
+    it('rejects stations of another branch with a stable code and writes nothing', async () => {
+      const { prisma, service } = setup();
+
+      prisma.printer.findFirst
+        .mockResolvedValueOnce(current)
+        .mockResolvedValue(null);
+      prisma.preparationStation.count.mockResolvedValue(1);
+
+      const error = await service
+        .update(user, BRANCH, 'p1', {
+          name: 'Otra',
+          stationIds: [STATION_A, STATION_B],
+        })
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.getResponse()).toEqual({
+        message: 'Alguna estacion no pertenece a la sucursal.',
+        code: 'STATION_NOT_IN_BRANCH',
+      });
+      expect(prisma.printer.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('applies the stations inside the same transaction that cancels the pending jobs', async () => {
+      const { prisma, service } = setup();
+      const tx = {
+        printJob: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+        printer: {
+          update: jest.fn().mockResolvedValue({ ...current, active: false }),
+        },
+      };
+
+      prisma.printer.findFirst.mockResolvedValue(current);
+      prisma.preparationStation.count.mockResolvedValue(1);
+      prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+        fn(tx),
+      );
+
+      await service.update(user, BRANCH, 'p1', {
+        active: false,
+        stationIds: [STATION_A],
+      });
+
+      expect(prisma.printer.update).not.toHaveBeenCalled();
+      expect(tx.printer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            active: false,
+            stations: expect.objectContaining({
+              deleteMany: { preparationStationId: { notIn: [STATION_A] } },
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('saves the flag when creating a printer and exposes it in the response', async () => {
+      const { prisma, service } = setup(false);
+      const created = { ...current, printReceipts: true };
+      const tx = { printer: { create: jest.fn().mockResolvedValue(created) } };
+
+      prisma.printer.findFirst.mockResolvedValue(null);
+      prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+        fn({ ...tx, auditLog: { create: jest.fn() } }),
+      );
+
+      const result = await service.create(user, BRANCH, {
+        name: 'Caja',
+        transport: PrinterTransport.SIMULATED,
+        printReceipts: true,
+      });
+
+      expect(tx.printer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ printReceipts: true }),
+        }),
+      );
+      expect(result.printReceipts).toBe(true);
+    });
+
+    it('answers PRINTER_NOT_FOUND for a printer that does not exist in the branch', async () => {
+      const { prisma, service } = setup();
+
+      prisma.printer.findFirst.mockResolvedValue(null);
+
+      const error = await service
+        .update(user, BRANCH, 'p-missing', { name: 'x' })
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect(error.getResponse()).toEqual({
+        message: 'La impresora indicada no existe.',
+        code: 'PRINTER_NOT_FOUND',
+      });
+    });
+  });
+
   it('does not touch jobs when the printer is activated, already inactive or just edited', async () => {
     const { prisma, service } = setup();
     const current = {
@@ -434,6 +642,7 @@ describe('PrintersService permissions and isolation', () => {
 
     await expect(service.capabilities(user, BRANCH)).resolves.toEqual({
       tcpEnabled: true,
+      billPrinting: true,
     });
     expect(access.ensureAccess).toHaveBeenLastCalledWith(user, BRANCH, [
       Role.ADMIN,
@@ -445,7 +654,7 @@ describe('PrintersService permissions and isolation', () => {
     );
     await expect(
       setup(false).service.capabilities(user, BRANCH),
-    ).resolves.toEqual({ tcpEnabled: false });
+    ).resolves.toEqual({ tcpEnabled: false, billPrinting: true });
   });
 
   it('refuses to create a TCP printer when the server TCP worker is off', async () => {
