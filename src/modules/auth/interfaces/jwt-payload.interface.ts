@@ -7,8 +7,10 @@ export interface JwtPayload {
   restaurantId?: string;
   pwdAt?: number;
   iat?: number;
+  sid?: string;
 }
 
 export interface RefreshTokenPayload extends JwtPayload {
   type: 'refresh';
+  jti?: string;
 }

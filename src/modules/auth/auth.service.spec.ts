@@ -22,6 +22,7 @@ import { LoginProfileType } from './dto/login.dto';
 import type { LoginAttemptsService } from './application/login-attempts.service';
 import { PasswordRejectedError } from './application/ports/auth-provider.port';
 import type { AuthProvider } from './application/ports/auth-provider.port';
+import type { RefreshSessionService } from './application/refresh-session.service';
 
 const reserveAttemptMock = jest.fn().mockResolvedValue(undefined);
 const clearAttemptsMock = jest.fn().mockResolvedValue(undefined);
@@ -33,6 +34,16 @@ const loginAttempts = {
 } as unknown as LoginAttemptsService;
 const auditRecordMock = jest.fn().mockResolvedValue(undefined);
 const auditService = { record: auditRecordMock } as unknown as AuditService;
+const sessions = {
+  isAvailable: jest.fn().mockResolvedValue(false),
+  register: jest.fn().mockResolvedValue(undefined),
+  rotate: jest.fn().mockResolvedValue(true),
+  rejectRotation: jest.fn(),
+  revokeFamily: jest.fn().mockResolvedValue(undefined),
+  revokeAllForAuthUser: jest.fn().mockResolvedValue(0),
+  assertFamilyActive: jest.fn().mockResolvedValue(undefined),
+  purgeExpired: jest.fn().mockResolvedValue(undefined),
+} as unknown as RefreshSessionService;
 
 describe('AuthService.login', () => {
   const signInWithPasswordMock = jest.fn();
@@ -81,6 +92,7 @@ describe('AuthService.login', () => {
       configService,
       loginAttempts,
       auditService,
+      sessions,
     );
   });
 
@@ -446,6 +458,7 @@ describe('AuthService PIN login', () => {
       configService,
       loginAttempts,
       auditService,
+      sessions,
     );
   });
 
@@ -631,6 +644,7 @@ describe('AuthService.verifyStaffPin', () => {
     {} as unknown as ConfigService,
     loginAttempts,
     auditService,
+    sessions,
   );
   const subject = {
     id: 'staff-1',
@@ -854,6 +868,7 @@ describe('AuthService.setPin', () => {
       configService,
       loginAttempts,
       auditService,
+      sessions,
     );
   });
 
@@ -929,8 +944,9 @@ describe('AuthService.setPin', () => {
       .setPin(staffPayload, { pin: '4827' })
       .catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(ForbiddenException);
-    expect((error as ForbiddenException).getResponse()).toMatchObject({
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      statusCode: 401,
       code: 'ACCOUNT_DISABLED',
     });
     expect(updateManyMock).not.toHaveBeenCalled();
@@ -939,9 +955,14 @@ describe('AuthService.setPin', () => {
   it('refuses when the user is disabled between the read and the write', async () => {
     updateManyMock.mockResolvedValue({ count: 0 });
 
-    await expect(
-      service.setPin(staffPayload, { pin: '4827' }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    const error = await service
+      .setPin(staffPayload, { pin: '4827' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'ACCOUNT_DISABLED',
+    });
     expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
@@ -1076,6 +1097,7 @@ describe('AuthService concurrent lookups', () => {
       configService,
       loginAttempts,
       auditService,
+      sessions,
     );
   });
 
@@ -1252,6 +1274,7 @@ describe('AuthService restaurant status, lockout and sessions', () => {
       configService,
       loginAttempts,
       auditService,
+      sessions,
     );
   });
 

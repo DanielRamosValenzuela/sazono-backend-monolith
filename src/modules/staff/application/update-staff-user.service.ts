@@ -16,6 +16,8 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
+import { SessionRevokeReason } from '../../auth/application/refresh-session.constants';
+import { RefreshSessionService } from '../../auth/application/refresh-session.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type {
@@ -48,6 +50,7 @@ export class UpdateStaffUserService {
     @Inject(AUTH_PROVIDER)
     private readonly authProvider: AuthProvider,
     private readonly auditService: AuditService,
+    private readonly refreshSessions: RefreshSessionService,
   ) {}
 
   async execute(
@@ -79,10 +82,25 @@ export class UpdateStaffUserService {
       ? this.getUniqueAssignments(dto.branchRoles)
       : undefined;
 
+    const revocable =
+      dto.status === StaffUserStatus.DISABLED
+        ? await this.refreshSessions.isAvailable()
+        : false;
+    const revokedFamilies: string[] = [];
+
     const updatedStaffUser = await this.prisma.$transaction((tx) =>
-      this.applyUpdate(tx, context, staffUserId, dto, uniqueAssignments),
+      this.applyUpdate(
+        tx,
+        context,
+        staffUserId,
+        dto,
+        uniqueAssignments,
+        revocable,
+        revokedFamilies,
+      ),
     );
 
+    this.refreshSessions.deny(revokedFamilies);
     await this.branchAccessService.invalidateStaff(updatedStaffUser.id);
 
     const [identity] = await this.authProvider
@@ -114,6 +132,8 @@ export class UpdateStaffUserService {
     staffUserId: string,
     dto: UpdateStaffUserDto,
     uniqueAssignments: BranchRoleAssignment[] | undefined,
+    revocable: boolean,
+    revokedFamilies: string[],
   ) {
     await tx.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`staff-admin:${context.restaurantId}`}))`,
@@ -229,6 +249,17 @@ export class UpdateStaffUserService {
       await tx.staffDeviceToken.deleteMany({
         where: { staffUserId: targetStaffUser.id },
       });
+
+      if (revocable) {
+        revokedFamilies.push(
+          ...(await this.refreshSessions.revokeForProfile(
+            tx,
+            'staff',
+            targetStaffUser.id,
+            SessionRevokeReason.ACCOUNT_DISABLED,
+          )),
+        );
+      }
     }
 
     if (uniqueAssignments) {

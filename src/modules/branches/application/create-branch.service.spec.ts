@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Role, StaffUserStatus } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -127,8 +131,10 @@ describe('CreateBranchService', () => {
   }
 
   const invalidateRestaurantMock = jest.fn().mockResolvedValue(undefined);
+  const unavailableStaffErrorMock = jest.fn();
   const branchAccessService = {
     invalidateRestaurant: invalidateRestaurantMock,
+    unavailableStaffError: unavailableStaffErrorMock,
   } as unknown as BranchAccessService;
 
   const auditRecordMock = jest.fn().mockResolvedValue(undefined);
@@ -335,6 +341,42 @@ describe('CreateBranchService', () => {
       );
     },
   );
+
+  it('answers 401 ACCOUNT_DISABLED when the access service reports a disabled profile', async () => {
+    staffUserFindFirstMock.mockResolvedValue(null);
+    unavailableStaffErrorMock.mockResolvedValue(
+      new UnauthorizedException({
+        statusCode: 401,
+        code: 'ACCOUNT_DISABLED',
+        message: 'Tu cuenta está desactivada.',
+      }),
+    );
+
+    const error = await service
+      .execute(authUser('staff-9'), { name: 'Las Condes' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'ACCOUNT_DISABLED',
+    });
+    expect(unavailableStaffErrorMock).toHaveBeenCalledWith(authUser('staff-9'));
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the 403 when the access service reports an unavailable profile', async () => {
+    staffUserFindFirstMock.mockResolvedValue(null);
+    unavailableStaffErrorMock.mockResolvedValue(
+      new ForbiddenException(
+        'El perfil staff autenticado no esta disponible para este restaurante.',
+      ),
+    );
+
+    await expect(
+      service.execute(authUser('staff-9'), { name: 'Las Condes' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
 
   it('rejects a staff user without admin rights when branch roles already exist', async () => {
     staffUserFindFirstMock.mockResolvedValue({

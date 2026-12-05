@@ -62,6 +62,16 @@ CORS (`CORS_ENABLED`, por defecto `true`, y `CORS_ORIGIN`, por defecto `*`): con
 
 Las respuestas JSON de 1 KiB o más se comprimen con gzip cuando el cliente acepta `gzip`, y todo lo que cuelga de `/api/v1/reports` responde con `Cache-Control: private, no-store`.
 
+## Sesiones y refresh tokens
+
+- La tabla `auth_refresh_tokens` (migración de la ronda 5) guarda una fila por refresh token emitido; ver doc 05, "Sesiones de refresco en el servidor". Sin la tabla el backend sigue en modo sin estado y avisa una vez en el log.
+- **Kill switch**: rotar `JWT_REFRESH_TOKEN_SECRET` cierra todas las sesiones de golpe (también los tokens anteriores al despliegue, que no tienen fila). Hacerlo a mitad de turno saca a todo el personal; por defecto no se rota.
+- **Límite de refresh por perfil**: `POST /auth/refresh` y `POST /auth/logout` limitan 30 por minuto por `profileId` cuando el cuerpo trae un refresh token con firma válida y no vencido; con un token inválido el límite cae a la IP. Quien tenga un refresh token válido (aunque revocado) puede consumir el cupo de su dueño en esas dos rutas durante un minuto.
+- **Lista de sesiones cerradas en memoria**: vive en cada proceso (hoy hay un solo proceso, ver "Jobs en proceso e instancias"). Con más de una instancia, otra instancia no la conoce hasta reiniciar; el respaldo es la consulta a la base de datos de `/auth/me` y `/auth/refresh` y el vencimiento del access token. Mover la lista a un almacén compartido junto con el caché de `BranchAccessService` cuando haya una segunda instancia.
+- **Rama legacy de refresh**: `AuthService.refresh` canjea por una familia nueva los refresh tokens sin `sid` o sin `jti`; debe eliminarse 30 días después del despliegue (los últimos vencen entonces).
+- **Consultas útiles**: reuso detectado: `SELECT created_at, entity_id, restaurant_id, ip FROM audit_logs WHERE action = 'AUTH_SESSION_REUSE_DETECTED' ORDER BY created_at DESC`; cierres globales: `action = 'AUTH_LOGOUT_ALL'`. Sesiones vivas de una persona: `SELECT family_id, max(issued_at) FROM auth_refresh_tokens WHERE profile_id = '<id>' AND revoked_at IS NULL AND expires_at > now() GROUP BY family_id`.
+- Con `JWT_ACCESS_TOKEN_EXPIRES_IN` más corto se generan más filas y renovaciones por día (unas 120 por día con 10 personas y access de 1 h; unas 480 con 15 min); la purga por familia mantiene la tabla pequeña.
+
 ## Contrato de errores
 
 Un filtro global (`AllExceptionsFilter`) normaliza toda respuesta de error a:

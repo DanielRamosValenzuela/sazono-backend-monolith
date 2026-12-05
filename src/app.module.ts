@@ -65,6 +65,8 @@ import { StaffModule } from './modules/staff/staff.module';
           limit: configService.get<number>('THROTTLE_LIMIT') ?? 100,
           getTracker: createThrottleTracker(
             configService.get<string>('JWT_ACCESS_TOKEN_SECRET') ?? 'change-me',
+            configService.get<string>('JWT_REFRESH_TOKEN_SECRET') ??
+              'change-me-refresh',
           ),
         },
       ],

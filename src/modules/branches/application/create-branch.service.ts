@@ -77,9 +77,7 @@ export class CreateBranchService {
     });
 
     if (!staffUser) {
-      throw new ForbiddenException(
-        'El perfil staff autenticado no esta disponible para este restaurante.',
-      );
+      throw await this.branchAccessService.unavailableStaffError(authUser);
     }
 
     const hasAdminRole = staffUser.branchRoles.some(

@@ -8,6 +8,7 @@ import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
+import type { RefreshSessionService } from '../../auth/application/refresh-session.service';
 import { UpdateStaffUserService } from './update-staff-user.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
@@ -83,6 +84,15 @@ describe('UpdateStaffUserService', () => {
     getUsersByIds: getUsersByIdsMock,
   } as unknown as AuthProvider;
 
+  const isAvailableMock = jest.fn();
+  const revokeForProfileMock = jest.fn();
+  const denyMock = jest.fn();
+  const refreshSessions = {
+    isAvailable: isAvailableMock,
+    revokeForProfile: revokeForProfileMock,
+    deny: denyMock,
+  } as unknown as RefreshSessionService;
+
   const authUser = {
     sub: 'auth-admin',
     profileType: LoginProfileType.STAFF,
@@ -118,6 +128,8 @@ describe('UpdateStaffUserService', () => {
     branchRoleCreateManyMock.mockResolvedValue({ count: 1 });
     getUsersByIdsMock.mockResolvedValue([]);
     deviceTokenDeleteManyMock.mockResolvedValue({ count: 0 });
+    isAvailableMock.mockResolvedValue(true);
+    revokeForProfileMock.mockResolvedValue([]);
     transactionMock.mockImplementation(
       (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
     );
@@ -126,6 +138,7 @@ describe('UpdateStaffUserService', () => {
       branchAccessService,
       authProvider,
       auditService,
+      refreshSessions,
     );
     getStaffContextMock.mockResolvedValue(adminContext);
   });
@@ -826,6 +839,108 @@ describe('UpdateStaffUserService', () => {
         }),
       ).resolves.toMatchObject({ staffUserId: 'staff-1' });
       expect(deviceTokenDeleteManyMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('session revocation on disable', () => {
+    const activeWaiter = {
+      id: 'staff-1',
+      authUserId: 'auth-1',
+      restaurantId: 'restaurant-1',
+      firstName: 'Ana',
+      lastName: 'Perez',
+      status: StaffUserStatus.ACTIVE,
+      branchRoles: [{ branchId: 'branch-1', role: Role.WAITER }],
+    };
+
+    beforeEach(() => {
+      staffFindFirstMock.mockResolvedValue(activeWaiter);
+      staffCountMock.mockResolvedValue(1);
+      findUniqueOrThrowMock.mockResolvedValue({
+        ...activeWaiter,
+        status: StaffUserStatus.DISABLED,
+        branchRoles: [],
+      });
+    });
+
+    it('revokes the profile sessions inside the transaction and denies the sids after the commit', async () => {
+      const order: string[] = [];
+      revokeForProfileMock.mockImplementation(() => {
+        order.push('revoke');
+        return Promise.resolve(['family-1', 'family-2']);
+      });
+      denyMock.mockImplementation(() => {
+        order.push('deny');
+      });
+      transactionMock.mockImplementation(
+        async (callback: (client: typeof tx) => Promise<unknown>) => {
+          const result = await callback(tx);
+          order.push('commit');
+          return result;
+        },
+      );
+
+      await service.execute(authUser, 'staff-1', {
+        status: StaffUserStatus.DISABLED,
+      });
+
+      expect(isAvailableMock).toHaveBeenCalledTimes(1);
+      expect(revokeForProfileMock).toHaveBeenCalledWith(
+        tx,
+        'staff',
+        'staff-1',
+        'ACCOUNT_DISABLED',
+      );
+      expect(denyMock).toHaveBeenCalledWith(['family-1', 'family-2']);
+      expect(order).toEqual(['revoke', 'commit', 'deny']);
+    });
+
+    it('still disables the account and revokes nothing when the table does not exist', async () => {
+      isAvailableMock.mockResolvedValue(false);
+
+      const result = await service.execute(authUser, 'staff-1', {
+        status: StaffUserStatus.DISABLED,
+      });
+
+      expect(result.status).toBe(StaffUserStatus.DISABLED);
+      expect(staffUserUpdateMock).toHaveBeenCalledWith({
+        where: { id: 'staff-1' },
+        data: { status: StaffUserStatus.DISABLED },
+      });
+      expect(revokeForProfileMock).not.toHaveBeenCalled();
+      expect(denyMock).toHaveBeenCalledWith([]);
+    });
+
+    it('does not even probe for changes other than DISABLED', async () => {
+      findUniqueOrThrowMock.mockResolvedValue({
+        ...activeWaiter,
+        branchRoles: [],
+      });
+
+      await service.execute(authUser, 'staff-1', { firstName: 'Ana María' });
+      await service.execute(authUser, 'staff-1', {
+        status: StaffUserStatus.ACTIVE,
+      });
+
+      expect(isAvailableMock).not.toHaveBeenCalled();
+      expect(revokeForProfileMock).not.toHaveBeenCalled();
+    });
+
+    it('does not deny anything when the transaction fails', async () => {
+      revokeForProfileMock.mockResolvedValue(['family-1']);
+      transactionMock.mockImplementation(
+        async (callback: (client: typeof tx) => Promise<unknown>) => {
+          await callback(tx);
+          throw new Error('commit failed');
+        },
+      );
+
+      await expect(
+        service.execute(authUser, 'staff-1', {
+          status: StaffUserStatus.DISABLED,
+        }),
+      ).rejects.toThrow('commit failed');
+      expect(denyMock).not.toHaveBeenCalled();
     });
   });
 });

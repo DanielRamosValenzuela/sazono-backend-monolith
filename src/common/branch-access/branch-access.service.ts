@@ -47,6 +47,9 @@ export const RESTAURANT_INACTIVE_CODE = 'RESTAURANT_INACTIVE';
 export const RESTAURANT_INACTIVE_MESSAGE =
   'Este restaurante está desactivado. Contacta a Sazono.';
 export const BRANCH_INACTIVE_CODE = 'BRANCH_INACTIVE';
+export const ACCOUNT_DISABLED_CODE = 'ACCOUNT_DISABLED';
+export const ACCOUNT_DISABLED_MESSAGE =
+  'Tu cuenta está desactivada. Habla con el administrador de tu restaurante.';
 
 export const STAFF_ACCESS_CACHE_TTL_MS = 20_000;
 
@@ -74,6 +77,32 @@ export class BranchAccessService {
       members.map((member) =>
         this.cache.delete(staffAccessCacheKey(member.id)),
       ),
+    );
+  }
+
+  async unavailableStaffError(
+    authUser: JwtPayload,
+  ): Promise<UnauthorizedException | ForbiddenException> {
+    const profile = await this.prisma.staffUser.findUnique({
+      where: { id: authUser.profileId },
+      select: { status: true, restaurantId: true },
+    });
+
+    if (
+      profile &&
+      profile.restaurantId === authUser.restaurantId &&
+      profile.status === StaffUserStatus.DISABLED
+    ) {
+      return new UnauthorizedException({
+        statusCode: 401,
+        code: ACCOUNT_DISABLED_CODE,
+        error: 'Unauthorized',
+        message: ACCOUNT_DISABLED_MESSAGE,
+      });
+    }
+
+    return new ForbiddenException(
+      'El perfil staff autenticado no esta disponible para este restaurante.',
     );
   }
 
@@ -203,9 +232,7 @@ export class BranchAccessService {
     }
 
     if (!staffUser) {
-      throw new ForbiddenException(
-        'El perfil staff autenticado no esta disponible para este restaurante.',
-      );
+      throw await this.unavailableStaffError(authUser);
     }
 
     if (staffUser.restaurantActive === false) {
@@ -264,9 +291,7 @@ export class BranchAccessService {
         : firstLookup.access;
 
     if (!access) {
-      throw new ForbiddenException(
-        'El perfil staff autenticado no esta disponible para este restaurante.',
-      );
+      throw await this.unavailableStaffError(authUser);
     }
 
     if (access.restaurantActive === false) {

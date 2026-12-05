@@ -1,6 +1,15 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { buildVersionedControllerPath } from '../../common/http/api-version';
 import { CurrentAuthUser } from './decorators/current-auth-user.decorator';
 import {
@@ -13,7 +22,17 @@ import { PinLoginDto, SetPinDto } from './dto/pin.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
+import type { RequestMeta } from './interfaces/request-meta.interface';
 import { AuthService } from './auth.service';
+
+function readMeta(request: Request): RequestMeta {
+  const userAgent = request.headers['user-agent'];
+
+  return {
+    ip: request.ip?.slice(0, 200) ?? null,
+    userAgent: typeof userAgent === 'string' ? userAgent : null,
+  };
+}
 
 @ApiTags('auth')
 @Controller(buildVersionedControllerPath('auth'))
@@ -25,8 +44,11 @@ export class AuthController {
   @ApiOperation({
     summary: 'Autentica una identidad base y resuelve el perfil operativo.',
   })
-  login(@Body() loginDto: LoginDto): Promise<AuthResponseDto> {
-    return this.authService.login(loginDto);
+  login(
+    @Body() loginDto: LoginDto,
+    @Req() request: Request,
+  ): Promise<AuthResponseDto> {
+    return this.authService.login(loginDto, readMeta(request));
   }
 
   @Post('refresh')
@@ -34,8 +56,41 @@ export class AuthController {
   @ApiOperation({
     summary: 'Renueva el access token a partir de un refresh token valido.',
   })
-  refresh(@Body() refreshTokenDto: RefreshTokenDto): Promise<AuthResponseDto> {
-    return this.authService.refresh(refreshTokenDto.refreshToken);
+  refresh(
+    @Body() refreshTokenDto: RefreshTokenDto,
+    @Req() request: Request,
+  ): Promise<AuthResponseDto> {
+    return this.authService.refresh(
+      refreshTokenDto.refreshToken,
+      readMeta(request),
+    );
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Cierra la sesión del refresh token recibido. Responde 204 siempre, sin revelar si el token era válido.',
+  })
+  logout(@Body() refreshTokenDto: RefreshTokenDto): Promise<void> {
+    return this.authService.logout(refreshTokenDto.refreshToken);
+  }
+
+  @Post('logout-all')
+  @HttpCode(204)
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Cierra todas las sesiones de la identidad autenticada en todos sus dispositivos.',
+  })
+  logoutAll(
+    @CurrentAuthUser() user: JwtPayload,
+    @Req() request: Request,
+  ): Promise<void> {
+    return this.authService.logoutAll(user, readMeta(request));
   }
 
   @Get('me')
@@ -45,7 +100,7 @@ export class AuthController {
     summary: 'Retorna el perfil autenticado actual.',
   })
   me(@CurrentAuthUser() user: JwtPayload): Promise<AuthenticatedProfileDto> {
-    return this.authService.getCurrentUser(user);
+    return this.authService.getCurrentUser(user, { verifyFamily: true });
   }
 
   @Post('password/change')
@@ -59,8 +114,9 @@ export class AuthController {
   changePassword(
     @CurrentAuthUser() user: JwtPayload,
     @Body() dto: ChangePasswordDto,
+    @Req() request: Request,
   ): Promise<AuthResponseDto> {
-    return this.authService.changePassword(user, dto);
+    return this.authService.changePassword(user, dto, readMeta(request));
   }
 
   @Post('pin/set')
@@ -84,7 +140,10 @@ export class AuthController {
     summary:
       'Entra con PIN sobre un staffUserId ya conocido en el dispositivo (sin contrasena).',
   })
-  loginWithPin(@Body() dto: PinLoginDto): Promise<AuthResponseDto> {
-    return this.authService.loginWithPin(dto);
+  loginWithPin(
+    @Body() dto: PinLoginDto,
+    @Req() request: Request,
+  ): Promise<AuthResponseDto> {
+    return this.authService.loginWithPin(dto, readMeta(request));
   }
 }

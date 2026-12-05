@@ -164,3 +164,144 @@ describe('createThrottleTracker', () => {
     expect(anonymous).not.toBe(user);
   });
 });
+
+describe('createThrottleTracker with refresh tokens', () => {
+  const accessSecret = 'a'.repeat(40);
+  const refreshSecret = 'r'.repeat(40);
+  const refreshSigner = new JwtService({ secret: refreshSecret });
+  const accessSigner = new JwtService({ secret: accessSecret });
+  const tracker = createThrottleTracker(accessSecret, refreshSecret);
+  const refreshToken = (
+    profileId: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    refreshSigner.sign({
+      sub: `auth-${profileId}`,
+      profileType: 'staff',
+      profileId,
+      type: 'refresh',
+      ...extra,
+    });
+  const post = (url: string, body: unknown, ip = '10.0.0.1') => ({
+    ip,
+    method: 'POST',
+    originalUrl: url,
+    headers: {},
+    body,
+  });
+
+  it('keys /auth/refresh by profile so two users behind one ip do not share a bucket', () => {
+    const first = tracker(
+      post('/api/v1/auth/refresh', { refreshToken: refreshToken('staff-1') }),
+    );
+    const second = tracker(
+      post('/api/v1/auth/refresh', { refreshToken: refreshToken('staff-2') }),
+    );
+
+    expect(first).toBe('user:staff-1');
+    expect(second).toBe('user:staff-2');
+  });
+
+  it('shares one bucket for the same profile with different tokens and addresses', () => {
+    const a = tracker(
+      post('/api/v1/auth/refresh', { refreshToken: refreshToken('staff-1') }),
+    );
+    const b = tracker(
+      post(
+        '/api/v1/auth/refresh',
+        { refreshToken: refreshToken('staff-1', { sid: 'sid-2' }) },
+        '10.0.0.9',
+      ),
+    );
+
+    expect(a).toBe(b);
+  });
+
+  it('also keys /auth/logout and ignores the query string and a trailing slash', () => {
+    const token = refreshToken('staff-1');
+
+    expect(tracker(post('/api/v1/auth/logout', { refreshToken: token }))).toBe(
+      'user:staff-1',
+    );
+    expect(
+      tracker(post('/api/v1/auth/refresh/?x=1', { refreshToken: token })),
+    ).toBe('user:staff-1');
+  });
+
+  it('keeps the ip bucket on every other route or method', () => {
+    const body = { refreshToken: refreshToken('staff-1') };
+
+    expect(tracker(post('/api/v1/orders', body))).toBe('10.0.0.1');
+    expect(tracker(post('/api/v1/auth/logout-all', body))).toBe('10.0.0.1');
+    expect(tracker(post('/api/v1/auth/login', body))).toBe('10.0.0.1');
+    expect(
+      tracker({
+        ip: '10.0.0.1',
+        method: 'GET',
+        originalUrl: '/api/v1/auth/refresh',
+        headers: {},
+        body,
+      }),
+    ).toBe('10.0.0.1');
+  });
+
+  it('falls back to the ip for tokens that do not qualify', () => {
+    const expired = refreshSigner.sign(
+      { sub: 'a', profileId: 'staff-1', type: 'refresh' },
+      { expiresIn: -10 },
+    );
+    const otherSecret = new JwtService({ secret: 'x'.repeat(40) }).sign({
+      sub: 'a',
+      profileId: 'staff-1',
+      type: 'refresh',
+    });
+    const notRefresh = refreshSigner.sign({ sub: 'a', profileId: 'staff-1' });
+    const noProfile = refreshSigner.sign({ sub: 'a', type: 'refresh' });
+
+    for (const value of [
+      expired,
+      otherSecret,
+      notRefresh,
+      noProfile,
+      '',
+      'a'.repeat(4097),
+      123,
+      null,
+      { nested: true },
+    ]) {
+      expect(
+        tracker(post('/api/v1/auth/refresh', { refreshToken: value })),
+      ).toBe('10.0.0.1');
+    }
+
+    expect(tracker(post('/api/v1/auth/refresh', undefined))).toBe('10.0.0.1');
+    expect(tracker(post('/api/v1/auth/refresh', 'text'))).toBe('10.0.0.1');
+  });
+
+  it('lets a valid bearer win over the body', () => {
+    const bearerToken = accessSigner.sign({
+      sub: 'auth-1',
+      profileType: 'staff',
+      profileId: 'staff-bearer',
+    });
+
+    expect(
+      tracker({
+        ...post('/api/v1/auth/refresh', {
+          refreshToken: refreshToken('staff-body'),
+        }),
+        headers: { authorization: `Bearer ${bearerToken}` },
+      }),
+    ).toBe('user:staff-bearer');
+  });
+
+  it('does not inspect bodies without the second secret', () => {
+    const legacy = createThrottleTracker(accessSecret);
+
+    expect(
+      legacy(
+        post('/api/v1/auth/refresh', { refreshToken: refreshToken('staff-1') }),
+      ),
+    ).toBe('10.0.0.1');
+  });
+});
