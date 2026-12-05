@@ -63,6 +63,7 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `CASH_SESSION_NOT_FOUND`        | 404    | `GET /branches/:branchId/cash-sessions/:id/close-preview` con una sesión que no existe en esa sucursal                                                                                 |                     |
 | `CASH_SESSION_NOT_OWNER`        | 403    | `close-preview` de un CASHIER sobre la sesión de otra persona (ADMIN y SUPERVISOR pueden)                                                                                              |                     |
 | `CASH_SESSION_ALREADY_CLOSED`   | 409    | `close-preview` de una sesión ya cerrada                                                                                                                                               |                     |
+| `PARTICIPANT_NOT_PAYABLE`       | 409    | `POST /qr/split-participants/:participantToken/pay` y `/pay/redirect` cuando el participante ya completó su pago o fue cancelado (comprobación previa, reclamo optimista, reserva del intento y arranque del pago redirect); el mensaje es `Este participante ya completó su pago o fue cancelado.` y la UI refresca el participante al recibirlo (doc 13) |                     |
 
 ### BILL_NOT_PAYABLE y pagos sobre cuentas resueltas
 
@@ -70,6 +71,12 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 - Dentro de la transacción de pago, con el candado de la cuenta tomado, `applyPaymentToBill` rechaza una cuenta `ABANDONED` o `VOID` con `La cuenta ya no admite pagos: fue abandonada o anulada.` antes de crear nada. Una cuenta `PAID` sigue respondiendo `PAYMENT_EXCEEDS_REMAINING`. Si el cobro con pasarela ya estaba aprobado, `ApprovedChargeCompensationService` lo devuelve solo (trata 400 y 409 como conflicto de registro).
 - Excepción deliberada: `confirm-redirect-payment` y el webhook de Mercado Pago pasan `allowResolvedBill` porque el dinero ya está capturado y no existe compensación automática en esas rutas. El `Payment` queda registrado y reembolsable, la cuenta conserva `ABANDONED` o `VOID`, el saldo baja con piso en 0 (sin `PAYMENT_EXCEEDS_REMAINING`), no se llama a `settleBillIfFullyPaid` (no se emite boleta ni se reabre la cuenta) y se escribe una fila de auditoría `PAYMENT_ON_RESOLVED_BILL` en la misma transacción (`entityType: Bill`, `before: { status, remainingAmount }`, `after: { status, remainingAmount, paidAmount, tipDelta }`). Quien administra revisa esas filas en el visor de auditoría y reembolsa con el flujo normal.
 - Abandonar una mesa con un intento de pago `PENDING` de menos de 30 s (`PAYMENT_DUPLICATE_WINDOW_MS`) responde `PAYMENT_IN_PROGRESS`. Los pagos redirect que tardan más quedan cubiertos por la guarda anterior. El barrido de 12 h y el cierre normal no hacen esta comprobación.
+
+### Retorno de Transbank: códigos de falla sin error HTTP
+
+- `POST /payment-accounts/transbank/return` responde siempre `200`; el motivo del resultado no aprobado viaja en `failureCode` (`PAYMENT_ABORTED`, `PAYMENT_TIMEOUT`, `PAYMENT_NOT_FOUND`, `PAYMENT_REJECTED`, `PAYMENT_APPROVED_UNRECONCILED`, `GATEWAY_UNAVAILABLE`), derivado de `status` y de la razón interna sin guardarlo (doc 22). La UI elige el texto por `failureCode` y no muestra `failureReason`.
+- Los cuatro campos del cuerpo tienen un máximo de 256 caracteres; el exceso responde `400 VALIDATION_FAILED`.
+- `PAYMENT_REJECTED` también es el código de un `409` de `POST /qr/split-participants/:participantToken/pay` cuando la tarjeta es rechazada (no significa «local sin pagos»).
 
 ## Reglas para errores nuevos
 
