@@ -25,10 +25,10 @@ import {
   type QrMenuContent,
 } from './menu-mapper';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { collectModifierEntityIds } from './modifier-translations';
 import { QR_MENU_CACHE_TTL_MS, qrMenuCacheKey } from './qr-menu-cache';
+import { normalizeTranslationLocale } from './translation-locale';
 import type { QrMenuResponseDto } from '../presentation/http/dto/menus.dto';
-
-const SUPPORTED_LOCALE_PATTERN = /^[a-z]{2}$/;
 
 @Injectable()
 export class GetPublishedMenuByQrService {
@@ -37,7 +37,7 @@ export class GetPublishedMenuByQrService {
     @Inject(CACHE_STORE) private readonly cache: CacheStore,
   ) {}
 
-  async execute(qrToken: string, locale?: string): Promise<QrMenuResponseDto> {
+  async execute(qrToken: string, locale?: unknown): Promise<QrMenuResponseDto> {
     const table = await this.prisma.table.findUnique({
       where: {
         qrToken,
@@ -105,11 +105,12 @@ export class GetPublishedMenuByQrService {
       restaurantName: table.branch.restaurant.name,
       branchName: table.branch.name,
     };
+    const requestedLocale = normalizeTranslationLocale(locale);
     const translationLocale =
-      locale &&
-      locale !== defaultMenu.defaultLanguage &&
-      SUPPORTED_LOCALE_PATTERN.test(locale)
-        ? locale
+      requestedLocale &&
+      requestedLocale !==
+        normalizeTranslationLocale(defaultMenu.defaultLanguage)
+        ? requestedLocale
         : undefined;
     const cacheKey = await qrMenuCacheKey(
       this.cache,
@@ -247,6 +248,14 @@ export class GetPublishedMenuByQrService {
       category.items.map((item) => item.id),
     );
 
+    const modifierIds = collectModifierEntityIds(
+      menu.categories.flatMap((category) =>
+        category.items.flatMap((item) =>
+          item.modifierGroups.map((link) => link.modifierGroup),
+        ),
+      ),
+    );
+
     const translations = await this.prisma.translation.findMany({
       where: {
         locale,
@@ -259,6 +268,9 @@ export class GetPublishedMenuByQrService {
             entityType: TranslationEntityType.MENU_ITEM,
             entityId: { in: itemIds },
           },
+          ...(modifierIds.length > 0
+            ? [{ entityId: { in: modifierIds } }]
+            : []),
         ],
       },
     });

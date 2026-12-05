@@ -11,6 +11,7 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import type { DeleteModifierGroupQueryDto } from '../presentation/http/dto/menus.dto';
 import { removeStoredMedia } from './menu-media-storage';
 import { MODIFIER_GROUP_TREE_INCLUDE } from './modifier-group-include';
+import { collectModifierEntityIds } from './modifier-translations';
 
 const USAGE_NAMES_LIMIT = 5;
 
@@ -95,9 +96,12 @@ export class DeleteModifierGroupService {
       }
     }
 
-    await this.prisma.modifierGroup.deleteMany({
-      where: { id: modifierGroupId },
-    });
+    await this.prisma.$transaction([
+      this.prisma.translation.deleteMany({
+        where: { entityId: { in: collectModifierEntityIds([group]) } },
+      }),
+      this.prisma.modifierGroup.deleteMany({ where: { id: modifierGroupId } }),
+    ]);
 
     await removeStoredMedia(
       this.supabaseService,

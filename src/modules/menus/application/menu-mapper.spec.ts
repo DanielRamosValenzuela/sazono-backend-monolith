@@ -2,6 +2,7 @@ import {
   collectModifierWarnings,
   groupTranslationsByEntity,
   mapMenuDetail,
+  mapMenuItemModifierGroups,
   mapMenuListItem,
   mapModifierGroup,
   mapQrMenu,
@@ -279,6 +280,140 @@ describe('mapModifierGroup nested options', () => {
   });
 });
 
+describe('modifier translations', () => {
+  const entry = (name: string, locale = 'en') => ({
+    locale,
+    name,
+    description: null,
+  });
+  const option = (id: string, childGroups: TestGroup[] = []): TestOption => ({
+    id,
+    name: id,
+    priceDelta: { toString: () => '0' },
+    isAvailable: true,
+    sortOrder: 0,
+    imageUrl: null,
+    childGroups,
+  });
+  const group = (id: string, options: TestOption[]): TestGroup => ({
+    id,
+    branchId: 'branch-1',
+    parentOptionId: null,
+    name: id,
+    selectionType: 'ONE' as const,
+    minSelect: 0,
+    maxSelect: 1,
+    isRequired: false,
+    sortOrder: 0,
+    options,
+  });
+  const tree = group('g1', [
+    option('o1', [group('g2', [option('o2', [group('g3', [option('o3')])])])]),
+  ]);
+
+  it('does not emit the translations key when no map is given', () => {
+    const mapped = mapModifierGroup(tree);
+
+    expect(mapped).not.toHaveProperty('translations');
+    expect(mapped.options[0]).not.toHaveProperty('translations');
+    expect(mapped.options[0].childGroups[0]).not.toHaveProperty('translations');
+  });
+
+  it('adds translations at all three levels when a map is given', () => {
+    const mapped = mapModifierGroup(
+      tree,
+      1,
+      false,
+      new Map([
+        ['g1', [entry('G1')]],
+        ['o1', [entry('O1')]],
+        ['g2', [entry('G2')]],
+        ['o3', [entry('O3')]],
+      ]),
+    );
+    const level2 = mapped.options[0].childGroups[0];
+    const level3 = level2.options[0].childGroups[0];
+
+    expect(mapped.translations).toEqual([entry('G1')]);
+    expect(mapped.options[0].translations).toEqual([entry('O1')]);
+    expect(level2.translations).toEqual([entry('G2')]);
+    expect(level2.options[0].translations).toEqual([]);
+    expect(level3.options[0].translations).toEqual([entry('O3')]);
+  });
+
+  it('mapMenuDetail only emits modifier translations when asked to', () => {
+    const menu = {
+      id: 'menu-1',
+      branchId: 'branch-1',
+      name: 'Carta',
+      status: 'PUBLISHED' as const,
+      version: 1,
+      publishedAt: null,
+      defaultLanguage: 'es',
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Fondos',
+          sortOrder: 0,
+          status: 'ACTIVE' as const,
+          parentId: null,
+          availability: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo',
+              description: null,
+              price: { toString: () => '1' },
+              sku: null,
+              itemType: 'FOOD' as const,
+              isAvailable: true,
+              dietaryTags: [],
+              sortOrder: 0,
+              media: [],
+              preparationStation: {
+                id: 's',
+                name: 'Cocina',
+                stationType: 'KITCHEN' as const,
+                status: 'ACTIVE' as const,
+              },
+              modifierGroups: [{ sortOrder: 0, modifierGroup: tree }],
+            },
+          ],
+        },
+      ],
+    };
+    const translations = new Map([
+      ['g1', [entry('G1')]],
+      ['item-1', [entry('Beef')]],
+      ['cat-1', [entry('Mains')]],
+    ]);
+
+    const without = mapMenuDetail(menu, true, translations, true);
+    const withModifiers = mapMenuDetail(menu, true, translations, true, true);
+
+    expect(without.categories[0].translations).toEqual([entry('Mains')]);
+    expect(without.categories[0].items[0].translations).toEqual([
+      entry('Beef'),
+    ]);
+    expect(without.categories[0].items[0].modifierGroups[0]).not.toHaveProperty(
+      'translations',
+    );
+    expect(
+      withModifiers.categories[0].items[0].modifierGroups[0].translations,
+    ).toEqual([entry('G1')]);
+  });
+
+  it('propagates the map through mapMenuItemModifierGroups', () => {
+    const [mapped] = mapMenuItemModifierGroups(
+      [{ sortOrder: 0, modifierGroup: tree }],
+      false,
+      new Map(),
+    );
+
+    expect(mapped.translations).toEqual([]);
+  });
+});
+
 describe('mapQrMenu', () => {
   const option = (
     id: string,
@@ -421,6 +556,92 @@ describe('mapQrMenu', () => {
 
     expect(result.categories[0].availability).toEqual(expected);
     expect(json.categories[0]).toHaveProperty('availability', expected);
+  });
+});
+
+describe('mapQrMenu modifier translations', () => {
+  const option = (id: string, childGroups: unknown[] = []) => ({
+    id,
+    name: id,
+    priceDelta: { toString: () => '500' },
+    isAvailable: true,
+    sortOrder: 1,
+    imageUrl: null,
+    childGroups,
+  });
+  const group = (id: string, options: unknown[]) => ({
+    id,
+    branchId: 'branch-1',
+    parentOptionId: null,
+    name: id,
+    selectionType: 'ONE' as const,
+    minSelect: 0,
+    maxSelect: 1,
+    isRequired: false,
+    sortOrder: 2,
+    options,
+  });
+  const menu = () =>
+    ({
+      id: 'menu-1',
+      name: 'Carta',
+      defaultLanguage: 'es',
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Fondos',
+          sortOrder: 0,
+          status: 'ACTIVE' as const,
+          parentId: null,
+          items: [
+            {
+              id: 'item-1',
+              name: 'Lomo',
+              description: null,
+              price: { toString: () => '11900' },
+              itemType: 'FOOD' as const,
+              isAvailable: true,
+              sortOrder: 0,
+              media: [],
+              modifierGroups: [
+                {
+                  sortOrder: 0,
+                  modifierGroup: group('g1', [
+                    option('o1', [group('g2', [option('o2')])]),
+                  ]),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }) as unknown as Parameters<typeof mapQrMenu>[0];
+  const translations = new Map([
+    ['g1', [{ locale: 'en', name: 'Doneness', description: null }]],
+    ['o1', [{ locale: 'en', name: 'Medium rare', description: null }]],
+    ['g2', [{ locale: 'en', name: 'Side', description: null }]],
+    ['o2', [{ locale: 'en', name: '', description: null }]],
+  ]);
+
+  it('translates groups, options and sub-groups and keeps the original when missing or empty', () => {
+    const [mapped] = mapQrMenu(menu(), translations, 'en').categories[0]
+      .items[0].modifierGroups;
+    const sub = mapped.options[0].childGroups[0];
+
+    expect(mapped.name).toBe('Doneness');
+    expect(mapped.options[0].name).toBe('Medium rare');
+    expect(sub.name).toBe('Side');
+    expect(sub.options[0].name).toBe('o2');
+  });
+
+  it('does not translate without a locale and never leaks the translations key', () => {
+    const [plain] = mapQrMenu(menu(), translations).categories[0].items[0]
+      .modifierGroups;
+    const [translated] = mapQrMenu(menu(), translations, 'en').categories[0]
+      .items[0].modifierGroups;
+
+    expect(plain.name).toBe('g1');
+    expect(JSON.stringify(translated)).not.toContain('translations');
   });
 });
 

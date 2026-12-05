@@ -61,6 +61,7 @@ export const mapModifierOption = (
   option: ModifierOptionRecord,
   depth = 1,
   publicView = false,
+  translations?: Map<string, TranslationEntry[]>,
 ): ModifierOptionResponseDto => {
   const available = publicView
     ? isOptionEffectivelyAvailable(toTreeOption(option))
@@ -77,8 +78,11 @@ export const mapModifierOption = (
       publicView && !available
         ? []
         : (option.childGroups ?? []).map((group) =>
-            mapModifierGroup(group, depth + 1, publicView),
+            mapModifierGroup(group, depth + 1, publicView, translations),
           ),
+    ...(translations
+      ? { translations: translations.get(option.id) ?? [] }
+      : {}),
   };
 };
 
@@ -86,6 +90,7 @@ export const mapModifierGroup = (
   group: ModifierGroupRecord,
   depth = 1,
   publicView = false,
+  translations?: Map<string, TranslationEntry[]>,
 ): ModifierGroupResponseDto => ({
   modifierGroupId: group.id,
   branchId: group.branchId,
@@ -98,8 +103,9 @@ export const mapModifierGroup = (
   isRequired: group.isRequired,
   sortOrder: group.sortOrder,
   options: group.options.map((option) =>
-    mapModifierOption(option, depth, publicView),
+    mapModifierOption(option, depth, publicView, translations),
   ),
+  ...(translations ? { translations: translations.get(group.id) ?? [] } : {}),
 });
 
 export type MenuPublishWarning = {
@@ -141,10 +147,13 @@ export const collectModifierWarnings = (
 export const mapMenuItemModifierGroups = (
   links: Array<{ sortOrder: number; modifierGroup: ModifierGroupRecord }>,
   publicView = false,
+  translations?: Map<string, TranslationEntry[]>,
 ): ModifierGroupResponseDto[] =>
   [...links]
     .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((link) => mapModifierGroup(link.modifierGroup, 1, publicView));
+    .map((link) =>
+      mapModifierGroup(link.modifierGroup, 1, publicView, translations),
+    );
 
 export type TranslationEntry = {
   locale: string;
@@ -293,6 +302,7 @@ export const mapMenuDetail = (
   isDefaultMenu: boolean,
   translationsByEntity: Map<string, TranslationEntry[]> = new Map(),
   publicView = false,
+  includeModifierTranslations = false,
 ): MenuDetailResponseDto => ({
   menuId: menu.id,
   branchId: menu.branchId,
@@ -331,6 +341,7 @@ export const mapMenuDetail = (
       modifierGroups: mapMenuItemModifierGroups(
         item.modifierGroups,
         publicView,
+        includeModifierTranslations ? translationsByEntity : undefined,
       ),
     })),
   })),
@@ -365,11 +376,20 @@ type QrMenuSource = {
   }>;
 };
 
+const translatedName = (
+  entity: { name: string; translations?: TranslationEntry[] },
+  locale?: string,
+): string =>
+  (locale
+    ? entity.translations?.find((entry) => entry.locale === locale)?.name
+    : undefined) || entity.name;
+
 const toQrModifierGroup = (
   group: ModifierGroupResponseDto,
+  locale?: string,
 ): QrModifierGroupDto => ({
   modifierGroupId: group.modifierGroupId,
-  name: group.name,
+  name: translatedName(group, locale),
   selectionType: group.selectionType,
   minSelect: group.minSelect,
   maxSelect: group.maxSelect,
@@ -377,12 +397,14 @@ const toQrModifierGroup = (
   sortOrder: group.sortOrder,
   options: group.options.map((option) => ({
     modifierOptionId: option.modifierOptionId,
-    name: option.name,
+    name: translatedName(option, locale),
     priceDelta: option.priceDelta,
     isAvailable: option.isAvailable,
     sortOrder: option.sortOrder,
     imageUrl: option.imageUrl,
-    childGroups: option.childGroups.map(toQrModifierGroup),
+    childGroups: option.childGroups.map((child) =>
+      toQrModifierGroup(child, locale),
+    ),
   })),
 });
 
@@ -438,7 +460,8 @@ export const mapQrMenu = (
           modifierGroups: mapMenuItemModifierGroups(
             item.modifierGroups,
             true,
-          ).map(toQrModifierGroup),
+            translationsByEntity,
+          ).map((group) => toQrModifierGroup(group, locale)),
         };
       }),
     })),

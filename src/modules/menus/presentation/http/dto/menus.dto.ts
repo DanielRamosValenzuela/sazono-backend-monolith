@@ -98,6 +98,14 @@ export class ModifierOptionResponseDto {
       'Sub-grupos que se abren al elegir esta opcion. Vacio si no tiene.',
   })
   childGroups!: ModifierGroupResponseDto[];
+
+  @ApiProperty({
+    type: () => [TranslationResponseDto],
+    required: false,
+    description:
+      'Traducciones del nombre. Solo se envia al listar grupos y en la carta publicada para el personal.',
+  })
+  translations?: TranslationResponseDto[];
 }
 
 export class ModifierGroupResponseDto {
@@ -140,6 +148,14 @@ export class ModifierGroupResponseDto {
 
   @ApiProperty({ type: [ModifierOptionResponseDto] })
   options!: ModifierOptionResponseDto[];
+
+  @ApiProperty({
+    type: () => [TranslationResponseDto],
+    required: false,
+    description:
+      'Traducciones del nombre. Solo se envia al listar grupos y en la carta publicada para el personal.',
+  })
+  translations?: TranslationResponseDto[];
 }
 
 export class CreateModifierGroupDto {
@@ -324,7 +340,7 @@ class PreparationStationSummaryResponseDto {
   status!: PreparationStationStatus;
 }
 
-class TranslationResponseDto {
+export class TranslationResponseDto {
   @ApiProperty({ example: 'en' })
   locale!: string;
 
@@ -1196,6 +1212,12 @@ export class UpsertItemTranslationDto {
   @IsString()
   @MaxLength(1000)
   description?: string;
+}
+
+export class UpsertModifierTranslationDto {
+  @ApiProperty({ example: 'Medium rare' })
+  @TrimmedName(120)
+  name!: string;
 }
 
 export class UpdateAvailabilityDto {

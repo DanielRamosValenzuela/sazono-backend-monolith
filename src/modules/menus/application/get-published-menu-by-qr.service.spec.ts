@@ -1080,3 +1080,202 @@ describe('GetPublishedMenuByQrService schedule', () => {
     expect(json.categories[0]).toHaveProperty('availability', null);
   });
 });
+
+describe('GetPublishedMenuByQrService locale and modifier translations', () => {
+  const tableFindUnique = jest.fn();
+  const menuFindUniqueOrThrow = jest.fn();
+  const translationFindMany = jest.fn();
+  const prisma = {
+    table: { findUnique: tableFindUnique },
+    menu: { findUniqueOrThrow: menuFindUniqueOrThrow },
+    translation: { findMany: translationFindMany },
+  } as unknown as PrismaService;
+
+  const tableWith = (defaultLanguage: string) => ({
+    ...tableIdentity,
+    isVirtual: false,
+    branchId: 'branch-1',
+    status: TableStatus.AVAILABLE,
+    branch: {
+      ...branchIdentity,
+      settings: {
+        defaultMenu: {
+          id: 'menu-1',
+          status: MenuStatus.PUBLISHED,
+          version: 1,
+          defaultLanguage,
+        },
+      },
+    },
+  });
+
+  const modifierGroup = {
+    id: 'g-1',
+    branchId: 'branch-1',
+    parentOptionId: null,
+    name: 'Término',
+    selectionType: 'ONE',
+    minSelect: 1,
+    maxSelect: 1,
+    isRequired: true,
+    sortOrder: 0,
+    options: [
+      {
+        id: 'o-1',
+        name: 'Jugoso',
+        priceDelta: { toString: () => '0' },
+        isAvailable: true,
+        sortOrder: 0,
+        imageUrl: null,
+        childGroups: [
+          {
+            id: 'g-2',
+            branchId: 'branch-1',
+            parentOptionId: 'o-1',
+            name: 'Salsa',
+            selectionType: 'ONE',
+            minSelect: 0,
+            maxSelect: 1,
+            isRequired: false,
+            sortOrder: 0,
+            options: [
+              {
+                id: 'o-2',
+                name: 'Pimienta',
+                priceDelta: { toString: () => '0' },
+                isAvailable: true,
+                sortOrder: 0,
+                imageUrl: null,
+                childGroups: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const menu = (defaultLanguage: string) => ({
+    id: 'menu-1',
+    branchId: 'branch-1',
+    name: 'Carta',
+    status: MenuStatus.PUBLISHED,
+    version: 1,
+    defaultLanguage,
+    publishedAt: null,
+    categories: [
+      {
+        id: 'cat-1',
+        name: 'Fondos',
+        sortOrder: 0,
+        status: MenuCategoryStatus.ACTIVE,
+        parentId: null,
+        items: [
+          {
+            id: 'item-1',
+            name: 'Lomo',
+            description: null,
+            price: { toString: () => '11900' },
+            itemType: 'FOOD',
+            isAvailable: true,
+            dietaryTags: [],
+            sortOrder: 0,
+            media: [],
+            modifierGroups: [{ sortOrder: 0, modifierGroup }],
+          },
+        ],
+      },
+    ],
+  });
+
+  const row = (entityId: string, locale: string, translatedValue: string) => ({
+    entityId,
+    locale,
+    fieldName: 'name',
+    translatedValue,
+  });
+
+  let service: GetPublishedMenuByQrService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = new GetPublishedMenuByQrService(prisma, createCache());
+    tableFindUnique.mockResolvedValue(tableWith('es'));
+    menuFindUniqueOrThrow.mockResolvedValue(menu('es'));
+    translationFindMany.mockResolvedValue([
+      row('g-1', 'en', 'Doneness'),
+      row('o-1', 'en', 'Medium rare'),
+      row('g-2', 'en', 'Sauce'),
+    ]);
+  });
+
+  it.each(['EN', 'en-US', ' en ', 'en_us'])(
+    'treats %p as en and shares the cache entry',
+    async (locale) => {
+      const first = await service.execute('qr-token', locale);
+      await service.execute('qr-token', 'en');
+
+      expect(first.categories[0].items[0].modifierGroups[0].name).toBe(
+        'Doneness',
+      );
+      expect(translationFindMany).toHaveBeenCalledTimes(1);
+      expect(translationFindMany.mock.calls[0][0].where.locale).toBe('en');
+    },
+  );
+
+  it('translates groups, options and sub-groups and queries their ids without entityType', async () => {
+    const result = await service.execute('qr-token', 'en');
+    const [group] = result.categories[0].items[0].modifierGroups;
+
+    expect(group.name).toBe('Doneness');
+    expect(group.options[0].name).toBe('Medium rare');
+    expect(group.options[0].childGroups[0].name).toBe('Sauce');
+    expect(group.options[0].childGroups[0].options[0].name).toBe('Pimienta');
+    expect(JSON.stringify(result)).not.toContain('translations');
+    expect(translationFindMany.mock.calls[0][0].where.OR).toContainEqual({
+      entityId: { in: ['g-1', 'o-1', 'g-2', 'o-2'] },
+    });
+  });
+
+  it('does not query translations for es-CL on a Spanish menu', async () => {
+    const result = await service.execute('qr-token', 'es-CL');
+
+    expect(result.categories[0].items[0].modifierGroups[0].name).toBe(
+      'Término',
+    );
+    expect(translationFindMany).not.toHaveBeenCalled();
+  });
+
+  it.each([['fr'], ['<script>'], ['e'.repeat(20)], [['en', 'es']], [{}], [5]])(
+    'falls back to the original menu for %p without querying or failing',
+    async (locale) => {
+      const result = await service.execute('qr-token', locale);
+
+      expect(result.categories[0].items[0].modifierGroups[0].name).toBe(
+        'Término',
+      );
+      expect(translationFindMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('translates to Spanish when the menu language is English', async () => {
+    tableFindUnique.mockResolvedValue(tableWith('en'));
+    menuFindUniqueOrThrow.mockResolvedValue(menu('en'));
+    translationFindMany.mockResolvedValue([row('g-1', 'es', 'Cocción')]);
+
+    const result = await service.execute('qr-token', 'es');
+
+    expect(result.categories[0].items[0].modifierGroups[0].name).toBe(
+      'Cocción',
+    );
+  });
+
+  it('keeps the original name when the translation is missing', async () => {
+    translationFindMany.mockResolvedValue([row('g-1', 'en', 'Doneness')]);
+
+    const result = await service.execute('qr-token', 'en');
+    const [group] = result.categories[0].items[0].modifierGroups;
+
+    expect(group.options[0].name).toBe('Jugoso');
+  });
+});

@@ -19,8 +19,14 @@ describe('DeleteModifierGroupService', () => {
 
   const findUniqueMock = jest.fn();
   const deleteManyMock = jest.fn();
+  const translationDeleteManyMock = jest.fn();
+  const transactionMock = jest.fn((operations: Promise<unknown>[]) =>
+    Promise.all(operations),
+  );
   const prisma = {
     modifierGroup: { findUnique: findUniqueMock, deleteMany: deleteManyMock },
+    translation: { deleteMany: translationDeleteManyMock },
+    $transaction: transactionMock,
   } as unknown as PrismaService;
 
   const removeMock = jest.fn();
@@ -48,6 +54,7 @@ describe('DeleteModifierGroupService', () => {
           'https://cdn.example.com/storage/v1/object/public/menu-media/modifier-options/option-1/abc.png',
         childGroups: [
           {
+            id: 'child-group',
             options: [
               {
                 id: 'child-option',
@@ -74,6 +81,7 @@ describe('DeleteModifierGroupService', () => {
     );
     ensureAccessMock.mockResolvedValue(undefined);
     deleteManyMock.mockResolvedValue({ count: 1 });
+    translationDeleteManyMock.mockResolvedValue({ count: 0 });
     removeMock.mockResolvedValue({ error: null });
   });
 
@@ -90,6 +98,28 @@ describe('DeleteModifierGroupService', () => {
       'modifier-options/option-1/abc.png',
       'modifier-options/child-option/def.png',
     ]);
+  });
+
+  it('deletes the translations of the whole subtree in the same transaction as the group', async () => {
+    findUniqueMock.mockResolvedValue(groupWith());
+
+    await service.execute(authUser, 'group-1', {});
+
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect(translationDeleteManyMock).toHaveBeenCalledTimes(1);
+
+    const where = (
+      translationDeleteManyMock.mock.calls[0] as [
+        { where: { entityId: { in: string[] } } },
+      ]
+    )[0].where;
+
+    expect([...where.entityId.in].sort()).toEqual(
+      ['group-1', 'option-1', 'option-2', 'child-group', 'child-option'].sort(),
+    );
+    expect(translationDeleteManyMock.mock.invocationCallOrder[0]).toBeLessThan(
+      deleteManyMock.mock.invocationCallOrder[0],
+    );
   });
 
   it('answers 409 MODIFIER_GROUP_IN_USE with count and the first names when items use it', async () => {
@@ -112,6 +142,7 @@ describe('DeleteModifierGroupService', () => {
       },
     });
     expect(deleteManyMock).not.toHaveBeenCalled();
+    expect(translationDeleteManyMock).not.toHaveBeenCalled();
   });
 
   it('deletes a group used only by draft and archived menus when detach=true', async () => {
