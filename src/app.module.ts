@@ -25,6 +25,7 @@ import { BranchesModule } from './modules/branches/branches.module';
 import { FloorModule } from './modules/floor/floor.module';
 import { KitchenModule } from './modules/kitchen/kitchen.module';
 import { LeadsModule } from './modules/leads/leads.module';
+import { MailModule } from './modules/mail/mail.module';
 import { MenusModule } from './modules/menus/menus.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrdersModule } from './modules/orders/orders.module';
@@ -93,6 +94,7 @@ import { StaffModule } from './modules/staff/staff.module';
     ReportsModule,
     LeadsModule,
     NotificationsModule,
+    MailModule,
   ],
   controllers: [AppController],
   providers: [
