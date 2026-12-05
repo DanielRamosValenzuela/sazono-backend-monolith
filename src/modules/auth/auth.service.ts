@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -20,6 +22,8 @@ import {
 } from '@prisma/client';
 import type { StringValue } from 'ms';
 import {
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
   RESTAURANT_INACTIVE_CODE,
   RESTAURANT_INACTIVE_MESSAGE,
 } from '../../common/branch-access/branch-access.service';
@@ -36,6 +40,9 @@ import {
   AUTH_PROVIDER,
   PasswordRejectedError,
 } from './application/ports/auth-provider.port';
+import { SessionRevokeReason } from './application/refresh-session.constants';
+import { refreshTokenInvalidError } from './application/refresh-session.errors';
+import { RefreshSessionService } from './application/refresh-session.service';
 import type {
   AuthenticatedIdentity,
   AuthProvider,
@@ -51,6 +58,10 @@ import {
   JwtPayload,
   RefreshTokenPayload,
 } from './interfaces/jwt-payload.interface';
+import {
+  EMPTY_REQUEST_META,
+  type RequestMeta,
+} from './interfaces/request-meta.interface';
 
 type PlatformAdminRecord = PlatformAdmin;
 type StaffUserRecord = Prisma.StaffUserGetPayload<{
@@ -75,7 +86,16 @@ interface SignedTokens {
   refreshToken: string;
   expiresIn: string;
   expiresAt: string;
+  refreshJti?: string;
+  refreshExpiresAt?: Date;
 }
+
+interface DisabledProfiles {
+  platformAdmin: boolean;
+  staffInScope: boolean;
+}
+
+const MAX_USER_AGENT_LENGTH = 300;
 
 const DEFAULT_REFRESH_TOKEN_SECRET = 'change-me-refresh';
 const DEFAULT_REFRESH_TOKEN_EXPIRES_IN = '30d' as StringValue;
@@ -123,6 +143,8 @@ export type PinScope = 'LOGIN' | 'APPROVAL';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(AUTH_PROVIDER)
@@ -131,9 +153,13 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly loginAttempts: LoginAttemptsService,
     private readonly auditService: AuditService,
+    private readonly sessions: RefreshSessionService,
   ) {}
 
-  async login(loginDto: LoginDto): Promise<AuthResponseDto> {
+  async login(
+    loginDto: LoginDto,
+    meta: RequestMeta = EMPTY_REQUEST_META,
+  ): Promise<AuthResponseDto> {
     await this.loginAttempts.reserve(loginDto.email);
 
     const [authenticatedIdentity, resolvedRestaurantId] = await Promise.all([
@@ -168,7 +194,9 @@ export class AuthService {
     };
 
     const { accessToken, refreshToken, expiresIn, expiresAt } =
-      await this.signTokens(payload);
+      await this.issueSession(payload, meta);
+
+    this.purgeExpiredSessions();
 
     return {
       accessToken,
@@ -180,7 +208,10 @@ export class AuthService {
     };
   }
 
-  async refresh(refreshToken: string): Promise<AuthResponseDto> {
+  async refresh(
+    refreshToken: string,
+    meta: RequestMeta = EMPTY_REQUEST_META,
+  ): Promise<AuthResponseDto> {
     const decodedPayload = await this.verifyRefreshToken(refreshToken);
 
     const profile = await this.getCurrentUser(decodedPayload);
@@ -199,7 +230,7 @@ export class AuthService {
       refreshToken: newRefreshToken,
       expiresIn,
       expiresAt,
-    } = await this.signTokens(payload);
+    } = await this.rotateSession(decodedPayload, payload, meta);
 
     return {
       accessToken,
@@ -211,10 +242,67 @@ export class AuthService {
     };
   }
 
-  async getCurrentUser(payload: JwtPayload): Promise<AuthenticatedProfileDto> {
+  async logout(refreshToken: string): Promise<void> {
+    let sessionId: string | undefined;
+
+    try {
+      const payload = await this.jwtService.verifyAsync<RefreshTokenPayload>(
+        refreshToken,
+        { secret: this.refreshTokenSecret(), ignoreExpiration: true },
+      );
+
+      if (payload.type === 'refresh') {
+        sessionId = payload.sid;
+      }
+    } catch {
+      return;
+    }
+
+    if (!sessionId) {
+      return;
+    }
+
+    try {
+      await this.sessions.revokeFamily(sessionId, SessionRevokeReason.LOGOUT);
+    } catch (error) {
+      this.logger.error(
+        `No se pudo cerrar la sesión ${sessionId}: ${this.describeError(error)}`,
+      );
+    }
+  }
+
+  async logoutAll(user: JwtPayload, meta: RequestMeta): Promise<void> {
+    const revokedSessions = await this.sessions.revokeAllForAuthUser(
+      user.sub,
+      SessionRevokeReason.LOGOUT_ALL,
+    );
+    const isStaff = user.profileType === LoginProfileType.STAFF;
+
+    await this.auditService.record(null, {
+      restaurantId: user.restaurantId ?? null,
+      branchId: null,
+      actorStaffUserId: isStaff ? user.profileId : null,
+      actorPlatformAdminId: isStaff ? null : user.profileId,
+      actorRole: null,
+      action: 'AUTH_LOGOUT_ALL',
+      entityType: 'AuthSession',
+      entityId: user.sub,
+      after: { revokedSessions },
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+  }
+
+  async getCurrentUser(
+    payload: JwtPayload,
+    options?: { verifyFamily?: boolean },
+  ): Promise<AuthenticatedProfileDto> {
     const [authenticatedIdentity, profileRecords] = await Promise.all([
       this.authProvider.getUserById(payload.sub),
       this.findProfileRecords(payload.sub),
+      options?.verifyFamily && payload.sid
+        ? this.sessions.assertFamilyActive(payload.sid)
+        : undefined,
     ]);
 
     if (!authenticatedIdentity) {
@@ -240,6 +328,7 @@ export class AuthService {
   async changePassword(
     user: JwtPayload,
     dto: ChangePasswordDto,
+    meta: RequestMeta = EMPTY_REQUEST_META,
   ): Promise<AuthResponseDto> {
     const identity = await this.verifyCurrentPassword(
       user,
@@ -264,6 +353,11 @@ export class AuthService {
       throw error;
     }
 
+    await this.sessions.revokeAllForAuthUser(
+      identity.authUserId,
+      SessionRevokeReason.PASSWORD_CHANGED,
+    );
+
     const payload: JwtPayload = {
       sub: user.sub,
       profileType: user.profileType,
@@ -271,7 +365,7 @@ export class AuthService {
       ...(user.restaurantId ? { restaurantId: user.restaurantId } : {}),
     };
     const { accessToken, refreshToken, expiresIn, expiresAt } =
-      await this.signTokens(payload);
+      await this.issueSession(payload, meta);
 
     return {
       accessToken,
@@ -350,7 +444,10 @@ export class AuthService {
     });
   }
 
-  async loginWithPin(dto: PinLoginDto): Promise<AuthResponseDto> {
+  async loginWithPin(
+    dto: PinLoginDto,
+    meta: RequestMeta = EMPTY_REQUEST_META,
+  ): Promise<AuthResponseDto> {
     const staffUser = await this.prisma.staffUser.findUnique({
       where: {
         id: dto.staffUserId,
@@ -424,7 +521,9 @@ export class AuthService {
     };
 
     const { accessToken, refreshToken, expiresIn, expiresAt } =
-      await this.signTokens(payload);
+      await this.issueSession(payload, meta);
+
+    this.purgeExpiredSessions();
 
     return {
       accessToken,
@@ -556,30 +655,112 @@ export class AuthService {
     );
   }
 
-  private accountDisabledError(): ForbiddenException {
-    return new ForbiddenException({
-      message: 'La cuenta está desactivada.',
-      code: 'ACCOUNT_DISABLED',
+  private accountDisabledError(): UnauthorizedException {
+    return new UnauthorizedException({
+      statusCode: 401,
+      code: ACCOUNT_DISABLED_CODE,
+      error: 'Unauthorized',
+      message: ACCOUNT_DISABLED_MESSAGE,
     });
   }
 
-  private async signTokens(payload: JwtPayload): Promise<SignedTokens> {
+  private refreshTokenSecret(): string {
+    return (
+      this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET') ??
+      DEFAULT_REFRESH_TOKEN_SECRET
+    );
+  }
+
+  private describeError(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  private purgeExpiredSessions(): void {
+    void (async () => {
+      try {
+        await this.sessions.purgeExpired();
+      } catch (error) {
+        this.logger.error(
+          `No se pudieron purgar las sesiones vencidas: ${this.describeError(error)}`,
+        );
+      }
+    })();
+  }
+
+  private async issueSession(
+    payload: JwtPayload,
+    meta: RequestMeta,
+  ): Promise<SignedTokens> {
+    if (!(await this.sessions.isAvailable())) {
+      return this.signTokens(payload);
+    }
+
+    const familyId = randomUUID();
+    const signed = await this.signTokens(payload, { familyId });
+
+    await this.sessions.register({
+      familyId,
+      jti: signed.refreshJti ?? '',
+      expiresAt: signed.refreshExpiresAt ?? new Date(),
+      authUserId: payload.sub,
+      profileType: payload.profileType,
+      profileId: payload.profileId,
+      restaurantId: payload.restaurantId ?? null,
+      userAgent: meta.userAgent?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
+    });
+
+    return signed;
+  }
+
+  private async rotateSession(
+    decoded: RefreshTokenPayload,
+    payload: JwtPayload,
+    meta: RequestMeta,
+  ): Promise<SignedTokens> {
+    if (!(await this.sessions.isAvailable())) {
+      return this.signTokens(payload);
+    }
+
+    if (!decoded.sid || !decoded.jti) {
+      return this.issueSession(payload, meta);
+    }
+
+    const signed = await this.signTokens(payload, {
+      familyId: decoded.sid,
+    });
+    const rotated = await this.sessions.rotate({
+      presentedJti: decoded.jti,
+      newJti: signed.refreshJti ?? '',
+      newExpiresAt: signed.refreshExpiresAt ?? new Date(),
+    });
+
+    if (!rotated) {
+      await this.sessions.rejectRotation(decoded.jti, meta);
+    }
+
+    return signed;
+  }
+
+  private async signTokens(
+    payload: JwtPayload,
+    session?: { familyId: string },
+  ): Promise<SignedTokens> {
     const expiresIn =
       this.configService.get<string>('JWT_ACCESS_TOKEN_EXPIRES_IN') ?? '8h';
-    const refreshTokenSecret =
-      this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET') ??
-      DEFAULT_REFRESH_TOKEN_SECRET;
     const refreshTokenExpiresIn = (this.configService.get<string>(
       'JWT_REFRESH_TOKEN_EXPIRES_IN',
     ) ?? DEFAULT_REFRESH_TOKEN_EXPIRES_IN) as StringValue;
+    const claims = session ? { ...payload, sid: session.familyId } : payload;
+    const refreshJti = session ? randomUUID() : undefined;
 
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync(payload),
+      this.jwtService.signAsync(claims),
       this.jwtService.signAsync(
-        { ...payload, type: 'refresh' },
+        { ...claims, type: 'refresh' },
         {
-          secret: refreshTokenSecret,
+          secret: this.refreshTokenSecret(),
           expiresIn: refreshTokenExpiresIn,
+          ...(refreshJti ? { jwtid: refreshJti } : {}),
         },
       ),
     ]);
@@ -589,31 +770,33 @@ export class AuthService {
       refreshToken,
       expiresIn,
       expiresAt: this.resolveAccessTokenExpiresAt(accessToken),
+      ...(refreshJti
+        ? {
+            refreshJti,
+            refreshExpiresAt: this.resolveRefreshTokenExpiresAt(refreshToken),
+          }
+        : {}),
     };
   }
 
   private async verifyRefreshToken(
     refreshToken: string,
   ): Promise<RefreshTokenPayload> {
-    const refreshTokenSecret =
-      this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET') ??
-      DEFAULT_REFRESH_TOKEN_SECRET;
-
     let payload: RefreshTokenPayload;
 
     try {
       payload = await this.jwtService.verifyAsync<RefreshTokenPayload>(
         refreshToken,
         {
-          secret: refreshTokenSecret,
+          secret: this.refreshTokenSecret(),
         },
       );
     } catch {
-      throw new UnauthorizedException('Refresh token invalido o expirado.');
+      throw refreshTokenInvalidError();
     }
 
     if (payload.type !== 'refresh') {
-      throw new UnauthorizedException('Refresh token invalido o expirado.');
+      throw refreshTokenInvalidError();
     }
 
     return payload;
@@ -661,6 +844,22 @@ export class AuthService {
     }
 
     return new Date(decodedToken.exp * 1000).toISOString();
+  }
+
+  private resolveRefreshTokenExpiresAt(refreshToken: string): Date {
+    const decodedToken = this.jwtService.decode(refreshToken);
+
+    if (
+      !decodedToken ||
+      typeof decodedToken === 'string' ||
+      typeof decodedToken.exp !== 'number'
+    ) {
+      throw new UnauthorizedException(
+        'No se pudo calcular la expiracion del token.',
+      );
+    }
+
+    return new Date(decodedToken.exp * 1000);
   }
 
   private async resolveProfileFromAuthUserId(
@@ -737,6 +936,18 @@ export class AuthService {
       throw this.restaurantInactiveError(asSession);
     }
 
+    const disabled: DisabledProfiles = {
+      platformAdmin: records.platformAdmins.some(
+        (platformAdmin) =>
+          platformAdmin.status === PlatformAdminStatus.DISABLED,
+      ),
+      staffInScope: records.staffUsers.some(
+        (staffUser) =>
+          staffUser.status === StaffUserStatus.DISABLED &&
+          (!restaurantId || staffUser.restaurantId === restaurantId),
+      ),
+    };
+
     return this.resolveProfile(
       authUserId,
       email,
@@ -744,6 +955,7 @@ export class AuthService {
       usableStaffUsers,
       loginDto,
       restaurantId,
+      disabled,
     );
   }
 
@@ -778,7 +990,8 @@ export class AuthService {
     activePlatformAdmins: PlatformAdminRecord[],
     activeStaffUsers: StaffUserRecord[],
     loginDto: LoginDto,
-    restaurantId?: string,
+    restaurantId: string | undefined,
+    disabled: DisabledProfiles,
   ): AuthenticatedProfileDto {
     if (!loginDto.profileType && activePlatformAdmins.length > 0) {
       if (activeStaffUsers.length === 0) {
@@ -798,9 +1011,11 @@ export class AuthService {
       const platformAdmin = activePlatformAdmins[0];
 
       if (!platformAdmin) {
-        throw new ForbiddenException(
-          'La identidad no tiene un perfil platform admin activo.',
-        );
+        throw disabled.platformAdmin
+          ? this.accountDisabledError()
+          : new ForbiddenException(
+              'La identidad no tiene un perfil platform admin activo.',
+            );
       }
 
       return this.mapPlatformAdmin(authUserId, email, platformAdmin);
@@ -809,6 +1024,7 @@ export class AuthService {
     const selectedStaffUser = this.resolveStaffProfile(
       activeStaffUsers,
       restaurantId,
+      disabled.staffInScope,
     );
 
     if (!selectedStaffUser) {
@@ -818,9 +1034,11 @@ export class AuthService {
         );
       }
 
-      throw new ForbiddenException(
-        'La identidad no tiene un perfil staff activo.',
-      );
+      throw disabled.staffInScope
+        ? this.accountDisabledError()
+        : new ForbiddenException(
+            'La identidad no tiene un perfil staff activo.',
+          );
     }
 
     return this.mapStaffUser(authUserId, email, selectedStaffUser);
@@ -891,7 +1109,8 @@ export class AuthService {
 
   private resolveStaffProfile(
     staffUsers: StaffUserRecord[],
-    restaurantId?: string,
+    restaurantId: string | undefined,
+    disabledInScope: boolean,
   ) {
     if (staffUsers.length === 0) {
       return null;
@@ -903,9 +1122,11 @@ export class AuthService {
       );
 
       if (!matched) {
-        throw new ForbiddenException(
-          'La identidad no tiene acceso activo a ese restaurante.',
-        );
+        throw disabledInScope
+          ? this.accountDisabledError()
+          : new ForbiddenException(
+              'La identidad no tiene acceso activo a ese restaurante.',
+            );
       }
 
       return matched;

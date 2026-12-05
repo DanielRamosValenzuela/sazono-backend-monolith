@@ -97,6 +97,7 @@ function build() {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   const service = new ApprovalPinService(prisma, authService, auditService);
 
