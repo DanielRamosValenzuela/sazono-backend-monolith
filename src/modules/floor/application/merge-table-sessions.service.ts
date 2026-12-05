@@ -156,9 +156,6 @@ export class MergeTableSessionsService {
     const targetBillId = target.bill.id;
     const sourceBillNumber = source.bill.number;
     const targetBillNumber = target.bill.number;
-    const closeReason = `Cuenta unida a la mesa ${target.table.code}${
-      targetBillNumber === null ? '' : ` (cuenta #${targetBillNumber})`
-    }`;
 
     const result = await mapBillLockConflict(
       this.prisma.$transaction(
@@ -173,18 +170,26 @@ export class MergeTableSessionsService {
           const targetBill = contexts[targetBillId];
           const current = await tx.tableSession.findMany({
             where: { id: { in: [sourceSessionId, targetSessionId] } },
-            select: { id: true, status: true },
+            select: {
+              id: true,
+              status: true,
+              tableId: true,
+              table: { select: { code: true } },
+            },
           });
-          const isActive = (id: string) => {
-            const row = current.find((session) => session.id === id);
+          const sourceRow = current.find(
+            (session) => session.id === sourceSessionId,
+          );
+          const targetRow = current.find(
+            (session) => session.id === targetSessionId,
+          );
+          const isActive = (
+            row: (typeof current)[number] | undefined,
+          ): row is (typeof current)[number] =>
+            row !== undefined &&
+            ACTIVE_TABLE_SESSION_STATUSES.includes(row.status);
 
-            return (
-              row !== undefined &&
-              ACTIVE_TABLE_SESSION_STATUSES.includes(row.status)
-            );
-          };
-
-          if (!isActive(sourceSessionId)) {
+          if (!isActive(sourceRow)) {
             const previous = await tx.auditLog.findFirst({
               where: {
                 entityType: 'TableSession',
@@ -218,12 +223,24 @@ export class MergeTableSessionsService {
             };
           }
 
-          if (!isActive(targetSessionId)) {
+          if (!isActive(targetRow)) {
             throw conflict(
               'La mesa destino ya fue cerrada.',
               'MERGE_TARGET_NOT_ACTIVE',
             );
           }
+
+          const sourceTable = {
+            id: sourceRow.tableId,
+            code: sourceRow.table.code,
+          };
+          const targetTable = {
+            id: targetRow.tableId,
+            code: targetRow.table.code,
+          };
+          const closeReason = `Cuenta unida a la mesa ${targetTable.code}${
+            targetBillNumber === null ? '' : ` (cuenta #${targetBillNumber})`
+          }`;
 
           if (!TARGET_PAYABLE_STATUSES.includes(targetBill.status)) {
             throw conflict(
@@ -315,14 +332,14 @@ export class MergeTableSessionsService {
             data: { guestCount },
           });
           await tx.table.update({
-            where: { id: source.tableId },
+            where: { id: sourceTable.id },
             data: { status: TableStatus.AVAILABLE },
           });
 
           await retargetStationTicketPrints(tx, {
             orderIds,
-            fromLabel: formatPlaceLabel(false, null, source.table.code),
-            toLabel: formatPlaceLabel(false, null, target.table.code),
+            fromLabel: formatPlaceLabel(false, null, sourceTable.code),
+            toLabel: formatPlaceLabel(false, null, targetTable.code),
             actorStaffUserId: context.staffUserId,
           });
 
@@ -340,16 +357,16 @@ export class MergeTableSessionsService {
             action: 'TABLE_SESSIONS_MERGED',
             entityId: sourceSessionId,
             before: {
-              tableId: source.tableId,
-              tableCode: source.table.code,
+              tableId: sourceTable.id,
+              tableCode: sourceTable.code,
               billId: sourceBillId,
               billNumber: sourceBillNumber,
               subtotal: mergedAmount,
             },
             after: {
               targetTableSessionId: targetSessionId,
-              targetTableId: target.tableId,
-              targetTableCode: target.table.code,
+              targetTableId: targetTable.id,
+              targetTableCode: targetTable.code,
               targetBillId,
               mergedOrderIds: mergedOrders.map((order) => order.id),
               mergedItemCount: merged.mergedItemCount,
@@ -363,7 +380,7 @@ export class MergeTableSessionsService {
             entityId: targetSessionId,
             after: {
               sourceTableSessionId: sourceSessionId,
-              sourceTableCode: source.table.code,
+              sourceTableCode: sourceTable.code,
               mergedAmount,
               newTotal: merged.newTotal.toString(),
               newRemaining: merged.newRemaining.toString(),
@@ -373,9 +390,9 @@ export class MergeTableSessionsService {
           return {
             merged: true,
             sourceTableSessionId: sourceSessionId,
-            sourceTableId: source.tableId,
+            sourceTableId: sourceTable.id,
             targetTableSessionId: targetSessionId,
-            targetTableId: target.tableId,
+            targetTableId: targetTable.id,
             targetBillId,
             mergedOrderCount: merged.mergedOrderCount,
             mergedItemCount: merged.mergedItemCount,
@@ -392,7 +409,7 @@ export class MergeTableSessionsService {
     );
 
     if (result.merged) {
-      await this.discardAssistance(source.tableId, sourceSessionId);
+      await this.discardAssistance(result.sourceTableId, sourceSessionId);
     }
 
     return result;

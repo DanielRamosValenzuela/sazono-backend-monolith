@@ -118,11 +118,13 @@ export class MoveTableSessionService {
       throw tableOccupiedError();
     }
 
-    const fromTableId = session.tableId;
-    const fromLabel = formatPlaceLabel(false, null, session.table.code);
     const toLabel = formatPlaceLabel(false, null, target.code);
 
-    let outcome: { session: TableSession; moved: boolean };
+    let outcome: {
+      session: TableSession;
+      moved: boolean;
+      fromTableId: string;
+    };
 
     try {
       outcome = await mapBillLockConflict(
@@ -133,6 +135,7 @@ export class MoveTableSessionService {
 
           const current = await tx.tableSession.findUniqueOrThrow({
             where: { id: session.id },
+            include: { table: { select: { code: true } } },
           });
 
           if (!ACTIVE_TABLE_SESSION_STATUSES.includes(current.status)) {
@@ -140,7 +143,11 @@ export class MoveTableSessionService {
           }
 
           if (current.tableId === target.id) {
-            return { session: current, moved: false };
+            return {
+              session: current,
+              moved: false,
+              fromTableId: current.tableId,
+            };
           }
 
           if (dto.expectedTableId && dto.expectedTableId !== current.tableId) {
@@ -176,7 +183,7 @@ export class MoveTableSessionService {
 
           await retargetStationTicketPrints(tx, {
             orderIds,
-            fromLabel,
+            fromLabel: formatPlaceLabel(false, null, current.table.code),
             toLabel,
             actorStaffUserId: context.staffUserId,
           });
@@ -191,13 +198,17 @@ export class MoveTableSessionService {
             entityId: session.id,
             before: {
               tableId: current.tableId,
-              tableCode: session.table.code,
+              tableCode: current.table.code,
               billId: session.bill?.id ?? null,
             },
             after: { tableId: target.id, tableCode: target.code },
           });
 
-          return { session: updated, moved: true };
+          return {
+            session: updated,
+            moved: true,
+            fromTableId: current.tableId,
+          };
         }),
       );
     } catch (error) {
@@ -212,12 +223,12 @@ export class MoveTableSessionService {
     }
 
     if (outcome.moved) {
-      await this.relocateAssistance(fromTableId, target.id, session.id);
+      await this.relocateAssistance(outcome.fromTableId, target.id, session.id);
     }
 
     return toResponse(
       outcome.session,
-      outcome.moved ? fromTableId : outcome.session.tableId,
+      outcome.moved ? outcome.fromTableId : outcome.session.tableId,
       outcome.moved,
     );
   }

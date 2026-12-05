@@ -60,6 +60,18 @@ const billContext = (
   ...overrides,
 });
 
+const liveRow = (
+  prefix: 'source' | 'target',
+  status: TableSessionStatus = TableSessionStatus.OPEN,
+  overrides: Record<string, unknown> = {},
+) => ({
+  id: `session-${prefix}`,
+  status,
+  tableId: `table-${prefix}`,
+  table: { code: prefix === 'source' ? 'A1' : 'B2' },
+  ...overrides,
+});
+
 const sessionRow = (
   prefix: 'source' | 'target',
   overrides: Record<string, unknown> = {},
@@ -162,8 +174,8 @@ describe('MergeTableSessionsService', () => {
       roles: ['CASHIER'],
     });
     tx.tableSession.findMany.mockResolvedValue([
-      { id: 'session-source', status: TableSessionStatus.OPEN },
-      { id: 'session-target', status: TableSessionStatus.OPEN },
+      liveRow('source'),
+      liveRow('target'),
     ]);
     tx.tableSession.update.mockResolvedValue({});
     tx.table.update.mockResolvedValue({});
@@ -366,6 +378,48 @@ describe('MergeTableSessionsService', () => {
       },
     );
 
+    it('frees the table the source session sits in after the locks, not the one read before them', async () => {
+      tx.tableSession.findMany.mockResolvedValue([
+        liveRow('source', TableSessionStatus.OPEN, {
+          tableId: 'table-moved-source',
+          table: { code: 'C3' },
+        }),
+        liveRow('target', TableSessionStatus.OPEN, {
+          tableId: 'table-moved-target',
+          table: { code: 'D4' },
+        }),
+      ]);
+
+      const result = await merge();
+
+      expect(tx.table.update).toHaveBeenCalledTimes(1);
+      expect(tx.table.update).toHaveBeenCalledWith({
+        where: { id: 'table-moved-source' },
+        data: { status: TableStatus.AVAILABLE },
+      });
+      expect(result).toMatchObject({
+        sourceTableId: 'table-moved-source',
+        targetTableId: 'table-moved-target',
+      });
+      expect(mergeBillMock).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          closeReason: 'Cuenta unida a la mesa D4 (cuenta #12)',
+        }),
+      );
+      expect(retargetMock).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          fromLabel: 'MESA C3',
+          toLabel: 'MESA D4',
+        }),
+      );
+      expect(discard).toHaveBeenCalledWith(
+        'table-moved-source',
+        'session-source',
+      );
+    });
+
     it('touches the source table only after the bills are locked and merged', async () => {
       await merge();
 
@@ -455,8 +509,8 @@ describe('MergeTableSessionsService', () => {
   describe('session state and replay', () => {
     const closeSource = () =>
       tx.tableSession.findMany.mockResolvedValue([
-        { id: 'session-source', status: TableSessionStatus.CLOSED },
-        { id: 'session-target', status: TableSessionStatus.OPEN },
+        liveRow('source', TableSessionStatus.CLOSED),
+        liveRow('target'),
       ]);
 
     it('rejects a closed source that was not merged into this target', async () => {
@@ -543,8 +597,8 @@ describe('MergeTableSessionsService', () => {
 
     it('rejects a closed target', async () => {
       tx.tableSession.findMany.mockResolvedValue([
-        { id: 'session-source', status: TableSessionStatus.OPEN },
-        { id: 'session-target', status: TableSessionStatus.CLOSED },
+        liveRow('source'),
+        liveRow('target', TableSessionStatus.CLOSED),
       ]);
 
       const error = await failure(merge());

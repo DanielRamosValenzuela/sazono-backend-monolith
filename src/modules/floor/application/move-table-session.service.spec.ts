@@ -197,6 +197,41 @@ describe('MoveTableSessionService', () => {
     });
   });
 
+  it('uses the table the session sits in after the lock for the freed table, labels, audit and notice', async () => {
+    tx.tableSession.findUniqueOrThrow.mockResolvedValue(
+      sessionRow({ tableId: OTHER_TABLE, table: { code: 'C3' } }),
+    );
+
+    const result = await service.execute(authUser, 'session-1', {
+      targetTableId: TARGET_TABLE,
+    });
+
+    expect(result).toMatchObject({ moved: true, previousTableId: OTHER_TABLE });
+    expect(tx.table.update).toHaveBeenCalledWith({
+      where: { id: OTHER_TABLE },
+      data: { status: TableStatus.AVAILABLE },
+    });
+    expect(tx.table.update).not.toHaveBeenCalledWith({
+      where: { id: SOURCE_TABLE },
+      data: { status: TableStatus.AVAILABLE },
+    });
+    expect(retargetMock).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ fromLabel: 'MESA C3', toLabel: 'MESA B2' }),
+    );
+    expect(auditRecord).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        before: { tableId: OTHER_TABLE, tableCode: 'C3', billId: 'bill-1' },
+      }),
+    );
+    expect(relocate).toHaveBeenCalledWith(
+      OTHER_TABLE,
+      TARGET_TABLE,
+      'session-1',
+    );
+  });
+
   it('retargets the prints of the orders already in the kitchen with the new labels', async () => {
     await move();
 

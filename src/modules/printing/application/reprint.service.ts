@@ -14,6 +14,7 @@ import {
 } from '../domain/receipt-builder';
 import { isReceiptDocument } from '../domain/receipt-document';
 import { jobIdempotencyKey } from './enqueue-station-ticket-print';
+import { MOVE_NOTICE_KEY } from './retarget-station-ticket-print';
 
 export type ReprintActor = {
   restaurantId: string;
@@ -23,7 +24,6 @@ export type ReprintActor = {
 };
 
 const REPRINT_KEY = /:R(\d+)$/;
-const MOVE_NOTICE_KEY = /:MV\d+$/;
 
 @Injectable()
 export class ReprintService {
