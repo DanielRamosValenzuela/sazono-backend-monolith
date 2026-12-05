@@ -18,6 +18,7 @@ import { GetSalesByTimeService } from './application/get-sales-by-time.service';
 import { GetSummaryKpisService } from './application/get-summary-kpis.service';
 import { GetTipsReportService } from './application/get-tips-report.service';
 import { ReportScopeService } from './application/report-scope.service';
+import { SavedViewsService } from './application/saved-views.service';
 import { DailyZPrismaRepository } from './infrastructure/daily-z.prisma.repository';
 import { ReportsInsightsPrismaRepository } from './infrastructure/reports-insights.prisma.repository';
 import { ReportsPrismaRepository } from './infrastructure/reports.prisma.repository';
@@ -27,6 +28,7 @@ import { ReportsWasteController } from './presentation/http/reports-waste.contro
 import { GetWasteReportService } from './application/get-waste-report.service';
 import { ReportsInsightsController } from './presentation/http/reports-insights.controller';
 import { ReportsController } from './presentation/http/reports.controller';
+import { ReportsSavedViewsController } from './presentation/http/reports-saved-views.controller';
 
 @Module({
   imports: [AuthModule],
@@ -36,6 +38,7 @@ import { ReportsController } from './presentation/http/reports.controller';
     ReportsCashController,
     ReportsDiscountsController,
     ReportsWasteController,
+    ReportsSavedViewsController,
   ],
   providers: [
     GetSalesByOrderService,
@@ -57,6 +60,7 @@ import { ReportsController } from './presentation/http/reports.controller';
     DailyZPrismaRepository,
     ReportsInsightsPrismaRepository,
     ReportScopeService,
+    SavedViewsService,
     ReportsPrismaRepository,
     JwtAuthGuard,
     ProfileTypeGuard,

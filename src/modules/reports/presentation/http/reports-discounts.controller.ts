@@ -4,6 +4,7 @@ import {
   Param,
   ParseUUIDPipe,
   Query,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -19,6 +20,7 @@ import {
   type DiscountsReportResponse,
 } from '../../application/get-discounts-report.service';
 import { DiscountsReportQueryDto } from './dto/reports-discounts.dto';
+import { toCsvFile } from './to-csv-file';
 
 @ApiTags('reports')
 @ApiBearerAuth()
@@ -33,13 +35,19 @@ export class ReportsDiscountsController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Descuentos del rango (por fecha de aplicacion) con totales por motivo, cajero y aprobador. ADMIN y SUPERVISOR ven todo; CASHIER solo los suyos de hoy.',
+      'Descuentos del rango (por fecha de aplicacion) con totales por motivo, cajero y aprobador. ADMIN y SUPERVISOR ven todo; CASHIER solo los suyos de hoy. format=csv descarga el reporte (hasta 10.000 filas, locale es|en).',
   })
   getDiscounts(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
     @Query() query: DiscountsReportQueryDto,
-  ): Promise<DiscountsReportResponse> {
+  ): Promise<DiscountsReportResponse | StreamableFile> {
+    if (query.format === 'csv') {
+      return this.discountsReportService
+        .executeCsv(authUser, branchId, query)
+        .then(toCsvFile);
+    }
+
     return this.discountsReportService.execute(authUser, branchId, query);
   }
 }

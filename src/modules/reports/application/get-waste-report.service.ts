@@ -2,13 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { money } from './insights-shared';
+import { WASTE_CSV_TEXT, normalizeCsvLocale } from './discounts-waste-csv-text';
+import type { CsvDownload } from './get-sales-by-order.service';
+import { money, rowsCsv } from './insights-shared';
+import type { CsvCell } from './report-csv';
 import {
   ReportScopeService,
   type ReportScopeQuery,
 } from './report-scope.service';
 
 export type WasteReportQuery = Pick<ReportScopeQuery, 'from' | 'to'>;
+export type WasteCsvQuery = WasteReportQuery & { locale?: string };
 
 type WasteRecord = {
   item_name: string;
@@ -48,8 +52,47 @@ export class GetWasteReportService {
     branchId: string,
     query: WasteReportQuery,
   ): Promise<WasteReportResponse> {
+    return this.load(authUser, branchId, query, false);
+  }
+
+  async executeCsv(
+    authUser: JwtPayload,
+    branchId: string,
+    query: WasteCsvQuery,
+  ): Promise<CsvDownload> {
+    const report = await this.load(authUser, branchId, query, true);
+    const text = WASTE_CSV_TEXT[normalizeCsvLocale(query.locale)];
+    const lines: CsvCell[][] = report.rows.map((row) => [
+      row.itemName,
+      row.station === '-' ? null : row.station,
+      row.quantity,
+      Number(row.amount),
+      row.refunds,
+    ]);
+
+    lines.push([
+      text.total,
+      null,
+      report.totals.quantity,
+      Number(report.totals.amount),
+      null,
+    ]);
+
+    return rowsCsv(
+      `merma_${branchId}_${report.from}_${report.to}.csv`,
+      text.headers,
+      lines,
+    );
+  }
+
+  private async load(
+    authUser: JwtPayload,
+    branchId: string,
+    query: WasteReportQuery,
+    forCsv: boolean,
+  ): Promise<WasteReportResponse> {
     const scope = await this.scopeService.resolve(authUser, branchId, query, {
-      forCsv: false,
+      forCsv,
       fullAccessOnly: true,
     });
     const records = await this.prisma.$queryRaw<WasteRecord[]>(Prisma.sql`

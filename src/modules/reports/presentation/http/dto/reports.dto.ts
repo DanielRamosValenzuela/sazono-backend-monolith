@@ -17,6 +17,11 @@ import {
   type HierarchyGroupBy,
 } from '../../../application/hierarchy-tree';
 import {
+  METHOD_LIST_PATTERN,
+  TIME_PATTERN,
+  WEEKDAY_LIST_PATTERN,
+} from '../../../application/report-filter-patterns';
+import {
   BILL_PAYMENT_STATUSES,
   MAX_FILTER_AMOUNT,
   MAX_PAGE_LIMIT,
@@ -33,9 +38,6 @@ import {
 } from '../../../application/report-types';
 
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const METHOD_LIST_PATTERN = /^[A-Z_]+(,[A-Z_]+)*$/;
-const WEEKDAY_LIST_PATTERN = /^[1-7](,[1-7]){0,6}$/;
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const trim = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
 

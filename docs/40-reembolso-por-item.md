@@ -15,7 +15,7 @@ Prefijo `/v1/branches/:branchId/bills/:billId/refunds`. Roles ADMIN y CASHIER (`
 | `GET items` | Lineas OPEN con `quantity`, `refundedQuantity`, `availableQuantity`, `unitRefundAmount`, `netAmount`, `refundedAmount`. |
 | `POST items/preview` | `{ paymentId, items: [{ billItemId, quantity }], refundTip? }` -> lineas con monto, `consumptionAmount`, `tipAmount`, `total` y estado reembolsable del pago. No persiste. |
 | `POST items` | `{ paymentId, items: [{ billItemId, quantity, kitchenWaste? }], reasonCode, reasonText, refundTip?, registerAsManual?, approverStaffUserId?, approverPin? }` + header `Idempotency-Key`. Misma respuesta que `POST /payments/:paymentId/refunds`; `refund.items` trae el detalle. |
-| `GET /v1/reports/branches/:branchId/waste?from&to` | Merma (items con `kitchenWaste`) por producto y estacion. ADMIN y SUPERVISOR. |
+| `GET /v1/reports/branches/:branchId/waste?from&to&format=csv&locale=es|en` | Merma (items con `kitchenWaste`) por producto y estacion. ADMIN y SUPERVISOR. `format=csv` descarga el reporte (`Producto;Estación;Cantidad;Monto;Reembolsos` y una fila `TOTAL`). |
 
 `GET /payments/:paymentId/refunds` y toda respuesta con `refund` incluyen ahora `items: [{ billItemId, name, quantity, amount, kitchenWaste }]` (vacio en reembolsos por monto).
 
