@@ -51,7 +51,28 @@ curl --request POST "http://localhost:3000/api/v1/auth/refresh" \
   }'
 ```
 
-Sin `Authorization` header: el propio `refreshToken` es la credencial. La respuesta tiene el mismo shape que `POST /auth/login` (ver arriba), con `accessToken` y `refreshToken` nuevos — cada refresh rota ambos tokens.
+Sin `Authorization` header: el propio `refreshToken` es la credencial. La respuesta tiene el mismo shape que `POST /auth/login` (ver arriba), con `accessToken` y `refreshToken` nuevos — cada refresh rota ambos tokens y el token recibido deja de servir pasados 120 s desde su primer uso (dentro de ese plazo un reintento se acepta). Errores 401 con `code`: `REFRESH_TOKEN_INVALID`, `SESSION_REVOKED`, `REFRESH_TOKEN_REUSED`, `ACCOUNT_DISABLED`.
+
+## Auth logout
+
+```bash
+curl --request POST "http://localhost:3000/api/v1/auth/logout" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "refreshToken": "jwt-refresh-token"
+  }'
+```
+
+Público: la posesión del refresh token es la credencial, así que funciona aunque el access token ya haya vencido. Responde `204` sin cuerpo siempre que el cuerpo sea válido, sin revelar si el token servía. Revoca la sesión (la familia) y el access token de esa sesión deja de servir de inmediato (401 `SESSION_REVOKED`).
+
+## Auth logout-all
+
+```bash
+curl --request POST "http://localhost:3000/api/v1/auth/logout-all" \
+  --header "Authorization: Bearer <TOKEN>"
+```
+
+Cierra todas las sesiones de la identidad en todos sus dispositivos. Responde `204`; límite de 5 por minuto.
 
 ## Auth me
 
