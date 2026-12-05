@@ -95,12 +95,6 @@ describe('buildSalesByOrderRow', () => {
     expect(byMethod).toEqual({
       CASH: '10000',
       CREDIT_CARD: '5000',
-      DEBIT_CARD: '0',
-      TRANSFER: '0',
-      MERCADO_PAGO: '0',
-      VOUCHER: '0',
-      MACH: '0',
-      OTHER: '0',
       SIN_CLASIFICAR: '3000',
     });
     expect(row.total).toBe('18000');
@@ -111,14 +105,36 @@ describe('buildSalesByOrderRow', () => {
     expect(row.methods.map((entry) => entry.method)).toEqual([
       'CASH',
       'CREDIT_CARD',
-      'DEBIT_CARD',
-      'TRANSFER',
-      'MERCADO_PAGO',
-      'VOUCHER',
-      'MACH',
-      'OTHER',
       'SIN_CLASIFICAR',
     ]);
+  });
+
+  it('carries no entry for methods without an amount and drops a method that was fully refunded', () => {
+    const row = buildSalesByOrderRow(bill(BILL_A, '2026-07-15T15:00:00.000Z'), [
+      payment('p1', BILL_A, 4000, 0, 'CASH'),
+      payment('p2', BILL_A, 2000, 0, 'DEBIT_CARD', { refunded: 2000 }),
+    ]);
+
+    expect(row.methods).toEqual([{ method: 'CASH', amount: '4000' }]);
+    expect(row.refunded).toBe('2000');
+    expect(row.paymentStatus).toBe('Mixto');
+  });
+
+  it('keeps every method in the totals even when the amount is zero', () => {
+    const totals = buildSalesByOrderTotals(1, [
+      {
+        method: 'CASH',
+        payments: 1,
+        consumption: 4000,
+        tip: 0,
+        bills: 1,
+      },
+    ] satisfies MethodTotalRecord[]);
+
+    expect(totals.methods).toHaveLength(9);
+    expect(totals.methods.filter((entry) => entry.amount === '0')).toHaveLength(
+      8,
+    );
   });
 
   it('sum of the method columns always equals the row total', () => {
@@ -690,6 +706,17 @@ describe('GetSalesByOrderService', () => {
     expect(lines[0].split(';')).toHaveLength(
       lines[lines.length - 1].split(';').length,
     );
+    expect(lines[1].split(';').slice(-9)).toEqual([
+      '10000',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+    ]);
   });
 
   it('adds a CSV line for fully discounted bills without payment so the rows add up to the TOTAL row', async () => {

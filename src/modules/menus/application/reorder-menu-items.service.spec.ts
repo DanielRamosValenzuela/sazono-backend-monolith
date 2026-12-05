@@ -106,4 +106,89 @@ describe('ReorderMenuItemsService', () => {
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('rejects a foreign id with the same list length and writes nothing', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      items: [{ id: 'item-a' }, { id: 'item-b' }],
+    });
+
+    const error = await service
+      .execute(authUser, 'category-1', {
+        orderedItemIds: ['item-a', 'item-from-another-category'],
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toMatchObject({
+      code: 'MENU_REORDER_MISMATCH',
+    });
+    expect(executeRawMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a duplicated id and writes nothing', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      items: [{ id: 'item-a' }, { id: 'item-b' }],
+    });
+
+    await expect(
+      service.execute(authUser, 'category-1', {
+        orderedItemIds: ['item-a', 'item-a', 'item-b'],
+      }),
+    ).rejects.toMatchObject({ response: { code: 'MENU_REORDER_MISMATCH' } });
+    expect(executeRawMock).not.toHaveBeenCalled();
+  });
+
+  it('checks the branch access of the category before any write', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: { id: 'menu-1', branchId: 'branch-9', status: MenuStatus.DRAFT },
+      items: [{ id: 'item-a' }],
+    });
+    ensureAccessMock.mockRejectedValue(new Error('forbidden'));
+
+    await expect(
+      service.execute(authUser, 'category-1', { orderedItemIds: ['item-a'] }),
+    ).rejects.toThrow('forbidden');
+    expect(ensureAccessMock).toHaveBeenCalledWith(
+      authUser,
+      'branch-9',
+      expect.anything(),
+    );
+    expect(executeRawMock).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 with a stable code when the statement updated fewer rows than requested', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: { id: 'menu-1', branchId: 'branch-1', status: MenuStatus.DRAFT },
+      items: [{ id: 'item-a' }, { id: 'item-b' }],
+    });
+    executeRawMock.mockResolvedValue(1);
+
+    await expect(
+      service.execute(authUser, 'category-1', {
+        orderedItemIds: ['item-b', 'item-a'],
+      }),
+    ).rejects.toMatchObject({ response: { code: 'MENU_REORDER_STALE' } });
+  });
+
+  it('flags a published menu with MENU_NOT_DRAFT', async () => {
+    categoryFindUniqueMock.mockResolvedValue({
+      id: 'category-1',
+      menu: {
+        id: 'menu-1',
+        branchId: 'branch-1',
+        status: MenuStatus.PUBLISHED,
+      },
+      items: [{ id: 'item-a' }],
+    });
+
+    await expect(
+      service.execute(authUser, 'category-1', { orderedItemIds: ['item-a'] }),
+    ).rejects.toMatchObject({ response: { code: 'MENU_NOT_DRAFT' } });
+  });
 });

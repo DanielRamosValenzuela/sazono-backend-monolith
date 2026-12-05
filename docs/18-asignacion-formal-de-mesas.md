@@ -20,7 +20,9 @@ Migración `20260721170000_add_table_assignment` escrita a mano, no generada con
 `POST /api/v1/floor/table-sessions/:tableSessionId/assign` (`AssignTableSessionService`)
 
 - Body opcional `{ staffUserId? }`. Si se omite, el solicitante se autoasigna la mesa.
-- `WAITER`/`CASHIER`: solo pueden autoasignarse. Si envían un `staffUserId` distinto al propio, `403 ForbiddenException`.
+- `WAITER`/`CASHIER`: solo pueden autoasignarse. Si envían un `staffUserId` distinto al propio, `403` con `code: TABLE_ASSIGN_SELF_ONLY`.
+- `WAITER`/`CASHIER` no pueden quitarle la mesa a otro mesero: si la sesión ya tiene un responsable distinto de quien llama y ese responsable sigue activo con rol operativo en la sucursal, `403` con `code: TABLE_ASSIGNED_TO_OTHER_STAFF` y el campo `assignedStaffUserId`. Si el responsable ya no está activo (cuenta desactivada o sin rol en la sucursal) la mesa se puede tomar. `ADMIN` y `SUPERVISOR` reasignan sin esta restricción.
+- La escritura compara el responsable leído (`where: { id, assignedStaffUserId }`): si otra persona lo cambió en el intertanto responde `409` con `code: TABLE_ASSIGNMENT_CHANGED` y quien llama puede releer y reintentar. Cada cambio queda en la auditoría como `TABLE_SESSION_REASSIGNED`.
 - `ADMIN`/`SUPERVISOR`: pueden asignar a cualquier staff con rol operativo activo en esa sucursal (`ADMIN`, `SUPERVISOR`, `WAITER` o `CASHIER`).
 - `400 BadRequestException` si `BranchSettings.tableAssignmentEnabled` es `false` para la sucursal de la sesión — la función tiene que estar prendida para poder asignar o reasignar, no solo para leer.
 - `400 BadRequestException` si la sesión no está activa (`OPEN`/`PAYMENT_COMPLETED`).

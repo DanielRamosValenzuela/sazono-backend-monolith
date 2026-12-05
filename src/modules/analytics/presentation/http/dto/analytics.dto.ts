@@ -64,6 +64,20 @@ export class BranchSummaryResponseDto {
   @ApiProperty({ format: 'uuid' })
   branchId!: string;
 
+  @ApiProperty({
+    example: 'America/Santiago',
+    description:
+      'Zona horaria IANA del restaurante con la que se calculan los dias del resumen.',
+  })
+  timeZone!: string;
+
+  @ApiProperty({
+    example: 4,
+    description:
+      'Hora local (0 a 23) en que empieza el dia de negocio de la sucursal.',
+  })
+  businessDayStartHour!: number;
+
   @ApiProperty({ example: 12 })
   totalTables!: number;
 

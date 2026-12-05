@@ -135,8 +135,12 @@ describe('GetBranchSummaryService', () => {
   it('uses the same 7 day window including today for the series, orders by status and top items when no range is given', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-07-16T18:00:00.000Z'));
 
-    await service.execute(authUser, 'branch-1', {});
+    const summary = await service.execute(authUser, 'branch-1', {});
 
+    expect(summary).toMatchObject({
+      timeZone: 'America/Santiago',
+      businessDayStartHour: 0,
+    });
     expect(findPeriodBucketsMock).toHaveBeenCalledTimes(1);
     const [filter, grain] = findPeriodBucketsMock.mock.calls[0] as [
       { start: Date; end: Date; timeZone: string },

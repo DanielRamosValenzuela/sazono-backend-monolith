@@ -17,6 +17,7 @@ type BranchLookupResult = {
   status: BranchStatus;
   createdAt: Date;
   updatedAt: Date;
+  restaurant?: { timezone: string };
   settings: {
     branchId: string;
     qrOrderingEnabled: boolean;
@@ -67,6 +68,7 @@ describe('ListBranchesService', () => {
     status: BranchStatus.ACTIVE,
     createdAt: new Date(),
     updatedAt: new Date(),
+    restaurant: { timezone: 'America/Bogota' },
     settings: {
       branchId: 'branch-1',
       qrOrderingEnabled: true,
@@ -121,6 +123,10 @@ describe('ListBranchesService', () => {
         where: {
           restaurantId: 'restaurant-1',
         },
+        include: {
+          settings: true,
+          restaurant: { select: { timezone: true } },
+        },
       }),
     );
     expect(result).toEqual([
@@ -141,6 +147,7 @@ describe('ListBranchesService', () => {
           refundTipDefault: false,
           requireOpenCashSession: false,
           businessDayStartHour: 4,
+          timeZone: 'America/Bogota',
           discountApprovalPercent: null,
           discountApprovalAmount: null,
         },
@@ -162,6 +169,7 @@ describe('ListBranchesService', () => {
           refundTipDefault: false,
           requireOpenCashSession: false,
           businessDayStartHour: 4,
+          timeZone: 'America/Bogota',
           discountApprovalPercent: '10',
           discountApprovalAmount: null,
         },

@@ -105,7 +105,11 @@ Una sola consulta SQL que devuelve un JSON. Roles: ADMIN, SUPERVISOR y CASHIER (
 
 ## Día de negocio
 
-Todos los rangos `from`/`to` de los reportes, el Z diario, el resumen del dashboard, el "hoy" del cajero y el límite diario de reembolsos del cajero usan el día de negocio de la sucursal: va de `settings.businessDayStartHour` (por defecto 4) del día `from` hasta esa misma hora del día siguiente a `to`, en la zona horaria del restaurante. Con 4, una venta de las 01:30 del martes cuenta en el lunes. Los reportes devuelven `businessDayStartHour` para mostrar la ventana. Con `businessDayStartHour = 0` vuelven los días calendario. Los filtros `timeFrom`/`timeTo` siguen siendo hora de reloj, y las fechas de emisión de las boletas siguen siendo calendario.
+Todos los rangos `from`/`to` de los reportes, el Z diario, el resumen del dashboard, el "hoy" del cajero y el límite diario de reembolsos del cajero usan el día de negocio de la sucursal: va de `settings.businessDayStartHour` (por defecto 4) del día `from` hasta esa misma hora del día siguiente a `to`, en la zona horaria del restaurante. Con 4, una venta de las 01:30 del martes cuenta en el lunes. Los reportes devuelven `businessDayStartHour` para mostrar la ventana. La zona horaria (IANA, por ejemplo `America/Santiago`) y la hora de inicio se leen sin poder editarlas en `GET /branches` (`settings.timeZone`, `settings.businessDayStartHour`) y en `GET /analytics/branches/:branchId/summary` (`timeZone`, `businessDayStartHour`). La zona es del restaurante; la hora de inicio es de la sucursal. Con `businessDayStartHour = 0` vuelven los días calendario. Los filtros `timeFrom`/`timeTo` siguen siendo hora de reloj, y las fechas de emisión de las boletas siguen siendo calendario.
+
+## Medios de pago por fila
+
+Cada fila de `sales-by-order` trae `methods` solo con los medios que tuvieron monto en esa cuenta (`[{ method: 'CASH', amount: '8000' }]`); un medio sin pagos no aparece. `totals.methods` sigue trayendo los nueve medios en orden fijo, también los que suman cero. El CSV mantiene una columna por medio con 0 donde no hubo pago.
 
 ## Totales consistentes entre reportes
 

@@ -8,7 +8,12 @@ import type { PrismaService } from '../prisma/prisma.service';
 import { ApprovalPinService } from './approval-pin.service';
 
 type AuditRow = { actor: string; action: string; createdAt: Date };
-type Outcome = { code: string; retryAfterSeconds?: number };
+type Outcome = {
+  code: string;
+  retryAfterSeconds?: number;
+  attemptsRemaining?: number;
+  lockedUntil?: string;
+};
 
 function build() {
   const approver = {
@@ -62,9 +67,9 @@ function build() {
         return Promise.resolve({});
       }),
     },
-    $executeRaw: jest.fn((sql: { values: unknown[] }) => {
+    $queryRaw: jest.fn((sql: { values: unknown[] }) => {
       if (state.lockedUntil && state.lockedUntil > new Date()) {
-        return Promise.resolve(0);
+        return Promise.resolve([]);
       }
 
       const max = sql.values[0] as number;
@@ -74,7 +79,9 @@ function build() {
         state.lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
       }
 
-      return Promise.resolve(1);
+      return Promise.resolve([
+        { attempts: state.attempts, locked_until: state.lockedUntil },
+      ]);
     }),
   } as unknown as PrismaService;
 
@@ -251,5 +258,71 @@ describe('ApprovalPinService global approver lock', () => {
     expect(locked.code).toBe('DISCOUNT_PIN_LOCKED');
     expect(locked.retryAfterSeconds).toBeGreaterThanOrEqual(119);
     expect(locked.retryAfterSeconds).toBeLessThanOrEqual(121);
+  });
+
+  it('tells a requester how many wrong PINs are left in the window', async () => {
+    const ctx = build();
+    const remaining: (number | undefined)[] = [];
+
+    for (let i = 0; i < 5; i += 1) {
+      remaining.push(
+        (await ctx.attemptFull('cashier-a', '0000')).attemptsRemaining,
+      );
+    }
+
+    expect(remaining).toEqual([4, 3, 2, 1, 0]);
+  });
+
+  it('adds the wait to the last wrong PIN of a requester', async () => {
+    const ctx = build();
+
+    for (let i = 0; i < 4; i += 1) {
+      await ctx.attempt('cashier-a', '0000');
+    }
+
+    const last = await ctx.attemptFull('cashier-a', '0000');
+
+    expect(last.code).toBe('DISCOUNT_PIN_INVALID');
+    expect(last.attemptsRemaining).toBe(0);
+    expect(last.retryAfterSeconds).toBeGreaterThanOrEqual(899);
+    expect(last.retryAfterSeconds).toBeLessThanOrEqual(901);
+  });
+
+  it('caps the attempts left by the approver global budget', async () => {
+    const ctx = build();
+    const limit = APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS;
+
+    for (let i = 0; i < limit - 3; i += 1) {
+      await ctx.attempt(`cashier-${i}`, '0000');
+    }
+
+    const outcome = await ctx.attemptFull('cashier-x', '0000');
+
+    expect(outcome.attemptsRemaining).toBe(2);
+  });
+
+  it('answers the wrong PIN that trips the approver lock with attemptsRemaining 0 and the wait', async () => {
+    const ctx = build();
+    const limit = APPROVAL_PIN_GLOBAL_MAX_FAILED_ATTEMPTS;
+
+    for (let i = 0; i < limit - 1; i += 1) {
+      await ctx.attempt(`cashier-${i}`, '0000');
+    }
+
+    const tripped = await ctx.attemptFull('cashier-last', '0000');
+
+    expect(tripped.code).toBe('DISCOUNT_PIN_INVALID');
+    expect(tripped.attemptsRemaining).toBe(0);
+    expect(tripped.retryAfterSeconds).toBeGreaterThanOrEqual(899);
+  });
+
+  it('returns lockedUntil with the locked answer', async () => {
+    const ctx = build();
+    ctx.state.lockedUntil = new Date(Date.now() + 120_000);
+
+    const locked = await ctx.attemptFull('cashier-a', '1234');
+
+    expect(locked.attemptsRemaining).toBe(0);
+    expect(locked.lockedUntil).toBe(ctx.state.lockedUntil.toISOString());
   });
 });

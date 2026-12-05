@@ -3,6 +3,8 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import {
   CardTerminalAdapter,
@@ -313,13 +315,24 @@ export class CardTerminalsService {
       externalId,
     );
 
+    if (exists === true) {
+      return;
+    }
+
     if (exists === false) {
-      throw new BadRequestException({
+      throw new UnprocessableEntityException({
         message:
           'Mercado Pago no reconoce ese ID de terminal en tu cuenta. Revisa que esté bien escrito y que el terminal esté vinculado a tu cuenta de Mercado Pago.',
         code: 'TERMINAL_EXTERNAL_ID_UNKNOWN',
       });
     }
+
+    throw new ServiceUnavailableException({
+      message:
+        'No pudimos consultar tus terminales en Mercado Pago, así que no se puede verificar el ID. Revisa que la cuenta de Mercado Pago esté conectada e inténtalo de nuevo.',
+      code: 'TERMINAL_PROVIDER_UNAVAILABLE',
+      retryAfterSeconds: 10,
+    });
   }
 
   private async load(

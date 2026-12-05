@@ -133,6 +133,8 @@ export class GetBranchSummaryService {
 
     return {
       branchId,
+      timeZone: clock.timeZone,
+      businessDayStartHour: clock.businessDayStartHour,
       totalTables,
       occupiedTables,
       openSessions,

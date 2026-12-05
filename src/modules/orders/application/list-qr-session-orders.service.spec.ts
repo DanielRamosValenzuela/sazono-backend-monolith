@@ -98,4 +98,94 @@ describe('ListQrSessionOrdersService', () => {
 
     expect(result).toHaveLength(2);
   });
+
+  it('returns the same empty list to any scanner of a paid and fully delivered table', async () => {
+    sessionFindFirstMock.mockResolvedValue({
+      status: TableSessionStatus.PAYMENT_COMPLETED,
+      orders: [
+        order('order-1', OrderStatus.DELIVERED),
+        order('order-2', OrderStatus.CANCELLED),
+      ],
+    });
+
+    const firstScanner = await service.execute('qr-token');
+    const newScanner = await service.execute('qr-token');
+
+    expect(firstScanner).toEqual([]);
+    expect(newScanner).toEqual([]);
+  });
+
+  it('selects and maps only diner-safe fields, never notes, stations or internal ids', async () => {
+    sessionFindFirstMock.mockResolvedValue({
+      status: TableSessionStatus.OPEN,
+      orders: [
+        {
+          ...order('order-1', OrderStatus.IN_PREPARATION),
+          notes: 'sin cebolla, alergia a nueces',
+          billId: 'bill-1',
+          tableSessionId: 'session-1',
+          branchId: 'branch-1',
+          stationTickets: [{ stationTicketId: 'ticket-1' }],
+          orderItems: [
+            {
+              id: 'item-1',
+              nameSnapshot: 'Pisco Sour',
+              priceSnapshot: new Prisma.Decimal(5900),
+              quantity: 1,
+              status: OrderItemStatus.PENDING,
+              notes: 'nota privada',
+              preparationStation: { name: 'Barra' },
+              menuItemId: 'menu-item-1',
+              modifiers: [
+                {
+                  nameSnapshot: 'Doble',
+                  pathSnapshot: [],
+                  priceDeltaSnapshot: new Prisma.Decimal(500),
+                  modifierOptionId: 'option-1',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const [result] = await service.execute('qr-token');
+    const select = (
+      sessionFindFirstMock.mock.calls[0][0] as {
+        select: { orders: { select: Record<string, unknown> } };
+      }
+    ).select.orders.select;
+
+    expect(Object.keys(select).sort()).toEqual([
+      'createdAt',
+      'id',
+      'orderItems',
+      'status',
+    ]);
+    expect(Object.keys(result).sort()).toEqual([
+      'createdAt',
+      'items',
+      'orderId',
+      'orderTotalAmount',
+      'status',
+    ]);
+    expect(Object.keys(result.items[0]).sort()).toEqual([
+      'modifiers',
+      'name',
+      'orderItemId',
+      'quantity',
+      'status',
+      'totalPrice',
+      'unitPrice',
+    ]);
+    expect(Object.keys(result.items[0].modifiers[0]).sort()).toEqual([
+      'name',
+      'path',
+      'priceDelta',
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(
+      /alergia|nota privada|Barra|bill-1|session-1|ticket-1|menu-item-1|option-1/,
+    );
+  });
 });

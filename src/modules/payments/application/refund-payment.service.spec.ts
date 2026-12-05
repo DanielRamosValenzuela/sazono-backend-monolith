@@ -287,7 +287,7 @@ function build(overrides: Overrides = {}) {
     branchId: 'branch-1',
     roles: overrides.roles ?? [Role.CASHIER],
   });
-  const verifyStaffPin = jest.fn().mockResolvedValue('OK');
+  const verifyStaffPin = jest.fn().mockResolvedValue({ outcome: 'OK' });
 
   const dispatch = jest.fn((id: string) => {
     const row = refunds.find((item) => item.id === id);
@@ -1199,7 +1199,10 @@ describe('RefundPaymentService', () => {
       ctx.prisma.staffUserBranchRole.findFirst.mockResolvedValue({
         staffUser: { id: 'admin-1', pinHash: 'hash' },
       });
-      ctx.verifyStaffPin.mockResolvedValue('INVALID');
+      ctx.verifyStaffPin.mockResolvedValue({
+        outcome: 'INVALID',
+        attemptsRemaining: 4,
+      });
 
       const { code } = await codeOf(
         run(
@@ -1233,7 +1236,11 @@ describe('RefundPaymentService', () => {
           approvalPinLockedUntil: new Date(NOW.getTime() + 5 * 60 * 1000),
         },
       });
-      ctx.verifyStaffPin.mockResolvedValue('LOCKED');
+      ctx.verifyStaffPin.mockResolvedValue({
+        outcome: 'LOCKED',
+        retryAfterSeconds: 300,
+        lockedUntil: new Date(NOW.getTime() + 5 * 60 * 1000),
+      });
 
       const { error, code } = await codeOf(
         run(
@@ -1249,6 +1256,7 @@ describe('RefundPaymentService', () => {
       expect(code).toBe('REFUND_PIN_LOCKED');
       expect((error as ForbiddenException).getResponse()).toMatchObject({
         retryAfterSeconds: 300,
+        attemptsRemaining: 0,
       });
       expect(ctx.auditCreates).toHaveLength(0);
     });

@@ -70,10 +70,11 @@ simplemente tiene `pinHash: null`.
   `ThrottlerGuard` global): recibe `{ staffUserId, pin }`. El flujo:
   1. Busca el `StaffUser`; si no existe, no está `ACTIVE`, o no tiene `pinHash` →
      `401` genérico (`"PIN invalido."`), sin distinguir el motivo.
-  2. Si `pinLockedUntil` está en el futuro → `401` sin comparar el PIN.
+  2. Si `pinLockedUntil` está en el futuro → `401` `PIN_LOCKED` sin comparar el PIN.
   3. `bcrypt.compare`; si falla, incrementa `pinFailedAttempts` y, al llegar a
      `PIN_MAX_FAILED_ATTEMPTS` (5), resetea el contador a 0 y fija
-     `pinLockedUntil = now + 15min`.
+     `pinLockedUntil = now + 15min`. El incremento y el bloqueo son un solo `UPDATE ... RETURNING` condicional, así que dos intentos simultáneos no pasan del límite.
+  Los fallos llevan códigos estables: `PIN_INVALID` con `attemptsRemaining` (4, 3, 2, 1) y `PIN_LOCKED` con `attemptsRemaining: 0`, `retryAfterSeconds`, `lockedUntil` y la cabecera `Retry-After`. El quinto intento fallido ya responde `PIN_LOCKED`. Un usuario que no existe, está desactivado o no tiene PIN responde `PIN_INVALID` sin `attemptsRemaining`. Detalle en doc 50.
   4. Si acierta, resetea el contador, resuelve el perfil (mismo `mapStaffUser`
      privado que ya usaba `resolveProfile` — se extrajo para reusarlo acá) y firma
      los mismos tokens que el login normal (`signTokens`).

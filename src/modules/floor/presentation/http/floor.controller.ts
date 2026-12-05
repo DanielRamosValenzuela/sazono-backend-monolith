@@ -208,7 +208,7 @@ export class FloorController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Asigna o reasigna la mesa a un miembro del staff. Requiere la asignacion formal activada en la sucursal. Mesero/cajero solo pueden autoasignarse; admin/supervisor puede asignar a cualquiera.',
+      'Asigna o reasigna la mesa a un miembro del staff. Requiere la asignacion formal activada en la sucursal. Mesero/cajero solo pueden autoasignarse una mesa libre o cuyo mesero ya no esta activo (403 TABLE_ASSIGNED_TO_OTHER_STAFF si otro mesero la atiende); admin/supervisor puede asignar y reasignar a cualquiera.',
   })
   assignTableSession(
     @CurrentAuthUser() authUser: JwtPayload,

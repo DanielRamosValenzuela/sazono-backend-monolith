@@ -235,6 +235,13 @@ class BranchSettingsResponseDto {
   @ApiProperty({ example: 4 })
   businessDayStartHour!: number;
 
+  @ApiProperty({
+    example: 'America/Santiago',
+    description:
+      'Zona horaria IANA del restaurante, solo lectura. Define el calendario de reportes, Z diario y numeracion de comandas.',
+  })
+  timeZone!: string;
+
   @ApiPropertyOptional({
     example: 0,
     description:

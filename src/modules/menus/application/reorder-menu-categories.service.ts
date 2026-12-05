@@ -48,24 +48,29 @@ export class ReorderMenuCategoriesService {
     ]);
 
     if (menu.status !== MenuStatus.DRAFT) {
-      throw new ConflictException(
-        'Solo se pueden reordenar categorias sobre una carta en estado DRAFT.',
-      );
+      throw new ConflictException({
+        message:
+          'Solo se pueden reordenar categorías sobre una carta en estado DRAFT.',
+        code: 'MENU_NOT_DRAFT',
+      });
     }
 
     const existingIds = new Set(menu.categories.map((category) => category.id));
     const requestedIds = new Set(dto.orderedCategoryIds);
 
     if (
+      existingIds.size !== dto.orderedCategoryIds.length ||
       existingIds.size !== requestedIds.size ||
       ![...existingIds].every((id) => requestedIds.has(id))
     ) {
-      throw new BadRequestException(
-        'La lista de categorias no coincide con las categorias actuales de la carta.',
-      );
+      throw new BadRequestException({
+        message:
+          'La lista de categorías no coincide con las categorías actuales de la carta.',
+        code: 'MENU_REORDER_MISMATCH',
+      });
     }
 
-    await this.prisma.$executeRaw(Prisma.sql`
+    const reorderedCount = await this.prisma.$executeRaw(Prisma.sql`
       UPDATE menu_categories AS category
       SET sort_order = (ordered.position - 1)::int, updated_at = now()
       FROM unnest(${dto.orderedCategoryIds}::uuid[]) WITH ORDINALITY AS ordered(id, position)
@@ -73,6 +78,14 @@ export class ReorderMenuCategoriesService {
         AND category.menu_id = ${menuId}::uuid
     `);
 
-    return { reorderedCount: dto.orderedCategoryIds.length };
+    if (reorderedCount !== dto.orderedCategoryIds.length) {
+      throw new ConflictException({
+        message:
+          'La carta cambió mientras se ordenaba. Actualiza la carta e inténtalo de nuevo.',
+        code: 'MENU_REORDER_STALE',
+      });
+    }
+
+    return { reorderedCount };
   }
 }

@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BranchRoleStatus, StaffUserStatus } from '@prisma/client';
+import { BranchRoleStatus, Prisma, StaffUserStatus } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -12,6 +13,10 @@ import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-st
 import {
   FLOOR_ASSIGN_ROLES,
   FLOOR_REASSIGN_ANYONE_ROLES,
+  TABLE_ASSIGNED_TO_OTHER_STAFF_CODE,
+  TABLE_ASSIGNED_TO_OTHER_STAFF_MESSAGE,
+  TABLE_ASSIGNMENT_CHANGED_CODE,
+  TABLE_ASSIGN_SELF_ONLY_CODE,
   TABLE_SESSION_REASSIGNED_AUDIT_ACTION,
 } from '../domain/floor-assignment-roles';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
@@ -85,46 +90,68 @@ export class AssignTableSessionService {
     const targetStaffUserId = dto.staffUserId ?? context.staffUserId;
 
     if (!canAssignAnyone && targetStaffUserId !== context.staffUserId) {
-      throw new ForbiddenException(
-        'Solo puedes asignarte la mesa a ti mismo. Pide a un admin o supervisor que la reasigne a otro miembro del equipo.',
-      );
-    }
-
-    if (targetStaffUserId !== context.staffUserId) {
-      const targetHasAccess = await this.prisma.staffUserBranchRole.findFirst({
-        where: {
-          staffUserId: targetStaffUserId,
-          branchId: existingSession.branchId,
-          status: BranchRoleStatus.ACTIVE,
-          role: {
-            in: FLOOR_ASSIGN_ROLES,
-          },
-          staffUser: {
-            status: StaffUserStatus.ACTIVE,
-          },
-        },
-        select: {
-          staffUserId: true,
-        },
+      throw new ForbiddenException({
+        message:
+          'Solo puedes asignarte la mesa a ti mismo. Pide a un admin o supervisor que la reasigne a otro miembro del equipo.',
+        code: TABLE_ASSIGN_SELF_ONLY_CODE,
       });
-
-      if (!targetHasAccess) {
-        throw new BadRequestException(
-          'El staff indicado no tiene un rol operativo activo en esta sucursal.',
-        );
-      }
     }
 
     const previousStaffUserId = existingSession.assignedStaffUserId;
-    const updatedSession = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.tableSession.update({
-        where: {
-          id: tableSessionId,
-        },
-        data: {
-          assignedStaffUserId: targetStaffUserId,
-        },
+
+    if (
+      !canAssignAnyone &&
+      previousStaffUserId &&
+      previousStaffUserId !== context.staffUserId &&
+      (await this.hasActiveFloorRole(
+        previousStaffUserId,
+        existingSession.branchId,
+      ))
+    ) {
+      throw new ForbiddenException({
+        message: TABLE_ASSIGNED_TO_OTHER_STAFF_MESSAGE,
+        code: TABLE_ASSIGNED_TO_OTHER_STAFF_CODE,
+        assignedStaffUserId: previousStaffUserId,
       });
+    }
+
+    if (
+      targetStaffUserId !== context.staffUserId &&
+      !(await this.hasActiveFloorRole(
+        targetStaffUserId,
+        existingSession.branchId,
+      ))
+    ) {
+      throw new BadRequestException(
+        'El staff indicado no tiene un rol operativo activo en esta sucursal.',
+      );
+    }
+
+    const updatedSession = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.tableSession
+        .update({
+          where: {
+            id: tableSessionId,
+            assignedStaffUserId: previousStaffUserId,
+          },
+          data: {
+            assignedStaffUserId: targetStaffUserId,
+          },
+        })
+        .catch((error: unknown) => {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2025'
+          ) {
+            throw new ConflictException({
+              message:
+                'Otra persona cambió la asignación de esta mesa. Actualiza el salón e inténtalo de nuevo.',
+              code: TABLE_ASSIGNMENT_CHANGED_CODE,
+            });
+          }
+
+          throw error;
+        });
 
       if (previousStaffUserId && previousStaffUserId !== targetStaffUserId) {
         await this.auditService.record(tx, {
@@ -157,5 +184,29 @@ export class AssignTableSessionService {
       assignedStaffUserId: updatedSession.assignedStaffUserId,
       guestCount: updatedSession.guestCount,
     };
+  }
+
+  private async hasActiveFloorRole(
+    staffUserId: string,
+    branchId: string,
+  ): Promise<boolean> {
+    const role = await this.prisma.staffUserBranchRole.findFirst({
+      where: {
+        staffUserId,
+        branchId,
+        status: BranchRoleStatus.ACTIVE,
+        role: {
+          in: FLOOR_ASSIGN_ROLES,
+        },
+        staffUser: {
+          status: StaffUserStatus.ACTIVE,
+        },
+      },
+      select: {
+        staffUserId: true,
+      },
+    });
+
+    return role !== null;
   }
 }

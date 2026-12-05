@@ -385,14 +385,17 @@ describe('AuthService PIN login', () => {
 
   const staffUserFindUniqueMock = jest.fn();
   const staffUserUpdateMock = jest.fn().mockResolvedValue({});
-  const executeRawMock = jest.fn().mockResolvedValue(1);
+  const reserved = (attempts: number, lockedUntil: Date | null = null) => [
+    { attempts, locked_until: lockedUntil },
+  ];
+  const queryRawMock = jest.fn().mockResolvedValue(reserved(1));
 
   const prisma = {
     staffUser: {
       findUnique: staffUserFindUniqueMock,
       update: staffUserUpdateMock,
     },
-    $executeRaw: executeRawMock,
+    $queryRaw: queryRawMock,
   } as unknown as PrismaService;
 
   const signAsyncMock = jest.fn().mockResolvedValue('signed-jwt');
@@ -472,8 +475,8 @@ describe('AuthService PIN login', () => {
       service.loginWithPin({ staffUserId: 'staff-1', pin: '0000' }),
     ).rejects.toMatchObject({ response: { code: 'PIN_INVALID' } });
 
-    expect(executeRawMock).toHaveBeenCalledTimes(1);
-    const sql = sqlText(executeRawMock.mock.calls[0] as unknown[]);
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
+    const sql = sqlText(queryRawMock.mock.calls[0] as unknown[]);
     expect(sql).toContain('UPDATE staff_users SET');
     expect(sql).toContain('pin_failed_attempts + 1');
     expect(sql).not.toContain('approval_pin');
@@ -492,8 +495,8 @@ describe('AuthService PIN login', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     }
 
-    expect(executeRawMock).toHaveBeenCalledTimes(3);
-    for (const call of executeRawMock.mock.calls) {
+    expect(queryRawMock).toHaveBeenCalledTimes(3);
+    for (const call of queryRawMock.mock.calls) {
       expect(sqlText(call as unknown[])).toContain('pin_failed_attempts + 1');
     }
   });
@@ -514,7 +517,7 @@ describe('AuthService PIN login', () => {
     });
 
     expect(staffUserUpdateMock).not.toHaveBeenCalled();
-    expect(executeRawMock).not.toHaveBeenCalled();
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it('tells how long the PIN stays locked, capped at the lockout duration', async () => {
@@ -534,6 +537,71 @@ describe('AuthService PIN login', () => {
     expect(seconds).toBeLessThanOrEqual(90);
   });
 
+  it('tells how many attempts are left after a wrong PIN', async () => {
+    staffUserFindUniqueMock.mockResolvedValue({ ...baseStaffUser });
+    queryRawMock.mockResolvedValueOnce(reserved(2));
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '0000' })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'PIN_INVALID',
+      attemptsRemaining: 3,
+    });
+  });
+
+  it('answers PIN_LOCKED with the lock data on the attempt that trips the lock', async () => {
+    staffUserFindUniqueMock.mockResolvedValue({ ...baseStaffUser });
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    queryRawMock.mockResolvedValueOnce(reserved(0, lockedUntil));
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '0000' })
+      .catch((caught: unknown) => caught);
+
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'PIN_LOCKED',
+      attemptsRemaining: 0,
+      lockedUntil: lockedUntil.toISOString(),
+      retryAfterSeconds: expect.any(Number) as unknown,
+    });
+  });
+
+  it('adds lockedUntil and attemptsRemaining to the answer for an already locked PIN', async () => {
+    const lockedUntil = new Date(Date.now() + 60_000);
+    staffUserFindUniqueMock.mockResolvedValue({
+      ...baseStaffUser,
+      pinLockedUntil: lockedUntil,
+    });
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '1234' })
+      .catch((caught: unknown) => caught);
+
+    expect((error as UnauthorizedException).getResponse()).toMatchObject({
+      code: 'PIN_LOCKED',
+      attemptsRemaining: 0,
+      lockedUntil: lockedUntil.toISOString(),
+    });
+  });
+
+  it('does not reveal attempts for an unknown or PIN-less user', async () => {
+    staffUserFindUniqueMock.mockResolvedValue({
+      ...baseStaffUser,
+      pinHash: null,
+    });
+
+    const error = await service
+      .loginWithPin({ staffUserId: 'staff-1', pin: '1234' })
+      .catch((caught: unknown) => caught);
+
+    expect((error as UnauthorizedException).getResponse()).not.toHaveProperty(
+      'attemptsRemaining',
+    );
+  });
+
   it('rejects when the staff user has no PIN configured yet', async () => {
     staffUserFindUniqueMock.mockResolvedValue({
       ...baseStaffUser,
@@ -548,10 +616,13 @@ describe('AuthService PIN login', () => {
 
 describe('AuthService.verifyStaffPin', () => {
   const staffUserUpdateMock = jest.fn().mockResolvedValue({});
-  const executeRawMock = jest.fn().mockResolvedValue(1);
+  const reserved = (attempts: number, lockedUntil: Date | null = null) => [
+    { attempts, locked_until: lockedUntil },
+  ];
+  const queryRawMock = jest.fn().mockResolvedValue(reserved(1));
   const prisma = {
     staffUser: { update: staffUserUpdateMock },
-    $executeRaw: executeRawMock,
+    $queryRaw: queryRawMock,
   } as unknown as PrismaService;
   const service = new AuthService(
     prisma,
@@ -579,7 +650,7 @@ describe('AuthService.verifyStaffPin', () => {
   it('resets only the approval counters on a correct approval PIN', async () => {
     await expect(
       service.verifyStaffPin(subject, '1234', 'APPROVAL'),
-    ).resolves.toBe('OK');
+    ).resolves.toMatchObject({ outcome: 'OK' });
 
     expect(staffUserUpdateMock).toHaveBeenCalledWith({
       where: { id: 'staff-1' },
@@ -590,7 +661,7 @@ describe('AuthService.verifyStaffPin', () => {
   it('resets only the login counters on a correct login PIN', async () => {
     await expect(
       service.verifyStaffPin(subject, '1234', 'LOGIN'),
-    ).resolves.toBe('OK');
+    ).resolves.toMatchObject({ outcome: 'OK' });
 
     expect(staffUserUpdateMock).toHaveBeenCalledWith({
       where: { id: 'staff-1' },
@@ -601,9 +672,9 @@ describe('AuthService.verifyStaffPin', () => {
   it('counts a wrong approval PIN on the approval columns only', async () => {
     await expect(
       service.verifyStaffPin(subject, '0000', 'APPROVAL'),
-    ).resolves.toBe('INVALID');
+    ).resolves.toMatchObject({ outcome: 'INVALID' });
 
-    const sql = sqlText(executeRawMock.mock.calls[0] as unknown[]);
+    const sql = sqlText(queryRawMock.mock.calls[0] as unknown[]);
     expect(sql).toContain('approval_pin_failed_attempts + 1');
     expect(sql).toContain('approval_pin_locked_until');
     expect(sql).not.toMatch(/(?<!approval_)pin_failed_attempts/);
@@ -616,7 +687,7 @@ describe('AuthService.verifyStaffPin', () => {
       ),
     );
 
-    expect(executeRawMock).toHaveBeenCalledTimes(4);
+    expect(queryRawMock).toHaveBeenCalledTimes(4);
   });
 
   it('is locked per scope without comparing the PIN', async () => {
@@ -628,28 +699,28 @@ describe('AuthService.verifyStaffPin', () => {
         '1234',
         'APPROVAL',
       ),
-    ).resolves.toBe('LOCKED');
+    ).resolves.toMatchObject({ outcome: 'LOCKED' });
     await expect(
       service.verifyStaffPin(
         { ...subject, approvalPinLockedUntil: future },
         '1234',
         'LOGIN',
       ),
-    ).resolves.toBe('OK');
-    expect(executeRawMock).toHaveBeenCalledTimes(1);
-    expect(sqlText(executeRawMock.mock.calls[0] as unknown[])).not.toContain(
+    ).resolves.toMatchObject({ outcome: 'OK' });
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
+    expect(sqlText(queryRawMock.mock.calls[0] as unknown[])).not.toContain(
       'approval_pin',
     );
   });
 
   it('reserves the attempt atomically and refuses when the database row is already locked', async () => {
-    executeRawMock.mockResolvedValueOnce(0);
+    queryRawMock.mockResolvedValueOnce([]);
 
     await expect(
       service.verifyStaffPin(subject, '1234', 'APPROVAL'),
-    ).resolves.toBe('LOCKED');
+    ).resolves.toMatchObject({ outcome: 'LOCKED' });
 
-    const sql = sqlText(executeRawMock.mock.calls[0] as unknown[]);
+    const sql = sqlText(queryRawMock.mock.calls[0] as unknown[]);
     expect(sql).toContain(
       'approval_pin_locked_until IS NULL OR approval_pin_locked_until <= now()',
     );
@@ -658,13 +729,13 @@ describe('AuthService.verifyStaffPin', () => {
 
   it('tests at most the allowed attempts when a burst reads the same stale state', async () => {
     let remaining = 5;
-    executeRawMock.mockImplementation(() => {
+    queryRawMock.mockImplementation(() => {
       if (remaining === 0) {
-        return Promise.resolve(0);
+        return Promise.resolve([]);
       }
 
       remaining -= 1;
-      return Promise.resolve(1);
+      return Promise.resolve(reserved(1));
     });
 
     const results = await Promise.all(
@@ -673,16 +744,61 @@ describe('AuthService.verifyStaffPin', () => {
       ),
     );
 
-    expect(results.filter((result) => result === 'INVALID')).toHaveLength(5);
-    expect(results.filter((result) => result === 'LOCKED')).toHaveLength(15);
-    executeRawMock.mockResolvedValue(1);
+    expect(
+      results.filter((result) => result.outcome === 'INVALID'),
+    ).toHaveLength(5);
+    expect(
+      results.filter((result) => result.outcome === 'LOCKED'),
+    ).toHaveLength(15);
+    queryRawMock.mockResolvedValue(reserved(1));
+  });
+
+  it('reports the attempts left per scope after a wrong PIN', async () => {
+    queryRawMock.mockResolvedValueOnce(reserved(2));
+    queryRawMock.mockResolvedValueOnce(reserved(3));
+
+    await expect(
+      service.verifyStaffPin(subject, '0000', 'LOGIN'),
+    ).resolves.toEqual({ outcome: 'INVALID', attemptsRemaining: 3 });
+    await expect(
+      service.verifyStaffPin(subject, '0000', 'APPROVAL'),
+    ).resolves.toEqual({ outcome: 'INVALID', attemptsRemaining: 17 });
+  });
+
+  it('flags the wrong attempt that trips the lock with lockedUntil and retryAfterSeconds', async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    queryRawMock.mockResolvedValueOnce(reserved(0, lockedUntil));
+
+    const result = await service.verifyStaffPin(subject, '0000', 'LOGIN');
+
+    expect(result).toMatchObject({
+      outcome: 'INVALID',
+      attemptsRemaining: 0,
+      lockedUntil,
+    });
+    expect(result.retryAfterSeconds).toBeGreaterThanOrEqual(899);
+    expect(result.retryAfterSeconds).toBeLessThanOrEqual(900);
+  });
+
+  it('returns the remaining lock time when the PIN was already locked', async () => {
+    const lockedUntil = new Date(Date.now() + 90_000);
+
+    const result = await service.verifyStaffPin(
+      { ...subject, pinLockedUntil: lockedUntil },
+      '1234',
+      'LOGIN',
+    );
+
+    expect(result).toMatchObject({ outcome: 'LOCKED', lockedUntil });
+    expect(result.retryAfterSeconds).toBeGreaterThanOrEqual(89);
+    expect(result.retryAfterSeconds).toBeLessThanOrEqual(90);
   });
 
   it('is invalid when the user has no PIN', async () => {
     await expect(
       service.verifyStaffPin({ ...subject, pinHash: null }, '1234', 'APPROVAL'),
-    ).resolves.toBe('INVALID');
-    expect(executeRawMock).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ outcome: 'INVALID' });
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1066,7 +1182,9 @@ describe('AuthService restaurant status, lockout and sessions', () => {
       findUnique: staffUserFindUniqueMock,
       update: staffUserUpdateMock,
     },
-    $executeRaw: jest.fn().mockResolvedValue(1),
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([{ attempts: 1, locked_until: null }]),
   } as unknown as PrismaService;
 
   const jwtService = {
