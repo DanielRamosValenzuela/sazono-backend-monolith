@@ -4,6 +4,7 @@
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   OrderItemStatus,
   OrderStatus,
@@ -24,6 +25,10 @@ import {
   PRE_PRODUCTION_ORDER_STATUSES,
   QUEUED_NOT_STARTED_ORDER_STATUSES,
 } from '../domain/order-status-groups';
+import {
+  ORDER_CANCELLED_EVENT,
+  type OrderCancelledEvent,
+} from '../domain/order-events';
 import { cancelOrderInTx, refundRequiredBody } from './cancel-order-in-tx';
 import {
   ORDER_INCLUDE,
@@ -56,6 +61,7 @@ export class CancelOrderService {
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
     private readonly auditService: AuditService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async execute(
@@ -138,6 +144,12 @@ export class CancelOrderService {
         'La orden indicada ya fue entregada o cancelada.',
       );
     }
+
+    const cancelled: OrderCancelledEvent = {
+      orderId: order.id,
+      branchId: order.branchId,
+    };
+    this.eventEmitter.emit(ORDER_CANCELLED_EVENT, cancelled);
 
     return mapOrder(this.asCancelled(order, reason, kitchenCancelled));
   }

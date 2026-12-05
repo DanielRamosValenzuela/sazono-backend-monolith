@@ -5,7 +5,10 @@ import type { BranchAccessService } from '../../../common/branch-access/branch-a
 import { InMemoryCacheStore } from '../../../common/cache/in-memory-cache.store';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { TABLE_ASSISTANCE_REQUESTED_EVENT } from '../domain/table-assistance';
+import {
+  TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT,
+  TABLE_ASSISTANCE_REQUESTED_EVENT,
+} from '../domain/table-assistance';
 import type { TableResponseDto } from '../presentation/http/dto/floor.dto';
 import {
   ASSISTANCE_COOLDOWN_MS,
@@ -205,6 +208,77 @@ describe('TableAssistanceService', () => {
       await expect(service.acknowledge(authUser, 'table-1')).resolves.toEqual(
         [],
       );
+    });
+
+    describe('table-assistance.acknowledged event', () => {
+      const acknowledgedEmits = () =>
+        emitMock.mock.calls.filter(
+          ([name]) => name === TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT,
+        );
+
+      it('emits once when a typed acknowledge clears a pending request', async () => {
+        await service.request('qr-1', 'WAITER');
+        await service.request('qr-1', 'BILL');
+
+        await service.acknowledge(authUser, 'table-1', 'WAITER');
+
+        expect(acknowledgedEmits()).toEqual([
+          [
+            TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT,
+            { branchId: 'branch-1', tableId: 'table-1' },
+          ],
+        ]);
+      });
+
+      it('emits once when an untyped acknowledge clears everything', async () => {
+        await service.request('qr-1', 'WAITER');
+        await service.request('qr-1', 'BILL');
+
+        await service.acknowledge(authUser, 'table-1');
+
+        expect(acknowledgedEmits()).toHaveLength(1);
+      });
+
+      it('emits when the only pending type is cleared', async () => {
+        await service.request('qr-1', 'BILL');
+
+        await service.acknowledge(authUser, 'table-1', 'BILL');
+
+        expect(acknowledgedEmits()).toHaveLength(1);
+      });
+
+      it('does not emit when the typed request was not pending', async () => {
+        await service.request('qr-1', 'WAITER');
+
+        await service.acknowledge(authUser, 'table-1', 'BILL');
+
+        expect(acknowledgedEmits()).toHaveLength(0);
+      });
+
+      it('does not emit a second time for the same acknowledge', async () => {
+        await service.request('qr-1', 'WAITER');
+
+        await service.acknowledge(authUser, 'table-1');
+        await service.acknowledge(authUser, 'table-1');
+
+        expect(acknowledgedEmits()).toHaveLength(1);
+      });
+
+      it('does not emit when the table had no entry', async () => {
+        await service.acknowledge(authUser, 'table-1');
+
+        expect(acknowledgedEmits()).toHaveLength(0);
+      });
+
+      it('does not emit when the caller has no access', async () => {
+        await service.request('qr-1', 'WAITER');
+        ensureAccessMock.mockRejectedValue(new Error('forbidden'));
+
+        await expect(service.acknowledge(authUser, 'table-1')).rejects.toThrow(
+          'forbidden',
+        );
+        expect(acknowledgedEmits()).toHaveLength(0);
+      });
     });
 
     it('answers 404 for an unknown table', async () => {

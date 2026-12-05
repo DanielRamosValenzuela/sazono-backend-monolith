@@ -25,8 +25,14 @@ import {
 } from '../../orders/application/void-order-items-from-bill';
 import { computeOrderStatusFromTickets } from '../../orders/domain/order-status-from-tickets';
 import { canTransitionStationTicket } from '../domain/station-ticket-transitions';
-import { STATION_TICKET_READY_EVENT } from '../domain/station-ticket-events';
-import type { StationTicketReadyEvent } from '../domain/station-ticket-events';
+import {
+  STATION_TICKET_READY_EVENT,
+  STATION_TICKET_STATUS_CHANGED_EVENT,
+} from '../domain/station-ticket-events';
+import type {
+  StationTicketReadyEvent,
+  StationTicketStatusChangedEvent,
+} from '../domain/station-ticket-events';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { AuditService } from '../../../common/audit/audit.service';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
@@ -370,6 +376,15 @@ export class UpdateStationTicketStatusService {
         status: orderItemStatus,
       })),
     };
+
+    const statusChanged: StationTicketStatusChangedEvent = {
+      branchId: ticket.branchId,
+      stationTicketId: ticket.id,
+      orderId: ticket.orderId,
+      status: dto.status,
+      previousStatus: ticket.status,
+    };
+    this.eventEmitter.emit(STATION_TICKET_STATUS_CHANGED_EVENT, statusChanged);
 
     await this.emitReadyEvent(
       updatedTicket,

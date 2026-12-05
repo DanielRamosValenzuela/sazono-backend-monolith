@@ -13,6 +13,7 @@ import { LoginProfileType } from '../../auth/dto/login.dto';
 import { reconcileBillSplit } from '../../payments/application/reconcile-bill-split';
 import { voidStationTicketPrint } from '../../printing/application/void-station-ticket-print';
 import { CancelOrderService } from './cancel-order.service';
+import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 
@@ -60,6 +61,9 @@ describe('CancelOrderService', () => {
 
   const auditRecordMock = jest.fn();
   const auditService = { record: auditRecordMock } as unknown as AuditService;
+
+  const emitMock = jest.fn();
+  const eventEmitter = { emit: emitMock } as unknown as EventEmitter2;
 
   const authUser = {
     sub: 'auth-1',
@@ -178,7 +182,12 @@ describe('CancelOrderService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CancelOrderService(prisma, BranchAccessService, auditService);
+    service = new CancelOrderService(
+      prisma,
+      BranchAccessService,
+      auditService,
+      eventEmitter,
+    );
     useTx();
     txMocks.orderUpdateMany.mockResolvedValue({ count: 1 });
     txMocks.orderItemUpdateMany.mockResolvedValue({ count: 1 });
@@ -189,6 +198,79 @@ describe('CancelOrderService', () => {
     lockBillContextMock.mockResolvedValue(
       billContext(BillStatus.OPEN, 5900, 5900),
     );
+  });
+
+  describe('order.cancelled event', () => {
+    it('emits it once after cancelling a pre-production order', async () => {
+      orderFindUniqueMock.mockResolvedValue(
+        orderRow(OrderStatus.AWAITING_PAYMENT, PaymentPolicy.PREPAID),
+      );
+      asRole('ADMIN');
+
+      await service.execute(authUser, 'order-1', {});
+
+      expect(emitMock).toHaveBeenCalledTimes(1);
+      expect(emitMock).toHaveBeenCalledWith('order.cancelled', {
+        orderId: 'order-1',
+        branchId: 'branch-1',
+      });
+      expect(transactionMock.mock.invocationCallOrder[0]).toBeLessThan(
+        emitMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('emits it once after cancelling an order in production', async () => {
+      orderFindUniqueMock.mockResolvedValue(
+        orderRow(OrderStatus.IN_PREPARATION),
+      );
+      asRole('ADMIN');
+
+      await service.execute(authUser, 'order-1', {});
+
+      expect(emitMock).toHaveBeenCalledTimes(1);
+      expect(emitMock).toHaveBeenCalledWith('order.cancelled', {
+        orderId: 'order-1',
+        branchId: 'branch-1',
+      });
+    });
+
+    it('does not emit when the caller lacks permission', async () => {
+      orderFindUniqueMock.mockResolvedValue(
+        orderRow(OrderStatus.IN_PREPARATION),
+      );
+      asRole('CASHIER');
+
+      await expect(service.execute(authUser, 'order-1', {})).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(emitMock).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the order was already delivered', async () => {
+      orderFindUniqueMock.mockResolvedValue(orderRow(OrderStatus.DELIVERED));
+      asRole('ADMIN');
+
+      await expect(service.execute(authUser, 'order-1', {})).rejects.toThrow(
+        ConflictException,
+      );
+      expect(emitMock).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the cancel loses the race', async () => {
+      orderFindUniqueMock.mockResolvedValue(
+        orderRow(OrderStatus.AWAITING_PAYMENT, PaymentPolicy.PREPAID),
+      );
+      asRole('ADMIN');
+      txMocks.orderUpdateMany.mockResolvedValue({ count: 0 });
+      txMocks.orderFindUniqueOrThrow.mockResolvedValue({
+        status: OrderStatus.CANCELLED,
+      });
+
+      await expect(service.execute(authUser, 'order-1', {})).rejects.toThrow(
+        ConflictException,
+      );
+      expect(emitMock).not.toHaveBeenCalled();
+    });
   });
 
   describe('pre-production orders', () => {

@@ -8,8 +8,10 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import {
+  TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT,
   TABLE_ASSISTANCE_REQUESTED_EVENT,
   TABLE_ASSISTANCE_TYPES,
+  type TableAssistanceAcknowledgedEvent,
   type TableAssistanceRequestedEvent,
   type TableAssistanceType,
 } from '../domain/table-assistance';
@@ -147,6 +149,10 @@ export class TableAssistanceService {
       return [];
     }
 
+    const hadRequests = type
+      ? entry.requests[type] !== undefined
+      : entry.requests.WAITER !== undefined ||
+        entry.requests.BILL !== undefined;
     const requests = { ...entry.requests };
 
     if (type) {
@@ -158,12 +164,29 @@ export class TableAssistanceService {
 
     if (Object.keys(requests).length === 0) {
       await this.cache.delete(cacheKey(table.id));
+      this.emitAcknowledged(table, hadRequests);
       return [];
     }
 
     const remaining = { ...entry, requests };
     await this.cache.set(cacheKey(table.id), remaining, ASSISTANCE_TTL_MS);
+    this.emitAcknowledged(table, hadRequests);
 
     return toRequests(remaining);
+  }
+
+  private emitAcknowledged(
+    table: { id: string; branchId: string },
+    hadRequests: boolean,
+  ): void {
+    if (!hadRequests) {
+      return;
+    }
+
+    const event: TableAssistanceAcknowledgedEvent = {
+      branchId: table.branchId,
+      tableId: table.id,
+    };
+    this.eventEmitter.emit(TABLE_ASSISTANCE_ACKNOWLEDGED_EVENT, event);
   }
 }

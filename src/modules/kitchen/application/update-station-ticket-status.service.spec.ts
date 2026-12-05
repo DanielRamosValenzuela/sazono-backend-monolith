@@ -11,7 +11,10 @@ import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
-import { STATION_TICKET_READY_EVENT } from '../domain/station-ticket-events';
+import {
+  STATION_TICKET_READY_EVENT,
+  STATION_TICKET_STATUS_CHANGED_EVENT,
+} from '../domain/station-ticket-events';
 import { UpdateStationTicketStatusService } from './update-station-ticket-status.service';
 
 const mockLockBillContext = jest.fn();
@@ -57,8 +60,12 @@ describe('UpdateStationTicketStatusService', () => {
   } as unknown as BranchAccessService;
 
   const emitMock = jest.fn();
+  const statusChangedMock = jest.fn();
   const eventEmitter = {
-    emit: emitMock,
+    emit: (name: string, payload: unknown) =>
+      name === STATION_TICKET_STATUS_CHANGED_EVENT
+        ? statusChangedMock(payload)
+        : emitMock(name, payload),
   } as unknown as EventEmitter2;
 
   const authUser = {
@@ -351,6 +358,95 @@ describe('UpdateStationTicketStatusService', () => {
       STATION_TICKET_READY_EVENT,
       expect.objectContaining({ label: '#12 Ana', isCounter: true }),
     );
+  });
+
+  describe('station-ticket.status-changed event', () => {
+    it('emits once with the new and previous status after an applied change', async () => {
+      arrange({
+        ticket: buildTicket({ status: StationTicketStatus.PENDING }),
+        orderTicketStatuses: [StationTicketStatus.IN_PROGRESS],
+      });
+
+      await service.execute(authUser, 'ticket-1', {
+        status: StationTicketStatus.IN_PROGRESS,
+      });
+
+      expect(statusChangedMock).toHaveBeenCalledTimes(1);
+      expect(statusChangedMock).toHaveBeenCalledWith({
+        branchId: 'branch-1',
+        stationTicketId: 'ticket-1',
+        orderId: 'order-1',
+        status: StationTicketStatus.IN_PROGRESS,
+        previousStatus: StationTicketStatus.PENDING,
+      });
+    });
+
+    it('emits after the transaction commits', async () => {
+      arrange({ orderTicketStatuses: [StationTicketStatus.READY] });
+
+      await service.execute(authUser, 'ticket-1', {
+        status: StationTicketStatus.READY,
+      });
+
+      expect(transactionMock.mock.invocationCallOrder[0]).toBeLessThan(
+        statusChangedMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('emits for returns and cancellations too', async () => {
+      arrange({
+        ticket: buildTicket({ status: StationTicketStatus.READY }),
+        orderTicketStatuses: [StationTicketStatus.IN_PROGRESS],
+      });
+
+      await service.execute(authUser, 'ticket-1', {
+        status: StationTicketStatus.IN_PROGRESS,
+      });
+
+      expect(statusChangedMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: StationTicketStatus.IN_PROGRESS,
+          previousStatus: StationTicketStatus.READY,
+        }),
+      );
+    });
+
+    it('does not emit for a repeated status', async () => {
+      arrange({ ticket: buildTicket({ status: StationTicketStatus.READY }) });
+
+      await service.execute(authUser, 'ticket-1', {
+        status: StationTicketStatus.READY,
+      });
+
+      expect(statusChangedMock).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when a concurrent duplicate already applied the change', async () => {
+      arrange({
+        updateManyCount: 0,
+        currentTicketStatus: StationTicketStatus.PENDING,
+      });
+      ticketFindUniqueOrThrowMock.mockResolvedValue(
+        buildTicket({ status: StationTicketStatus.PENDING }),
+      );
+
+      await service.execute(authUser, 'ticket-1', {
+        status: StationTicketStatus.PENDING,
+      });
+
+      expect(statusChangedMock).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the transition is rejected', async () => {
+      arrange({ ticket: buildTicket({ status: StationTicketStatus.READY }) });
+
+      await expect(
+        service.execute(authUser, 'ticket-1', {
+          status: StationTicketStatus.PENDING,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(statusChangedMock).not.toHaveBeenCalled();
+    });
   });
 
   describe('idempotency and invalid transitions', () => {
