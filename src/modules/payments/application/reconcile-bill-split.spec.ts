@@ -1,9 +1,13 @@
 import {
   BillSplitParticipantStatus,
   BillSplitStatus,
+  PaymentAttemptStatus,
   Prisma,
 } from '@prisma/client';
-import { reconcileBillSplit } from './reconcile-bill-split';
+import {
+  assertNoSplitPaymentInProgress,
+  reconcileBillSplit,
+} from './reconcile-bill-split';
 import { updateBillSplitStatus } from './update-bill-split-status';
 
 const d = (value: number) => new Prisma.Decimal(value);
@@ -178,6 +182,61 @@ describe('updateBillSplitStatus', () => {
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: 'split-1', status: { not: BillSplitStatus.CANCELLED } },
       data: { status: BillSplitStatus.PARTIALLY_PAID },
+    });
+  });
+});
+
+describe('assertNoSplitPaymentInProgress', () => {
+  const buildClient = (attempt: { id: string } | null) => {
+    const findFirst = jest.fn().mockResolvedValue(attempt);
+
+    return { tx: { paymentAttempt: { findFirst } } as never, findFirst };
+  };
+
+  it('passes when no participant has a pending online attempt', async () => {
+    const { tx, findFirst } = buildClient(null);
+
+    await expect(
+      assertNoSplitPaymentInProgress(tx, ['p-1', 'p-2']),
+    ).resolves.toBeUndefined();
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        status: PaymentAttemptStatus.PENDING,
+        billSplitParticipantId: { in: ['p-1', 'p-2'] },
+        providerReference: { not: null },
+        createdAt: { gte: expect.any(Date) },
+      },
+      select: { id: true },
+    });
+  });
+
+  it('looks only at the last 15 minutes', async () => {
+    const { tx, findFirst } = buildClient(null);
+    const before = Date.now();
+
+    await assertNoSplitPaymentInProgress(tx, ['p-1']);
+
+    const gte = (
+      findFirst.mock.calls[0] as [{ where: { createdAt: { gte: Date } } }]
+    )[0].where.createdAt.gte;
+
+    expect(before - gte.getTime()).toBeGreaterThanOrEqual(15 * 60 * 1000);
+    expect(before - gte.getTime()).toBeLessThan(15 * 60 * 1000 + 5000);
+  });
+
+  it('throws SPLIT_PAYMENT_PENDING with the Spanish message when a payment is in flight', async () => {
+    const { tx } = buildClient({ id: 'attempt-1' });
+
+    await expect(
+      assertNoSplitPaymentInProgress(tx, ['p-1']),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'SPLIT_PAYMENT_PENDING',
+        message:
+          'Un comensal está completando un pago en línea. Espera unos minutos y vuelve a intentar.',
+      },
     });
   });
 });
