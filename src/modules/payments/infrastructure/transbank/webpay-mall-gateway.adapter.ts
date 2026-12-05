@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PaymentGatewayProvider, Prisma } from '@prisma/client';
 import { Options, TransactionDetail, WebpayPlus } from 'transbank-sdk';
 import { PaymentGatewayAdapter } from '../../domain/payment-gateway-adapter.decorator';
+import { NETWORK_ERROR_FAILURE_REASON } from '../../domain/redirect-failure-reasons';
 import { buildTransbankBuyOrder } from '../../domain/transbank-buy-order';
 import {
   TRANSBANK_PROVIDER_NAME,
@@ -23,8 +24,6 @@ import type {
 } from '../../application/ports/payment-gateway.port';
 
 const WEBPAY_FORM_TIMEOUT_MS = 10 * 60 * 1000;
-const NETWORK_ERROR_FAILURE_REASON =
-  'No pudimos comunicarnos con la pasarela de pago. Intenta nuevamente.';
 const MISSING_CHILD_COMMERCE_CODE_FAILURE_REASON =
   'Este restaurante no tiene un codigo de comercio Transbank configurado.';
 

@@ -1,6 +1,9 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { ConnectTransbankAccountDto } from './payment-accounts.dto';
+import {
+  ConnectTransbankAccountDto,
+  TransbankReturnDto,
+} from './payment-accounts.dto';
 
 async function check(body: Record<string, unknown>) {
   const dto = plainToInstance(ConnectTransbankAccountDto, body);
@@ -60,5 +63,34 @@ describe('ConnectTransbankAccountDto', () => {
       (await check({ childCommerceCode: '597055555536', environment: 'qa' }))
         .messages.length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('TransbankReturnDto', () => {
+  const validateReturn = async (body: Record<string, unknown>) =>
+    validate(plainToInstance(TransbankReturnDto, body), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+  it('accepts an empty body and a 64 character token', async () => {
+    expect(await validateReturn({})).toEqual([]);
+    expect(await validateReturn({ token_ws: 'a'.repeat(64) })).toEqual([]);
+  });
+
+  it.each(['token_ws', 'TBK_TOKEN', 'TBK_ORDEN_COMPRA', 'TBK_ID_SESION'])(
+    'accepts 256 characters and rejects 257 in %s',
+    async (field) => {
+      expect(await validateReturn({ [field]: 'a'.repeat(256) })).toEqual([]);
+
+      const errors = await validateReturn({ [field]: 'a'.repeat(257) });
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0].property).toBe(field);
+    },
+  );
+
+  it('rejects fields outside the whitelist', async () => {
+    expect(await validateReturn({ foo: 1 })).toHaveLength(1);
   });
 });

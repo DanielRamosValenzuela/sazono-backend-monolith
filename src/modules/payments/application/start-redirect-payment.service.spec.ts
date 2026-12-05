@@ -446,6 +446,32 @@ describe('StartRedirectPaymentService', () => {
       expect(result.attemptId).toBe('attempt-3');
     });
 
+    it.each([
+      BillSplitParticipantStatus.PAID,
+      BillSplitParticipantStatus.CANCELLED,
+    ])(
+      'refuses a %s participant with the stable PARTICIPANT_NOT_PAYABLE code',
+      async (status) => {
+        billSplitParticipantFindUniqueMock.mockResolvedValue({
+          ...participant,
+          status,
+        });
+
+        await expect(
+          service.startForSplitParticipant('participant-token-1', {
+            provider: PaymentGatewayProvider.TRANSBANK,
+          }),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: {
+            code: 'PARTICIPANT_NOT_PAYABLE',
+            message: 'Este participante ya completó su pago o fue cancelado.',
+          },
+        });
+        expect(attemptCreateMock).not.toHaveBeenCalled();
+      },
+    );
+
     it('rejects a participant that has no pending balance', async () => {
       billSplitParticipantFindUniqueMock.mockResolvedValue({
         ...participant,

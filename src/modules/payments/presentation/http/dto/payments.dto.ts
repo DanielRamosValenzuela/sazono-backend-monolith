@@ -34,6 +34,8 @@ import {
   CLP_TIP_MESSAGE,
   CLP_TIP_PATTERN,
 } from '../../../domain/clp-amount';
+import { CONFIRM_REDIRECT_FAILURE_CODES } from '../../../domain/redirect-failure-reasons';
+import type { ConfirmRedirectFailureCode } from '../../../domain/redirect-failure-reasons';
 
 export class PayQrOrderDto {
   @ApiPropertyOptional({
@@ -408,6 +410,39 @@ export class BillSplitParticipantDetailResponseDto {
   outOfSync!: boolean;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '2026-12-04T21:30:00.000Z',
+    description:
+      'Fecha y hora del último pago aprobado del participante; null mientras no tenga pagos.',
+  })
+  paidAt!: string | null;
+
+  @ApiProperty({
+    example: '0',
+    description:
+      'Suma de las propinas de los pagos aprobados del participante, en CLP.',
+  })
+  tipAmount!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Referencia del último pago aprobado, solo cuando se pagó con Mercado Pago; null en los demás casos.',
+  })
+  paymentReference!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'a1b2c3d4',
+    description:
+      'Últimos 8 caracteres del id del último pago aprobado; el personal lo encuentra en reembolsos.',
+  })
+  receiptCode!: string | null;
+
+  @ApiProperty({
     type: () => [QrPaymentConfigOptionResponseDto],
     description:
       'Pasarelas conectadas y disponibles para pagar, ordenadas por prioridad. Vacio si el participante solo puede pagar de forma manual.',
@@ -656,6 +691,30 @@ export class RedirectPaymentResponseDto {
   expiresAt!: string;
 }
 
+export class ConfirmRedirectContextResponseDto {
+  @ApiProperty({
+    enum: ['ORDER', 'BILL', 'SPLIT_PARTICIPANT'],
+    description:
+      'Qué se estaba pagando: un pedido, la cuenta o la parte de un participante.',
+  })
+  kind!: 'ORDER' | 'BILL' | 'SPLIT_PARTICIPANT';
+
+  @ApiProperty({ example: 'Bistro Sazono' })
+  restaurantName!: string;
+
+  @ApiProperty({ example: 'Providencia' })
+  branchName!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'M01',
+    description:
+      'Código de la mesa; null cuando la cuenta es de una mesa virtual de mostrador.',
+  })
+  tableLabel!: string | null;
+}
+
 export class ConfirmRedirectPaymentResponseDto {
   @ApiProperty({ enum: ['APPROVED', 'REJECTED', 'ABORTED', 'TIMEOUT'] })
   status!: 'APPROVED' | 'REJECTED' | 'ABORTED' | 'TIMEOUT';
@@ -665,4 +724,19 @@ export class ConfirmRedirectPaymentResponseDto {
 
   @ApiPropertyOptional({ nullable: true })
   failureReason?: string;
+
+  @ApiPropertyOptional({
+    enum: CONFIRM_REDIRECT_FAILURE_CODES,
+    description:
+      'Código estable del motivo cuando status no es APPROVED. La interfaz elige el texto por este código y no por failureReason.',
+  })
+  failureCode?: ConfirmRedirectFailureCode;
+
+  @ApiPropertyOptional({
+    type: ConfirmRedirectContextResponseDto,
+    nullable: true,
+    description:
+      'Local, sucursal y mesa del intento de pago. null cuando no hay un intento asociado al token.',
+  })
+  context?: ConfirmRedirectContextResponseDto | null;
 }

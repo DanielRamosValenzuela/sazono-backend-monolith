@@ -20,6 +20,11 @@ import { PAYMENT_IN_REVIEW_BODY } from './require-settled-charge';
 
 export const PAYMENT_DUPLICATE_WINDOW_MS = 30 * 1000;
 
+export const PARTICIPANT_NOT_PAYABLE_BODY = {
+  message: 'Este participante ya completó su pago o fue cancelado.',
+  code: 'PARTICIPANT_NOT_PAYABLE',
+};
+
 const PAYABLE_BILL_STATUSES: BillStatus[] = [
   BillStatus.OPEN,
   BillStatus.PARTIALLY_PAID,
@@ -138,9 +143,7 @@ function assertAmountFitsBill(
       !PAYABLE_PARTICIPANT_STATUSES.includes(participant.status) ||
       !participant.paidAmount.equals(input.participant.paidAmount)
     ) {
-      throw new ConflictException(
-        'Este participante ya completó su pago o fue cancelado.',
-      );
+      throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
     }
 
     const allocationRemaining = participant.allocatedAmount.sub(

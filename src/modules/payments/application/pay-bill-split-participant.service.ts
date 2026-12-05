@@ -45,7 +45,10 @@ import {
 } from './release-failed-attempt';
 import { requireSettledCharge } from './require-settled-charge';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
-import { reservePaymentAttempt } from './reserve-payment-attempt';
+import {
+  PARTICIPANT_NOT_PAYABLE_BODY,
+  reservePaymentAttempt,
+} from './reserve-payment-attempt';
 import { updateBillSplitStatus } from './update-bill-split-status';
 import type {
   PayBillSplitParticipantDto,
@@ -108,9 +111,7 @@ export class PayBillSplitParticipantService {
     }
 
     if (!PAYABLE_PARTICIPANT_STATUSES.includes(participant.status)) {
-      throw new ConflictException(
-        'Este participante ya completó su pago o fue cancelado.',
-      );
+      throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
     }
 
     const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
@@ -213,9 +214,7 @@ export class PayBillSplitParticipantService {
         });
 
         if (claim.count === 0) {
-          throw new ConflictException(
-            'Este participante ya completó su pago o fue cancelado.',
-          );
+          throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
         }
 
         const payment = await this.finalizePaymentService.execute(tx, {

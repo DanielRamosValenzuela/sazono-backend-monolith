@@ -50,6 +50,7 @@ describe('GetBillSplitParticipantService', () => {
     allocatedAmount: new Prisma.Decimal(11800),
     paidAmount: new Prisma.Decimal(0),
     status: BillSplitParticipantStatus.PENDING,
+    payments: [] as unknown[],
     billSplit: {
       bill: {
         branchId: 'branch-1',
@@ -84,6 +85,10 @@ describe('GetBillSplitParticipantService', () => {
     groupPaidAmount: '23600',
     payableAmount: '11800',
     outOfSync: false,
+    paidAt: null,
+    tipAmount: '0',
+    paymentReference: null,
+    receiptCode: null,
   };
 
   const participant = participantWith([]);
@@ -297,5 +302,137 @@ describe('GetBillSplitParticipantService', () => {
     await expect(service.execute('bad-token')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  describe('receipt of the payments of the participant', () => {
+    const paid = (
+      id: string,
+      overrides: Record<string, unknown> = {},
+    ): Record<string, unknown> => ({
+      id,
+      paidAt: new Date('2026-12-04T21:30:00.000Z'),
+      tipAmount: new Prisma.Decimal(500),
+      provider: 'MANUAL',
+      providerReference: null,
+      ...overrides,
+    });
+
+    it('selects only PAID payments of the participant, newest first with nulls last, in the same statement', async () => {
+      findUniqueMock.mockResolvedValue(participantWith([]));
+
+      await service.execute('participant-token-1');
+
+      const args = findUniqueMock.mock.calls[0][0] as {
+        relationLoadStrategy: string;
+        select: { payments: unknown };
+      };
+
+      expect(args.relationLoadStrategy).toBe('join');
+      expect(args.select.payments).toEqual({
+        where: { status: 'PAID' },
+        orderBy: [{ paidAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
+        take: 50,
+        select: {
+          id: true,
+          paidAt: true,
+          tipAmount: true,
+          provider: true,
+          providerReference: true,
+        },
+      });
+    });
+
+    it('returns empty receipt fields while the participant has no payments', async () => {
+      findUniqueMock.mockResolvedValue(participantWith([]));
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result).toMatchObject({
+        paidAt: null,
+        tipAmount: '0',
+        paymentReference: null,
+        receiptCode: null,
+      });
+    });
+
+    it('takes the date and the code from the latest payment and sums the tips of all of them', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...participantWith([]),
+        payments: [
+          paid('11111111-2222-3333-4444-aaaaaaaaaaaa', {
+            paidAt: new Date('2026-12-04T22:00:00.000Z'),
+            tipAmount: new Prisma.Decimal(300),
+          }),
+          paid('11111111-2222-3333-4444-bbbbbbbbbbbb', {
+            tipAmount: new Prisma.Decimal(200),
+          }),
+        ],
+      });
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result).toMatchObject({
+        paidAt: '2026-12-04T22:00:00.000Z',
+        tipAmount: '500',
+        receiptCode: 'aaaaaaaa',
+        paymentReference: null,
+      });
+    });
+
+    it('never exposes the provider reference of a manual payment', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...participantWith([]),
+        payments: [paid('p-1', { providerReference: 'internal-ref' })],
+      });
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result.paymentReference).toBeNull();
+    });
+
+    it('never exposes the Webpay token of a Transbank payment', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...participantWith([]),
+        payments: [
+          paid('p-1', {
+            provider: 'TRANSBANK',
+            providerReference: 'tbk-secret-token',
+          }),
+        ],
+      });
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result.paymentReference).toBeNull();
+      expect(JSON.stringify(result)).not.toContain('tbk-secret-token');
+    });
+
+    it('exposes the reference of a Mercado Pago payment', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...participantWith([]),
+        payments: [
+          paid('p-1', {
+            provider: 'MERCADO_PAGO',
+            providerReference: '1234567890',
+          }),
+        ],
+      });
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result.paymentReference).toBe('1234567890');
+    });
+
+    it('keeps a null paid date as null and still reports the code', async () => {
+      findUniqueMock.mockResolvedValue({
+        ...participantWith([]),
+        payments: [paid('abcdefgh-0000', { paidAt: null })],
+      });
+
+      const result = await service.execute('participant-token-1');
+
+      expect(result.paidAt).toBeNull();
+      expect(result.receiptCode).toBe('fgh-0000');
+    });
   });
 });

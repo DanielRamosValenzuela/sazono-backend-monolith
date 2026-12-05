@@ -1,7 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentAccountStatus, PaymentGatewayProvider } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsOptional, IsString, Matches } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 const TRANSBANK_CHILD_COMMERCE_CODE_PATTERN = /^\d{12}$/;
 
@@ -106,28 +112,34 @@ export class PaymentAccountStatusResponseDto {
 
 export class TransbankReturnDto {
   @ApiPropertyOptional({
+    maxLength: 256,
     description:
       'Presente cuando Transbank confirma que el cliente completo el pago.',
   })
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   token_ws?: string;
 
   @ApiPropertyOptional({
+    maxLength: 256,
     description:
       'Presente sin token_ws cuando el cliente cancela el pago en Transbank.',
   })
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   TBK_TOKEN?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 256 })
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   TBK_ORDEN_COMPRA?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 256 })
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   TBK_ID_SESION?: string;
 }

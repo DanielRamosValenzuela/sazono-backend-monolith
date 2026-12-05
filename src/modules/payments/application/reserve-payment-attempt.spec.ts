@@ -358,7 +358,10 @@ describe('reservePaymentAttempt', () => {
 
       await expect(
         reservePaymentAttempt(prisma, participantInput),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PARTICIPANT_NOT_PAYABLE' },
+      });
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
@@ -367,7 +370,10 @@ describe('reservePaymentAttempt', () => {
 
       await expect(
         reservePaymentAttempt(prisma, participantInput),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PARTICIPANT_NOT_PAYABLE' },
+      });
       expect(attemptCreateMock).not.toHaveBeenCalled();
     });
 
@@ -379,7 +385,10 @@ describe('reservePaymentAttempt', () => {
 
       await expect(
         reservePaymentAttempt(prisma, participantInput),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PARTICIPANT_NOT_PAYABLE' },
+      });
     });
 
     it('rejects a second tap on the same participant link', async () => {

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Bill, PaymentAttempt } from '@prisma/client';
 import {
@@ -20,6 +20,20 @@ import { enqueueStationTicketPrintsAfterCommit } from '../../printing/applicatio
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import type { BillAfterPayment } from './apply-payment-to-bill';
 import { assertNever } from '../domain/assert-never';
+import {
+  ABORTED_FAILURE_REASON,
+  failureCodeFor,
+  GENERIC_REJECTED_FAILURE_REASON,
+  MISSING_ADAPTER_FAILURE_REASON,
+  MISSING_PROVIDER_REFERENCE_FAILURE_REASON,
+  NETWORK_ERROR_FAILURE_REASON,
+  NOT_FOUND_AT_PROVIDER_FAILURE_REASON,
+  TIMEOUT_FAILURE_REASON,
+  UNEXPECTED_REDIRECT_FAILURE_REASON,
+  UNKNOWN_TOKEN_FAILURE_REASON,
+  UNRECONCILED_APPROVAL_FAILURE_REASON,
+} from '../domain/redirect-failure-reasons';
+import type { ConfirmRedirectFailureCode } from '../domain/redirect-failure-reasons';
 import { FailPaymentService } from './fail-payment.service';
 import {
   FinalizePaymentService,
@@ -49,10 +63,21 @@ export type ConfirmRedirectPaymentInput = {
 export type ConfirmRedirectPaymentStatus =
   'APPROVED' | 'REJECTED' | 'ABORTED' | 'TIMEOUT';
 
+export type ConfirmRedirectContextKind = 'ORDER' | 'BILL' | 'SPLIT_PARTICIPANT';
+
+export type ConfirmRedirectContext = {
+  kind: ConfirmRedirectContextKind;
+  restaurantName: string;
+  branchName: string;
+  tableLabel: string | null;
+};
+
 export type ConfirmRedirectPaymentResult = {
   status: ConfirmRedirectPaymentStatus;
   payment: PaymentResultResponseDto | null;
   failureReason?: string;
+  failureCode?: ConfirmRedirectFailureCode;
+  context?: ConfirmRedirectContext | null;
 };
 
 export type ReconcileAttemptOutcome =
@@ -65,24 +90,6 @@ const PAYABLE_ORDER_STATUSES: OrderStatus[] = [
   OrderStatus.PAYMENT_FAILED,
 ];
 
-const TIMEOUT_FAILURE_REASON =
-  'La sesion de pago expiro antes de que el cliente completara el pago.';
-const ABORTED_FAILURE_REASON = 'El cliente cancelo el pago en la pasarela.';
-const UNKNOWN_TOKEN_FAILURE_REASON =
-  'No encontramos un intento de pago pendiente asociado a este token.';
-const MISSING_ADAPTER_FAILURE_REASON =
-  'La pasarela de pago de este intento ya no esta registrada.';
-const UNEXPECTED_REDIRECT_FAILURE_REASON =
-  'La pasarela devolvio una respuesta inesperada al confirmar el pago.';
-const GENERIC_REJECTED_FAILURE_REASON =
-  'El pago fue rechazado por el proveedor.';
-const UNRECONCILED_APPROVAL_FAILURE_REASON =
-  'El pago fue aprobado por el proveedor pero no se pudo reconciliar automaticamente. Contacta a soporte.';
-const NOT_FOUND_AT_PROVIDER_FAILURE_REASON =
-  'La pasarela de pago no tiene un registro de esta transaccion. El intento se marca como fallido.';
-const MISSING_PROVIDER_REFERENCE_FAILURE_REASON =
-  'El intento de pago no tiene una referencia de la pasarela para reconciliarlo.';
-
 type ApprovedPayment = {
   payment: PaymentResultResponseDto;
   routedOrder?: OrderCreatedEvent;
@@ -93,6 +100,17 @@ type AttemptContext = {
   currency: string;
   restaurantId: string;
 };
+
+type AttemptBill = {
+  branch: {
+    name: string;
+    restaurantId: string;
+    restaurant: { name: string; currency: string };
+  };
+  tableSession: { isCounter: boolean; table: { code: string } };
+};
+
+type AttemptWithBill = PaymentAttempt & { bill?: AttemptBill | null };
 
 @Injectable()
 export class ConfirmRedirectPaymentService {
@@ -111,19 +129,30 @@ export class ConfirmRedirectPaymentService {
   async execute(
     input: ConfirmRedirectPaymentInput,
   ): Promise<ConfirmRedirectPaymentResult> {
-    if (input.tokenWs) {
-      return this.confirmToken(input.tokenWs);
+    const token = input.tokenWs || input.tbkToken;
+
+    if (!token) {
+      return this.withReturnInfo(
+        {
+          status: 'TIMEOUT',
+          payment: null,
+          failureReason: TIMEOUT_FAILURE_REASON,
+        },
+        null,
+      );
     }
 
-    if (input.tbkToken) {
-      return this.abortToken(input.tbkToken);
-    }
+    const attempt = await this.findAttemptByToken(token);
 
-    return {
-      status: 'TIMEOUT',
-      payment: null,
-      failureReason: TIMEOUT_FAILURE_REASON,
-    };
+    try {
+      const result = input.tokenWs
+        ? await this.confirmToken(token, attempt)
+        : await this.abortToken(attempt);
+
+      return this.withReturnInfo(result, attempt);
+    } catch (error) {
+      return this.resolveAfterConflict(error, token, attempt);
+    }
   }
 
   async reconcilePendingAttempt(
@@ -216,9 +245,8 @@ export class ConfirmRedirectPaymentService {
 
   private async confirmToken(
     token: string,
+    attempt: AttemptWithBill | null,
   ): Promise<ConfirmRedirectPaymentResult> {
-    const attempt = await this.findAttemptByToken(token);
-
     if (!attempt) {
       return {
         status: 'REJECTED',
@@ -261,10 +289,8 @@ export class ConfirmRedirectPaymentService {
   }
 
   private async abortToken(
-    tbkToken: string,
+    attempt: AttemptWithBill | null,
   ): Promise<ConfirmRedirectPaymentResult> {
-    const attempt = await this.findAttemptByToken(tbkToken);
-
     if (!attempt) {
       return {
         status: 'ABORTED',
@@ -290,9 +316,68 @@ export class ConfirmRedirectPaymentService {
     };
   }
 
+  private async resolveAfterConflict(
+    error: unknown,
+    token: string,
+    attempt: AttemptWithBill | null,
+  ): Promise<ConfirmRedirectPaymentResult> {
+    if (!(error instanceof ConflictException) || !attempt) {
+      throw error;
+    }
+
+    const refreshed = await this.findAttemptByToken(token);
+    const reused = refreshed
+      ? await this.reuseResolvedAttempt(refreshed)
+      : null;
+
+    if (!refreshed || !reused) {
+      throw error;
+    }
+
+    this.logger.log(
+      `El retorno del intento ${attempt.id} ya fue resuelto por otra solicitud concurrente.`,
+    );
+
+    return this.withReturnInfo(reused, refreshed);
+  }
+
+  private withReturnInfo(
+    result: ConfirmRedirectPaymentResult,
+    attempt: AttemptWithBill | null,
+  ): ConfirmRedirectPaymentResult {
+    const failureCode = failureCodeFor(result.status, result.failureReason);
+
+    return {
+      ...result,
+      ...(failureCode ? { failureCode } : {}),
+      context: this.buildReturnContext(attempt),
+    };
+  }
+
+  private buildReturnContext(
+    attempt: AttemptWithBill | null,
+  ): ConfirmRedirectContext | null {
+    if (!attempt?.bill) {
+      return null;
+    }
+
+    const { branch, tableSession } = attempt.bill;
+
+    return {
+      kind: attempt.orderId
+        ? 'ORDER'
+        : attempt.billSplitParticipantId
+          ? 'SPLIT_PARTICIPANT'
+          : 'BILL',
+      restaurantName: branch.restaurant.name,
+      branchName: branch.name,
+      tableLabel: tableSession.isCounter ? null : tableSession.table.code,
+    };
+  }
+
   private async findAttemptByToken(
     token: string,
-  ): Promise<PaymentAttempt | null> {
+  ): Promise<AttemptWithBill | null> {
     const redirectProviders = this.paymentGatewayRegistry
       .getAll()
       .filter((gateway) => gateway.checkoutMode === 'redirect')
@@ -308,19 +393,44 @@ export class ConfirmRedirectPaymentService {
         provider: { in: redirectProviders },
       },
       orderBy: { createdAt: 'desc' },
+      relationLoadStrategy: 'join',
+      include: {
+        bill: {
+          select: {
+            branch: {
+              select: {
+                name: true,
+                restaurantId: true,
+                restaurant: { select: { name: true, currency: true } },
+              },
+            },
+            tableSession: {
+              select: {
+                isCounter: true,
+                table: { select: { code: true } },
+              },
+            },
+          },
+        },
+      },
     });
   }
 
   private async reuseResolvedAttempt(
-    attempt: PaymentAttempt,
+    attempt: AttemptWithBill,
   ): Promise<ConfirmRedirectPaymentResult | null> {
     if (attempt.status === PaymentAttemptStatus.PENDING) {
       return null;
     }
 
     if (attempt.status === PaymentAttemptStatus.SUCCEEDED) {
-      const payment = await this.prisma.payment.findUnique({
-        where: { paymentAttemptId: attempt.id },
+      const payment = await this.prisma.payment.findFirst({
+        where: attempt.providerReference
+          ? {
+              provider: attempt.provider,
+              providerReference: attempt.providerReference,
+            }
+          : { paymentAttemptId: attempt.id },
       });
 
       if (!payment) {
@@ -354,7 +464,7 @@ export class ConfirmRedirectPaymentService {
   }
 
   private async resolveCredentials(
-    attempt: PaymentAttempt,
+    attempt: AttemptWithBill,
   ): Promise<GatewayCredentials> {
     const context = await this.resolveAttemptContext(attempt);
 
@@ -372,8 +482,15 @@ export class ConfirmRedirectPaymentService {
   }
 
   private async resolveAttemptContext(
-    attempt: PaymentAttempt,
+    attempt: AttemptWithBill,
   ): Promise<AttemptContext | null> {
+    if (attempt.bill) {
+      return {
+        currency: attempt.bill.branch.restaurant.currency,
+        restaurantId: attempt.bill.branch.restaurantId,
+      };
+    }
+
     if (!attempt.billId) {
       return null;
     }
@@ -436,6 +553,10 @@ export class ConfirmRedirectPaymentService {
       case 'APPROVED':
         return this.approve(attempt, outcome);
       case 'REJECTED': {
+        if (outcome.failureReason === NETWORK_ERROR_FAILURE_REASON) {
+          return this.resolveNetworkError(attempt);
+        }
+
         const failureReason =
           outcome.failureReason ?? GENERIC_REJECTED_FAILURE_REASON;
 
@@ -452,6 +573,37 @@ export class ConfirmRedirectPaymentService {
       }
       default:
         return assertNever(outcome.result);
+    }
+  }
+
+  private async resolveNetworkError(
+    attempt: AttemptWithBill,
+  ): Promise<ConfirmRedirectPaymentResult> {
+    const reconciled = await this.reconcilePendingAttempt(attempt, {
+      rejectWhenMissingAtProvider: false,
+    });
+
+    this.logger.warn(
+      `Error de red al confirmar el intento ${attempt.id}; resultado de la reconciliacion: ${reconciled.kind}.`,
+    );
+
+    switch (reconciled.kind) {
+      case 'APPROVED':
+        return { status: 'APPROVED', payment: reconciled.payment };
+      case 'REJECTED':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: reconciled.failureReason,
+        };
+      case 'STILL_PENDING':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: NETWORK_ERROR_FAILURE_REASON,
+        };
+      default:
+        return assertNever(reconciled);
     }
   }
 

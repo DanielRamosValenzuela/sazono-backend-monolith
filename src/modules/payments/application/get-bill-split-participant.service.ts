@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { PaymentGatewayProvider, PaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchTipConfigService } from '../../branches/application/branch-tip-config.service';
 import { CONNECTED_PAYMENT_ACCOUNTS } from '../infrastructure/mercado-pago/restaurant-payment-account.repository';
@@ -7,6 +7,8 @@ import { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-regist
 import type { BillSplitParticipantDetailResponseDto } from '../presentation/http/dto/payments.dto';
 import { buildPaymentOptions } from './build-payment-options';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
+
+const RECEIPT_PAYMENTS_LIMIT = 50;
 
 @Injectable()
 export class GetBillSplitParticipantService {
@@ -23,12 +25,28 @@ export class GetBillSplitParticipantService {
       where: {
         participantToken,
       },
+      relationLoadStrategy: 'join',
       select: {
         id: true,
         displayName: true,
         allocatedAmount: true,
         paidAmount: true,
         status: true,
+        payments: {
+          where: { status: PaymentStatus.PAID },
+          orderBy: [
+            { paidAt: { sort: 'desc', nulls: 'last' } },
+            { id: 'desc' },
+          ],
+          take: RECEIPT_PAYMENTS_LIMIT,
+          select: {
+            id: true,
+            paidAt: true,
+            tipAmount: true,
+            provider: true,
+            providerReference: true,
+          },
+        },
         billSplit: {
           select: {
             bill: {
@@ -85,6 +103,11 @@ export class GetBillSplitParticipantService {
     const payableAmount = Prisma.Decimal.min(pending, bill.remainingAmount);
     const restaurant = bill.branch.restaurant;
     const tipConfig = await this.branchTipConfigService.readOne(bill.branchId);
+    const lastPayment = participant.payments[0];
+    const tipAmount = participant.payments.reduce(
+      (total, payment) => total.add(payment.tipAmount),
+      new Prisma.Decimal(0),
+    );
 
     return {
       participantId: participant.id,
@@ -106,6 +129,13 @@ export class GetBillSplitParticipantService {
       ).toString(),
       payableAmount: payableAmount.toString(),
       outOfSync: pending.gt(bill.remainingAmount),
+      paidAt: lastPayment?.paidAt?.toISOString() ?? null,
+      tipAmount: tipAmount.toString(),
+      paymentReference:
+        lastPayment?.provider === PaymentGatewayProvider.MERCADO_PAGO
+          ? lastPayment.providerReference
+          : null,
+      receiptCode: lastPayment ? lastPayment.id.slice(-8) : null,
       options: buildPaymentOptions(
         restaurant.paymentAccounts,
         this.paymentGatewayRegistry,

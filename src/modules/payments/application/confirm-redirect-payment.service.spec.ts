@@ -7,6 +7,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import type { PaymentAttempt } from '@prisma/client';
+import { ConflictException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { ConfirmRedirectPaymentService } from './confirm-redirect-payment.service';
@@ -45,7 +46,7 @@ jest.mock('../../billing/application/enqueue-boleta');
 describe('ConfirmRedirectPaymentService', () => {
   const attemptFindFirstMock = jest.fn();
   const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
-  const paymentFindUniqueMock = jest.fn();
+  const paymentFindFirstMock = jest.fn();
   const billFindUniqueOrThrowMock = jest.fn();
   const orderFindUniqueMock = jest.fn();
   const billFindUniqueMock = jest.fn();
@@ -56,7 +57,7 @@ describe('ConfirmRedirectPaymentService', () => {
       findFirst: attemptFindFirstMock,
       updateMany: attemptUpdateManyMock,
     },
-    payment: { findUnique: paymentFindUniqueMock },
+    payment: { findFirst: paymentFindFirstMock },
     bill: {
       findUniqueOrThrow: billFindUniqueOrThrowMock,
       findUnique: billFindUniqueMock,
@@ -92,6 +93,64 @@ describe('ConfirmRedirectPaymentService', () => {
   const failPaymentService = new FailPaymentService();
 
   let service: ConfirmRedirectPaymentService;
+
+  function mockSplitApprovalTransaction() {
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          billSplitParticipant: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'participant-1',
+              billSplitId: 'split-1',
+              allocatedAmount: new Prisma.Decimal(11800),
+              paidAmount: new Prisma.Decimal(0),
+              status: BillSplitParticipantStatus.PENDING,
+            }),
+            update: jest.fn().mockResolvedValue({}),
+            findMany: jest
+              .fn()
+              .mockResolvedValue([{ status: BillSplitParticipantStatus.PAID }]),
+          },
+          billSplit: { updateMany: jest.fn().mockResolvedValue({}) },
+          paymentAttempt: {
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          },
+          payment: {
+            create: jest.fn().mockResolvedValue({
+              id: 'payment-9',
+              billId: 'bill-1',
+              amount: new Prisma.Decimal(11800),
+              currency: 'CLP',
+              provider: 'TRANSBANK',
+              providerReference: 'tbk-token-9',
+              status: PaymentStatus.PAID,
+              paidAt: new Date('2026-07-27T12:00:00.000Z'),
+            }),
+          },
+          bill: {
+            findUniqueOrThrow: jest.fn().mockResolvedValue({
+              id: 'bill-1',
+              tableSessionId: 'session-1',
+              status: BillStatus.PARTIALLY_PAID,
+              subtotalAmount: new Prisma.Decimal(23600),
+              discountAmount: new Prisma.Decimal(0),
+              tipAmount: new Prisma.Decimal(0),
+              taxAmount: new Prisma.Decimal(0),
+              totalAmount: new Prisma.Decimal(23600),
+              remainingAmount: new Prisma.Decimal(11800),
+            }),
+            update: jest.fn().mockResolvedValue({}),
+          },
+          tableSession: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+          $executeRaw: jest.fn().mockResolvedValue(0),
+          orderItem: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+    );
+  }
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -543,7 +602,7 @@ describe('ConfirmRedirectPaymentService', () => {
         status: PaymentAttemptStatus.SUCCEEDED,
         failureReason: null,
       });
-      paymentFindUniqueMock.mockResolvedValue({
+      paymentFindFirstMock.mockResolvedValue({
         id: 'payment-1',
         billId: 'bill-1',
         amount: new Prisma.Decimal(11800),
@@ -571,6 +630,150 @@ describe('ConfirmRedirectPaymentService', () => {
       expect(result.payment?.paymentId).toBe('payment-1');
       expect(confirmRedirectMock).not.toHaveBeenCalled();
       expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('finds the payment of a SUCCEEDED attempt by provider and reference even when payment_attempt_id is null', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        amount: new Prisma.Decimal(11800),
+        tipAmount: new Prisma.Decimal(0),
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockImplementation(
+        (args: { where: Record<string, unknown> }) =>
+          Promise.resolve(
+            args.where.providerReference === 'tbk-token-1' &&
+              args.where.provider === 'TRANSBANK' &&
+              args.where.paymentAttemptId === undefined
+              ? {
+                  id: 'payment-1',
+                  billId: 'bill-1',
+                  paymentAttemptId: null,
+                  amount: new Prisma.Decimal(11800),
+                  currency: 'CLP',
+                  provider: 'TRANSBANK',
+                  providerReference: 'tbk-token-1',
+                  status: PaymentStatus.PAID,
+                  paidAt: new Date('2026-07-27T12:00:00.000Z'),
+                }
+              : null,
+          ),
+      );
+      billFindUniqueOrThrowMock.mockResolvedValue({
+        id: 'bill-1',
+        status: BillStatus.PAID,
+        subtotalAmount: new Prisma.Decimal(11800),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(11800),
+        remainingAmount: new Prisma.Decimal(0),
+      });
+      orderFindUniqueMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'tbk-token-1' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(result.failureCode).toBeUndefined();
+      expect(result.payment?.paymentId).toBe('payment-1');
+      expect(paymentFindFirstMock).toHaveBeenCalledWith({
+        where: { provider: 'TRANSBANK', providerReference: 'tbk-token-1' },
+      });
+      expect(confirmRedirectMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('falls back to payment_attempt_id when the attempt has no providerReference', async () => {
+      paymentFindFirstMock.mockResolvedValue(null);
+
+      const reusable = service as unknown as {
+        reuseResolvedAttempt: (attempt: unknown) => Promise<unknown>;
+      };
+      const result = await reusable.reuseResolvedAttempt({
+        id: 'attempt-1',
+        provider: 'TRANSBANK',
+        providerReference: null,
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+
+      expect(paymentFindFirstMock).toHaveBeenCalledWith({
+        where: { paymentAttemptId: 'attempt-1' },
+      });
+      expect(result).toEqual({
+        status: 'REJECTED',
+        payment: null,
+        failureReason: 'El pago fue rechazado por el proveedor.',
+      });
+    });
+
+    it('reports REJECTED when a SUCCEEDED attempt has no payment at all, as before', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'tbk-token-1' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_REJECTED');
+    });
+
+    it('answers APPROVED to both of two simultaneous reloads without writing anything', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        id: 'attempt-1',
+        orderId: null,
+        billId: 'bill-1',
+        billSplitParticipantId: null,
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+      });
+      paymentFindFirstMock.mockResolvedValue({
+        id: 'payment-1',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(11800),
+        currency: 'CLP',
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-1',
+        status: PaymentStatus.PAID,
+        paidAt: new Date('2026-07-27T12:00:00.000Z'),
+      });
+      billFindUniqueOrThrowMock.mockResolvedValue({
+        id: 'bill-1',
+        status: BillStatus.PAID,
+        subtotalAmount: new Prisma.Decimal(11800),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(11800),
+        remainingAmount: new Prisma.Decimal(0),
+      });
+      orderFindUniqueMock.mockResolvedValue(null);
+
+      const [first, second] = await Promise.all([
+        service.execute({ tokenWs: 'tbk-token-1' }),
+        service.execute({ tokenWs: 'tbk-token-1' }),
+      ]);
+
+      expect(first.status).toBe('APPROVED');
+      expect(second.status).toBe('APPROVED');
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(attemptUpdateManyMock).not.toHaveBeenCalled();
     });
 
     it('reuses a previously-failed attempt as REJECTED without calling confirmRedirect again', async () => {
@@ -894,6 +1097,435 @@ describe('ConfirmRedirectPaymentService', () => {
 
       expect(result).toEqual({ kind: 'STILL_PENDING' });
       expect(transactionMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('return info (failureCode and context)', () => {
+    const attemptBill = {
+      branch: {
+        name: 'Providencia',
+        restaurantId: 'restaurant-1',
+        restaurant: { name: 'Belifest', currency: 'CLP' },
+      },
+      tableSession: { isCounter: false, table: { code: 'M01' } },
+    };
+    const baseAttempt = {
+      id: 'attempt-9',
+      orderId: null,
+      billId: 'bill-1',
+      billSplitParticipantId: null,
+      amount: new Prisma.Decimal(11800),
+      tipAmount: new Prisma.Decimal(0),
+      provider: 'TRANSBANK',
+      providerReference: 'tbk-token-9',
+      status: PaymentAttemptStatus.PENDING,
+      failureReason: null,
+      bill: attemptBill,
+    };
+
+    function mockFailTransaction() {
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+            order: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+            billSplitParticipant: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+    }
+
+    it('reports TIMEOUT with PAYMENT_TIMEOUT, no context and no queries when there are no tokens', async () => {
+      const result = await service.execute({});
+
+      expect(result).toEqual({
+        status: 'TIMEOUT',
+        payment: null,
+        failureReason:
+          'La sesion de pago expiro antes de que el cliente completara el pago.',
+        failureCode: 'PAYMENT_TIMEOUT',
+        context: null,
+      });
+      expect(attemptFindFirstMock).not.toHaveBeenCalled();
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+    });
+
+    it('reports an unknown token_ws as REJECTED with PAYMENT_NOT_FOUND and no context', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'unknown' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_NOT_FOUND');
+      expect(result.context).toBeNull();
+    });
+
+    it('reports an unknown TBK_TOKEN as ABORTED with PAYMENT_ABORTED and no context', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tbkToken: 'unknown' });
+
+      expect(result.status).toBe('ABORTED');
+      expect(result.failureCode).toBe('PAYMENT_ABORTED');
+      expect(result.context).toBeNull();
+    });
+
+    it('loads the bill context in the same statement as the attempt', async () => {
+      attemptFindFirstMock.mockResolvedValue(null);
+
+      await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(attemptFindFirstMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relationLoadStrategy: 'join',
+          include: {
+            bill: {
+              select: {
+                branch: {
+                  select: {
+                    name: true,
+                    restaurantId: true,
+                    restaurant: { select: { name: true, currency: true } },
+                  },
+                },
+                tableSession: {
+                  select: {
+                    isCounter: true,
+                    table: { select: { code: true } },
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    it('reports ABORTED with the place of the bill when TBK_TOKEN matches an attempt', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      mockFailTransaction();
+
+      const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+      expect(result.status).toBe('ABORTED');
+      expect(result.failureCode).toBe('PAYMENT_ABORTED');
+      expect(result.context).toEqual({
+        kind: 'BILL',
+        restaurantName: 'Belifest',
+        branchName: 'Providencia',
+        tableLabel: 'M01',
+      });
+    });
+
+    it('returns a null tableLabel for the virtual counter table', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        bill: {
+          ...attemptBill,
+          tableSession: { isCounter: true, table: { code: 'MOSTRADOR' } },
+        },
+      });
+      mockFailTransaction();
+
+      const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+      expect(result.context?.tableLabel).toBeNull();
+    });
+
+    it.each([
+      ['ORDER', { orderId: 'order-9', billSplitParticipantId: null }],
+      ['SPLIT_PARTICIPANT', { orderId: null, billSplitParticipantId: 'p-1' }],
+      ['BILL', { orderId: null, billSplitParticipantId: null }],
+    ])(
+      'reports kind %s according to the attempt owner',
+      async (kind, owner) => {
+        attemptFindFirstMock.mockResolvedValue({ ...baseAttempt, ...owner });
+        mockFailTransaction();
+
+        const result = await service.execute({ tbkToken: 'tbk-token-9' });
+
+        expect(result.context?.kind).toBe(kind);
+      },
+    );
+
+    it('reports a provider rejection with an arbitrary reason as PAYMENT_REJECTED', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'REJECTED',
+        providerReference: 'tbk-token-9',
+        failureReason: 'Fondos insuficientes',
+      });
+      mockFailTransaction();
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureReason).toBe('Fondos insuficientes');
+      expect(result.failureCode).toBe('PAYMENT_REJECTED');
+      expect(result.context?.restaurantName).toBe('Belifest');
+    });
+
+    it('reports an approval without billId as PAYMENT_APPROVED_UNRECONCILED', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        billId: null,
+        bill: null,
+      });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_APPROVED_UNRECONCILED');
+      expect(result.context).toBeNull();
+    });
+
+    it('reports a missing adapter as GATEWAY_UNAVAILABLE', async () => {
+      attemptFindFirstMock.mockResolvedValue(baseAttempt);
+      registryGetMock.mockReturnValue(undefined);
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('GATEWAY_UNAVAILABLE');
+    });
+
+    it('does not query the bill again on the approval path and adds the context to the APPROVED result', async () => {
+      attemptFindFirstMock.mockResolvedValue({
+        ...baseAttempt,
+        billSplitParticipantId: 'participant-1',
+      });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      mockSplitApprovalTransaction();
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(result.failureCode).toBeUndefined();
+      expect(result.context).toEqual({
+        kind: 'SPLIT_PARTICIPANT',
+        restaurantName: 'Belifest',
+        branchName: 'Providencia',
+        tableLabel: 'M01',
+      });
+      expect(billFindUniqueMock).not.toHaveBeenCalled();
+      expect(resolveAvailableMock).toHaveBeenCalledWith('restaurant-1');
+    });
+  });
+
+  describe('network error while committing and concurrent returns', () => {
+    const attemptBill = {
+      branch: {
+        name: 'Providencia',
+        restaurantId: 'restaurant-1',
+        restaurant: { name: 'Belifest', currency: 'CLP' },
+      },
+      tableSession: { isCounter: false, table: { code: 'M01' } },
+    };
+    const pendingAttempt = {
+      id: 'attempt-9',
+      orderId: null,
+      billId: 'bill-1',
+      billSplitParticipantId: 'participant-1',
+      amount: new Prisma.Decimal(11800),
+      tipAmount: new Prisma.Decimal(0),
+      provider: 'TRANSBANK',
+      providerReference: 'tbk-token-9',
+      status: PaymentAttemptStatus.PENDING,
+      failureReason: null,
+      bill: attemptBill,
+    };
+    const networkError = {
+      kind: 'SETTLED',
+      result: 'REJECTED',
+      providerReference: 'tbk-token-9',
+      failureReason:
+        'No pudimos comunicarnos con la pasarela de pago. Intenta nuevamente.',
+    };
+
+    it('registers the payment when the commit response was lost but Transbank reports AUTHORIZED', async () => {
+      attemptFindFirstMock.mockResolvedValue(pendingAttempt);
+      confirmRedirectMock.mockResolvedValue(networkError);
+      getPaymentMock.mockResolvedValue({
+        providerReference: 'tbk-token-9',
+        outcome: 'APPROVED',
+        rawStatus: 'AUTHORIZED',
+        rawStatusDetail: '0',
+      });
+      mockSplitApprovalTransaction();
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(getPaymentMock).toHaveBeenCalledWith('tbk-token-9', {
+        childCommerceCode: '597055555536',
+      });
+      expect(result.status).toBe('APPROVED');
+      expect(result.payment?.paymentId).toBe('payment-9');
+      expect(result.failureCode).toBeUndefined();
+      expect(result.context?.kind).toBe('SPLIT_PARTICIPANT');
+      expect(transactionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails the attempt when Transbank reports the payment as rejected after the lost response', async () => {
+      attemptFindFirstMock.mockResolvedValue(pendingAttempt);
+      confirmRedirectMock.mockResolvedValue(networkError);
+      getPaymentMock.mockResolvedValue({
+        providerReference: 'tbk-token-9',
+        outcome: 'REJECTED',
+        rawStatus: 'FAILED',
+        rawStatusDetail: '-1',
+      });
+      const txAttemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            paymentAttempt: { updateMany: txAttemptUpdateManyMock },
+            billSplitParticipant: {
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            },
+          }),
+      );
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.failureCode).toBe('PAYMENT_REJECTED');
+      expect(txAttemptUpdateManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: PaymentAttemptStatus.FAILED,
+          }),
+        }),
+      );
+    });
+
+    it('keeps the attempt PENDING and answers GATEWAY_UNAVAILABLE when Transbank cannot be asked', async () => {
+      attemptFindFirstMock.mockResolvedValue(pendingAttempt);
+      confirmRedirectMock.mockResolvedValue(networkError);
+      getPaymentMock.mockResolvedValue(null);
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('REJECTED');
+      expect(result.payment).toBeNull();
+      expect(result.failureCode).toBe('GATEWAY_UNAVAILABLE');
+      expect(result.context?.restaurantName).toBe('Belifest');
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(attemptUpdateManyMock).not.toHaveBeenCalled();
+    });
+
+    it('returns the result of the attempt another request already resolved when finalizing conflicts', async () => {
+      attemptFindFirstMock
+        .mockResolvedValueOnce(pendingAttempt)
+        .mockResolvedValueOnce({
+          ...pendingAttempt,
+          status: PaymentAttemptStatus.SUCCEEDED,
+        });
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            billSplitParticipant: {
+              findUnique: jest.fn().mockResolvedValue(null),
+            },
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+          }),
+      );
+      paymentFindFirstMock.mockResolvedValue({
+        id: 'payment-9',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(11800),
+        currency: 'CLP',
+        provider: 'TRANSBANK',
+        providerReference: 'tbk-token-9',
+        status: PaymentStatus.PAID,
+        paidAt: new Date('2026-07-27T12:00:00.000Z'),
+      });
+      billFindUniqueOrThrowMock.mockResolvedValue({
+        id: 'bill-1',
+        status: BillStatus.PAID,
+        subtotalAmount: new Prisma.Decimal(11800),
+        discountAmount: new Prisma.Decimal(0),
+        tipAmount: new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: new Prisma.Decimal(11800),
+        remainingAmount: new Prisma.Decimal(0),
+      });
+
+      const result = await service.execute({ tokenWs: 'tbk-token-9' });
+
+      expect(result.status).toBe('APPROVED');
+      expect(result.payment?.paymentId).toBe('payment-9');
+      expect(result.context?.tableLabel).toBe('M01');
+      expect(attemptFindFirstMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('rethrows the conflict when the attempt is still PENDING after rereading it', async () => {
+      attemptFindFirstMock.mockResolvedValue(pendingAttempt);
+      confirmRedirectMock.mockResolvedValue({
+        kind: 'SETTLED',
+        result: 'APPROVED',
+        providerReference: 'tbk-token-9',
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            billSplitParticipant: {
+              findUnique: jest.fn().mockResolvedValue(null),
+            },
+            paymentAttempt: {
+              updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            },
+          }),
+      );
+
+      await expect(service.execute({ tokenWs: 'tbk-token-9' })).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('does not swallow errors other than a conflict', async () => {
+      attemptFindFirstMock.mockResolvedValue(pendingAttempt);
+      confirmRedirectMock.mockRejectedValue(new Error('boom'));
+
+      await expect(service.execute({ tokenWs: 'tbk-token-9' })).rejects.toThrow(
+        'boom',
+      );
+      expect(attemptFindFirstMock).toHaveBeenCalledTimes(1);
     });
   });
 });

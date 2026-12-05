@@ -19,6 +19,9 @@ jest.mock('../../billing/application/lock-bill', () => ({
   lockAndReadBill: jest.fn().mockResolvedValue({ id: 'bill-1' }),
 }));
 jest.mock('./reserve-payment-attempt', () => ({
+  PARTICIPANT_NOT_PAYABLE_BODY: jest.requireActual<{
+    PARTICIPANT_NOT_PAYABLE_BODY: unknown;
+  }>('./reserve-payment-attempt').PARTICIPANT_NOT_PAYABLE_BODY,
   reservePaymentAttempt: jest.fn(
     (
       client: { paymentAttempt: { create: (args: unknown) => unknown } },
@@ -219,6 +222,60 @@ describe('PayBillSplitParticipantService', () => {
       }),
     );
     expect(attemptUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a participant that already paid or was cancelled with the stable PARTICIPANT_NOT_PAYABLE code', async () => {
+    participantFindUniqueMock.mockResolvedValue({
+      id: 'participant-1',
+      billSplitId: 'split-1',
+      status: BillSplitParticipantStatus.PAID,
+      allocatedAmount: new Prisma.Decimal(5000),
+      paidAmount: new Prisma.Decimal(5000),
+      billSplit: {
+        bill: {
+          id: 'bill-1',
+          status: BillStatus.OPEN,
+          branch: {
+            restaurantId: 'restaurant-1',
+            restaurant: { currency: 'CLP' },
+          },
+        },
+      },
+    });
+
+    await expect(service.execute('token', dto)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'PARTICIPANT_NOT_PAYABLE',
+        message: 'Este participante ya completó su pago o fue cancelado.',
+      },
+    });
+
+    expect(chargeExecuteMock).not.toHaveBeenCalled();
+    expect(attemptCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('reports PARTICIPANT_NOT_PAYABLE when the participant claim loses the race after the charge', async () => {
+    chargeExecuteMock.mockResolvedValue({
+      kind: 'SETTLED',
+      approved: true,
+      providerName: 'MERCADO_PAGO',
+      providerReference: 'ORD02',
+    });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          billSplitParticipant: {
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+    );
+
+    await expect(service.execute('token', dto)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'PARTICIPANT_NOT_PAYABLE' },
+    });
+    expect(compensateMock).toHaveBeenCalled();
   });
 
   it('fails the offline attempt when the participant claim loses the race', async () => {
