@@ -47,8 +47,10 @@ describe('AuthService sessions', () => {
   const staffUserFindUniqueMock = jest.fn();
   const staffUserUpdateMock = jest.fn();
   const executeRawMock = jest.fn();
+  const queryRawMock = jest.fn();
   const prisma = {
     $executeRaw: executeRawMock,
+    $queryRaw: queryRawMock,
     restaurant: { findUnique: restaurantFindUniqueMock },
     platformAdmin: { findMany: platformAdminFindManyMock },
     staffUser: {
@@ -173,6 +175,7 @@ describe('AuthService sessions', () => {
     staffUserFindUniqueMock.mockResolvedValue(staffRecord());
     staffUserUpdateMock.mockResolvedValue({});
     executeRawMock.mockResolvedValue(1);
+    queryRawMock.mockResolvedValue([{ attempts: 1, locked_until: null }]);
     isAvailableMock.mockResolvedValue(true);
     registerMock.mockResolvedValue(undefined);
     rotateMock.mockResolvedValue(true);
