@@ -1,11 +1,16 @@
 import { formatLocalDateTime } from './business-day';
-import type { ReceiptDocument, ReceiptLine } from './receipt-document';
+import {
+  ALLERGY_BANNER,
+  type ReceiptDocument,
+  type ReceiptLine,
+} from './receipt-document';
 
 export type StationTicketSnapshotItem = {
   quantity: number;
   name: string;
   notes: string | null;
   options: string[];
+  allergens?: string[];
 };
 
 export type StationTicketSnapshot = {
@@ -18,6 +23,7 @@ export type StationTicketSnapshot = {
   tableCode: string;
   customerLabel: string | null;
   orderNotes: string | null;
+  allergyAlert?: boolean;
   isQrOrder: boolean;
   staff: { firstName: string; lastName: string } | null;
   items: StationTicketSnapshotItem[];
@@ -75,12 +81,19 @@ export function buildReceiptDocument(
   snapshot: StationTicketSnapshot,
   options: { copies?: number } = {},
 ): ReceiptDocument {
-  const lines: ReceiptLine[] = snapshot.items.map((item) => ({
-    qty: item.quantity,
-    name: sanitizeText(item.name),
-    options: item.options.map(sanitizeText).filter((o) => o.length > 0),
-    note: optionalText(item.notes),
-  }));
+  const lines: ReceiptLine[] = snapshot.items.map((item) => {
+    const allergens = (item.allergens ?? [])
+      .map(sanitizeText)
+      .filter((value) => value.length > 0);
+
+    return {
+      qty: item.quantity,
+      name: sanitizeText(item.name),
+      options: item.options.map(sanitizeText).filter((o) => o.length > 0),
+      note: optionalText(item.notes),
+      ...(allergens.length > 0 ? { allergens } : {}),
+    };
+  });
 
   return {
     v: 1,
@@ -102,7 +115,7 @@ export function buildReceiptDocument(
       customerLabel: optionalText(snapshot.customerLabel),
       orderNotes: optionalText(snapshot.orderNotes),
     },
-    banners: [],
+    banners: snapshot.allergyAlert ? [ALLERGY_BANNER] : [],
     lines,
     footer: { qrPayload: null },
   };
@@ -216,7 +229,9 @@ export function buildVoidDocument(
   },
 ): ReceiptDocument {
   const banners = [
-    ...original.banners.filter((b) => !b.includes('REIMPRESO')),
+    ...original.banners.filter(
+      (b) => !b.includes('REIMPRESO') && b !== ALLERGY_BANNER,
+    ),
     formatLocalDateTime(input.now, input.timezone),
   ];
   const reason = optionalText(input.reason);

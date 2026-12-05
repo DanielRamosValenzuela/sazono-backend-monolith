@@ -128,6 +128,91 @@ describe('ListStationTicketsService', () => {
     });
   });
 
+  it('expone alergenos por plato y allergyAlert por ticket', async () => {
+    const base = {
+      id: 't1',
+      orderId: 'o1',
+      branchId: 'b1',
+      preparationStationId: 'st1',
+      status: StationTicketStatus.PENDING,
+      displayNumber: '#01-001',
+      sentAt: null,
+      startedAt: null,
+      completedAt: null,
+      preparationStation: { name: 'Cocina', stationType: 'KITCHEN' },
+      printJobs: [],
+    };
+    const order = (notes: string | null) => ({
+      id: 'o1',
+      billId: 'bill-1',
+      status: OrderStatus.ROUTED,
+      paymentPolicy: PaymentPolicy.POSTPAID,
+      source: 'WAITER',
+      notes,
+      createdByStaffUserId: null,
+      tableSession: {
+        isCounter: false,
+        ticketNumber: null,
+        customerLabel: null,
+        openedByStaffUserId: null,
+        table: { code: 'M01' },
+      },
+    });
+    const item = (
+      id: string,
+      notes: string | null,
+      menuItem: { dietaryTags: string[] } | null | undefined,
+    ) => ({
+      id,
+      orderItemId: `oi-${id}`,
+      quantity: 1,
+      status: 'PENDING',
+      orderItem: { nameSnapshot: id, notes, modifiers: [], menuItem },
+    });
+
+    findManyMock.mockResolvedValue([
+      {
+        ...base,
+        id: 't1',
+        order: order('alergia al maní'),
+        stationTicketItems: [
+          item('a', null, { dietaryTags: ['LACTOSE', 'VEGAN', 'GLUTEN'] }),
+          item('b', null, null),
+          item('c', null, undefined),
+        ],
+      },
+      {
+        ...base,
+        id: 't2',
+        order: order('normal'),
+        stationTicketItems: [item('d', 'tengo celiaquía', null)],
+      },
+      {
+        ...base,
+        id: 't3',
+        order: order('Galería, sin cebolla'),
+        stationTicketItems: [item('e', null, { dietaryTags: ['SPICY'] })],
+      },
+    ]);
+
+    const [t1, t2, t3] = await build().execute(authUser, { branchId: 'b1' });
+
+    expect(t1.allergyAlert).toBe(true);
+    expect(t1.items.map((i) => i.allergens)).toEqual([
+      ['GLUTEN', 'LACTOSE'],
+      [],
+      [],
+    ]);
+    expect(t2.allergyAlert).toBe(true);
+    expect(t3.allergyAlert).toBe(false);
+    expect(t3.items[0].allergens).toEqual([]);
+    expect(
+      findManyMock.mock.calls[0][0].select.stationTicketItems.select.orderItem
+        .select.menuItem,
+    ).toEqual({ select: { dietaryTags: true } });
+    expect(findManyMock).toHaveBeenCalledTimes(1);
+  });
+
   it('no devuelve tickets cancelados salvo que se pida ese estado', async () => {
     await build().execute(authUser, { branchId: 'b1' });
     await build().execute(authUser, {

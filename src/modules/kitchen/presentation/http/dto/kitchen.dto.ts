@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import { Transform, type TransformFnParams } from 'class-transformer';
 import { IsEnum, IsOptional, IsUUID, Length } from 'class-validator';
+import { ALLERGEN_TAGS } from '../../../../menus/domain/dietary-tags';
 
 export class ListStationTicketsQueryDto {
   @ApiProperty({ format: 'uuid' })
@@ -78,6 +79,9 @@ class StationTicketItemResponseDto {
 
   @ApiProperty({ type: [String], example: ['Huevo frito', 'Palta'] })
   modifiers!: string[];
+
+  @ApiProperty({ enum: ALLERGEN_TAGS, isArray: true, example: ['GLUTEN'] })
+  allergens!: string[];
 }
 
 export type StationTicketPrintStatus =
@@ -149,6 +153,13 @@ export class StationTicketResponseDto {
 
   @ApiProperty({ nullable: true, required: false })
   orderNotes!: string | null;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'Verdadero cuando las notas del pedido o de algún plato de este ticket mencionan alergia, celiaquía, intolerancia, gluten o lactosa.',
+  })
+  allergyAlert!: boolean;
 
   @ApiProperty({ nullable: true, required: false })
   sentAt!: string | null;

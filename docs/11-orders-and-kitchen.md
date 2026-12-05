@@ -74,6 +74,8 @@ Ver también `docs/50-contrato-de-errores-http.md` (forma del error) y `docs/56-
 - `POST /kitchen/station-tickets/:id/report { reason }` (3 a 250 caracteres) avisa por push a `ADMIN` y `SUPERVISOR` de un problema en un ticket `PENDING` o `IN_PROGRESS` y deja auditoria `STATION_TICKET_REPORTED`; no cancela ni toca la cuenta (cocina y barra no pueden cancelar)
 - al avanzar un ticket se sincronizan los `station_ticket_items` y los `order_items`
 - el estado comercial de la orden se recalcula desde sus tickets: todos listos -> `READY`, algunos listos -> `PARTIALLY_READY`, alguno en progreso -> `IN_PREPARATION`
+- alérgenos y aviso de alergia (`GET /kitchen/station-tickets` y `POST /kitchen/station-tickets/:id/status`, incluida la rama ya aplicada): cada item trae `allergens: string[]` (códigos `GLUTEN`, `LACTOSE`, `NUTS`, `EGG`, `SEAFOOD` tomados de `menu_items.dietary_tags`, ordenados; `[]` si no hay o el plato fue eliminado) y cada ticket trae `allergyAlert: boolean`, siempre presentes
+- `allergyAlert` es verdadero cuando `orders.notes` o la nota de algún plato del ticket coincide con palabras clave, sin distinguir tildes ni mayúsculas y solo al inicio de palabra: `alerg*`/`allerg*`, `anafila*`/`anaphyla*`, `celiac*`/`celiaq*`/`coeliac*`, `intoleran*`, `gluten`, `lactos*`. La nota del pedido marca todos sus tickets (cocina y barra); la nota de un plato solo marca el ticket de su estación. A propósito no disparan huevo, maní ni mariscos como palabras sueltas (aparecen como agregados): 'sin maní' sin la palabra alergia no activa el aviso. Es una ayuda, no un control médico
 
 ### Visibilidad en el tablero de cocina/barra
 

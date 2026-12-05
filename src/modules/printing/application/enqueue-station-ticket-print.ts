@@ -11,6 +11,10 @@ import {
   buildReceiptDocument,
   type StationTicketSnapshot,
 } from '../domain/receipt-builder';
+import {
+  allergenPrintLabels,
+  hasAllergyNote,
+} from '../../orders/domain/allergy-info';
 import { formatModifierLines } from '../../orders/domain/modifier-lines';
 import { printActivity } from '../domain/print-activity';
 
@@ -35,6 +39,7 @@ const TICKET_INCLUDE = {
     include: {
       orderItem: {
         include: {
+          menuItem: { select: { dietaryTags: true } },
           modifiers: {
             orderBy: [
               { depth: 'asc' as const },
@@ -59,6 +64,7 @@ export function loadStationTickets(
   return tx.stationTicket.findMany({
     where: { id: { in: stationTicketIds } },
     include: TICKET_INCLUDE,
+    relationLoadStrategy: 'join',
   });
 }
 
@@ -82,6 +88,10 @@ export function buildTicketSnapshot(
     tableCode: session.table.code,
     customerLabel: session.customerLabel,
     orderNotes: ticket.order.notes,
+    allergyAlert: hasAllergyNote([
+      ticket.order.notes,
+      ...ticket.stationTicketItems.map((item) => item.orderItem.notes),
+    ]),
     isQrOrder: ticket.order.source === 'QR',
     staff: ticket.order.createdByStaffUser,
     items: ticket.stationTicketItems.map((item) => ({
@@ -89,6 +99,7 @@ export function buildTicketSnapshot(
       name: item.orderItem.nameSnapshot,
       notes: item.orderItem.notes,
       options: formatModifierLines(item.orderItem.modifiers),
+      allergens: allergenPrintLabels(item.orderItem.menuItem?.dietaryTags),
     })),
   };
 }

@@ -14,6 +14,7 @@ import {
   renderHtmlDocument,
   renderHtmlFragment,
 } from './html.renderer';
+import { layoutReceipt } from './receipt-layout';
 import { renderText } from './text.renderer';
 
 const SENT_AT = new Date('2026-11-25T17:32:00.000Z');
@@ -395,5 +396,171 @@ describe('HTML renderer', () => {
     });
 
     expect(fragment.split('class="receipt"').length - 1).toBe(2);
+  });
+});
+
+describe('allergens and allergy banner', () => {
+  const withAllergens = (alert = false) =>
+    referenceDocument({
+      allergyAlert: alert,
+      items: [
+        {
+          quantity: 1,
+          name: 'Pizza 3 quesos',
+          notes: 'sin oregano',
+          options: ['Masa > Delgada'],
+          allergens: ['gluten', 'lactosa'],
+        },
+        {
+          quantity: 2,
+          name: 'pizza hawaiana',
+          notes: null,
+          options: ['Extra > Queso'],
+        },
+      ],
+    });
+
+  it('adds allergens to a line only when present', () => {
+    const doc = withAllergens();
+
+    expect(doc.lines[0].allergens).toEqual(['gluten', 'lactosa']);
+    expect('allergens' in doc.lines[1]).toBe(false);
+    expect(doc.banners).toEqual([]);
+    expect(
+      referenceDocument({
+        items: [
+          {
+            quantity: 1,
+            name: 'x',
+            notes: null,
+            options: [],
+            allergens: ['  ', ''],
+          },
+        ],
+      }).lines[0],
+    ).toEqual({ qty: 1, name: 'x', options: [], note: null });
+  });
+
+  it('adds the allergy banner when the snapshot has an alert', () => {
+    expect(withAllergens(true).banners).toEqual(['** ALERGIA **']);
+  });
+
+  it('removes the allergy banner on voids but keeps lines', () => {
+    const doc = buildReprintDocument(withAllergens(true), {
+      reprintNumber: 1,
+      now: SENT_AT,
+      timezone: 'America/Santiago',
+      byLabel: 'PEREZ, ANA',
+    });
+
+    expect(doc.banners[0]).toBe('** ALERGIA **');
+    expect(doc.banners[1]).toBe('*** REIMPRESO #1 ***');
+
+    const voided = buildVoidDocument(doc, {
+      now: SENT_AT,
+      timezone: 'America/Santiago',
+      reason: null,
+      byLabel: null,
+    });
+
+    expect(voided.banners).not.toContain('** ALERGIA **');
+    expect(voided.lines).toEqual(doc.lines);
+  });
+
+  it('keeps the allergy banner when delivery banners are added', () => {
+    const doc = withDeliveryBanners(withAllergens(true), {
+      now: new Date(SENT_AT.getTime() + 11 * 60_000),
+      attempts: 1,
+      retryUncertain: false,
+      lateMinutes: 10,
+    });
+
+    expect(doc.banners).toEqual([
+      '** ALERGIA **',
+      '** ATRASADA, pedido 14:32 **',
+    ]);
+  });
+
+  it.each([32, 35, 42, 48])(
+    'prints the allergens line between options and note at %i columns',
+    (columns) => {
+      const doc = referenceDocument({
+        items: [
+          {
+            quantity: 1,
+            name: 'Pizza',
+            notes: 'sin oregano',
+            options: ['Masa > Delgada'],
+            allergens: [
+              'gluten',
+              'lactosa',
+              'frutos secos',
+              'huevo',
+              'mariscos',
+            ],
+          },
+        ],
+      });
+      const rows = layoutReceipt(doc, columns);
+      const first = rows.findIndex((row) => row.text.includes('CONTIENE:'));
+      const note = rows.findIndex((row) => row.text.includes('* sin oregano'));
+      const option = rows.findIndex((row) => row.text.includes('Masa'));
+      const allergenRows = rows.filter(
+        (row, index) => index >= first && index < note && row.kind === 'text',
+      );
+
+      expect(option).toBeLessThan(first);
+      expect(first).toBeLessThan(note);
+      expect(rows[first].text.startsWith('     CONTIENE: gluten')).toBe(true);
+      expect(allergenRows.every((row) => row.bold)).toBe(true);
+      expect(allergenRows.map((row) => row.text).join(' ')).toContain(
+        'mariscos',
+      );
+      expect(allergenRows.every((row) => row.text.length <= columns)).toBe(
+        true,
+      );
+    },
+  );
+
+  it('centers the banner in double size when it fits and in size 1 otherwise', () => {
+    const doc = withAllergens(true);
+    const wide = layoutReceipt(doc, 32).find(
+      (row) => row.text === '** ALERGIA **',
+    );
+    const narrow = layoutReceipt(doc, 24).find(
+      (row) => row.text === '** ALERGIA **',
+    );
+
+    expect(wide).toMatchObject({ align: 'center', bold: true, size: 2 });
+    expect(narrow).toMatchObject({ align: 'center', bold: true, size: 1 });
+  });
+
+  it('renders text, html and escpos with the new rows', () => {
+    const doc = withAllergens(true);
+
+    expect(renderText(doc, 32)).toContain('CONTIENE: gluten, lactosa');
+    expect(renderText(doc, 32)).toContain('** ALERGIA **');
+    expect(
+      renderHtmlFragment(doc, { columns: 32, paperWidthMm: 58, copies: 1 }),
+    ).toContain('class="row bold">     CONTIENE: gluten, lactosa');
+
+    const hex = toHex(
+      renderEscPos(doc, { columns: 32, codepage: 'cp858', copies: 1 }),
+    );
+    const encoded = toHex(
+      Uint8Array.from(encodeText('     CONTIENE: gluten, lactosa', 'cp858')),
+    );
+    const banner = toHex(Uint8Array.from(encodeText('** ALERGIA **', 'cp858')));
+
+    expect(hex).toContain('1b 45 01 1d 21 00 ' + encoded);
+    expect(hex).toContain('1b 45 01 1d 21 11 ' + banner);
+  });
+
+  it('leaves a document without allergens identical to the golden layout', () => {
+    expect(
+      layoutReceipt(referenceDocument(), 32).some((row) =>
+        row.text.includes('CONTIENE'),
+      ),
+    ).toBe(false);
   });
 });

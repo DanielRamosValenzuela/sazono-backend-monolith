@@ -8,6 +8,7 @@ import type {
   StationTicketStatus,
 } from '@prisma/client';
 import { COUNTER_TABLE_CODE } from '../../floor/domain/counter-table';
+import { allergensOf, hasAllergyNote } from '../../orders/domain/allergy-info';
 import { formatModifierLines } from '../../orders/domain/modifier-lines';
 import type {
   StationTicketPrintDto,
@@ -55,6 +56,7 @@ export type StationTicketWithRelations = {
     orderItem: {
       nameSnapshot: string;
       notes: string | null;
+      menuItem?: { dietaryTags: string[] } | null;
       modifiers: Array<{
         id: string;
         parentOrderItemModifierId: string | null;
@@ -111,6 +113,7 @@ export const STATION_TICKET_SELECT = {
         select: {
           nameSnapshot: true,
           notes: true,
+          menuItem: { select: { dietaryTags: true } },
           modifiers: {
             orderBy: [
               { depth: 'asc' as const },
@@ -171,6 +174,10 @@ export const mapStationTicket = (
   ticketNumber: ticket.order.tableSession.ticketNumber,
   customerLabel: ticket.order.tableSession.customerLabel,
   orderNotes: ticket.order.notes,
+  allergyAlert: hasAllergyNote([
+    ticket.order.notes,
+    ...ticket.stationTicketItems.map((item) => item.orderItem.notes),
+  ]),
   sentAt: ticket.sentAt?.toISOString() ?? null,
   startedAt: ticket.startedAt?.toISOString() ?? null,
   completedAt: ticket.completedAt?.toISOString() ?? null,
@@ -182,5 +189,6 @@ export const mapStationTicket = (
     status: item.status,
     notes: item.orderItem.notes,
     modifiers: formatModifierLines(item.orderItem.modifiers),
+    allergens: allergensOf(item.orderItem.menuItem?.dietaryTags),
   })),
 });
