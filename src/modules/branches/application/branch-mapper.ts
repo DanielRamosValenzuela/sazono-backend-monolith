@@ -1,5 +1,6 @@
 import type { Branch, BranchSettings } from '@prisma/client';
 import { isQrOrderingEnabled } from '../../floor/domain/qr-branch-availability';
+import { parseStoredOpeningHours } from '../../menus/domain/availability-schedule';
 import type { BranchResponseDto } from '../presentation/http/dto/branch.dto';
 import type { TipConfig } from './branch-tip-config.service';
 
@@ -34,6 +35,7 @@ export function mapBranchToResponse(
         branch.settings?.discountApprovalAmount?.toString() ?? null,
       requireOpenCashSession: branch.settings?.requireOpenCashSession ?? false,
       businessDayStartHour: branch.settings?.businessDayStartHour ?? 4,
+      openingHours: parseStoredOpeningHours(branch.settings?.openingHours),
       ...(tipConfig ?? {}),
     },
   };

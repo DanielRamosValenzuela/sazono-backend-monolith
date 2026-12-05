@@ -130,3 +130,66 @@ describe('UpdateBranchDto tip settings', () => {
     }
   });
 });
+
+describe('UpdateBranchDto opening hours', () => {
+  const window = { day: 1, open: '08:00', close: '20:00' };
+  const body = (openingHours: unknown) => ({
+    settings: { openingHours },
+  });
+
+  it('accepts a list of windows, null and an omitted key', async () => {
+    expect(await fieldsOf(UpdateBranchDto, body([window]))).toBe('[]');
+    expect(await fieldsOf(UpdateBranchDto, body(null))).toBe('[]');
+    expect(await fieldsOf(UpdateBranchDto, { settings: {} })).toBe('[]');
+    expect(
+      await fieldsOf(UpdateBranchDto, {
+        settings: { openingHours: undefined },
+      }),
+    ).toBe('[]');
+  });
+
+  it('lets an empty list reach the service, which answers OPENING_HOURS_EMPTY', async () => {
+    expect(await fieldsOf(UpdateBranchDto, body([]))).toBe('[]');
+  });
+
+  it('accepts a window that closes after midnight and 28 windows', async () => {
+    expect(
+      await fieldsOf(
+        UpdateBranchDto,
+        body([{ day: 5, open: '20:00', close: '02:00' }]),
+      ),
+    ).toBe('[]');
+    expect(
+      await fieldsOf(
+        UpdateBranchDto,
+        body(Array.from({ length: 28 }, () => window)),
+      ),
+    ).toBe('[]');
+  });
+
+  it.each([
+    ['29 windows', Array.from({ length: 29 }, () => window)],
+    ['a day of 0', [{ ...window, day: 0 }]],
+    ['a day of 8', [{ ...window, day: 8 }]],
+    ['a fractional day', [{ ...window, day: 1.5 }]],
+    ['24:00', [{ ...window, close: '24:00' }]],
+    ['a one digit hour', [{ ...window, open: '8:00' }]],
+    ['a missing close', [{ day: 1, open: '08:00' }]],
+    ['an unknown key inside a window', [{ ...window, extra: true }]],
+    ['a value that is not a list', 'abierto'],
+    ['a list of strings', ['08:00']],
+  ])('rejects %s', async (_label, openingHours) => {
+    expect(await fieldsOf(UpdateBranchDto, body(openingHours))).toContain(
+      'openingHours',
+    );
+  });
+
+  it('rejects opening hours on CreateBranchDto because creation does not take them', async () => {
+    expect(
+      await fieldsOf(CreateBranchDto, {
+        name: 'Sucursal',
+        settings: { openingHours: [window] },
+      }),
+    ).toContain('openingHours');
+  });
+});

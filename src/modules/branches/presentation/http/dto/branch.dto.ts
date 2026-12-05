@@ -12,6 +12,7 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  Matches,
   Max,
   Min,
   ValidateNested,
@@ -20,6 +21,39 @@ import { TrimmedString } from '../../../../../common/validation/trimmed-string.d
 
 export const QR_PAYMENT_MODES = ['prepaid_order'] as const;
 export const AUTO_DELIVER_MAX_MINUTES = 1440;
+export const OPENING_HOURS_MAX_WINDOWS = 28;
+
+const TIME_OF_DAY_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TIME_OF_DAY_MESSAGE = 'La hora debe tener el formato HH:mm (24 horas).';
+
+export class OpeningWindowDto {
+  @ApiProperty({
+    example: 1,
+    minimum: 1,
+    maximum: 7,
+    description:
+      'Dia de la semana en que abre la franja (1 = lunes a 7 = domingo).',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  day!: number;
+
+  @ApiProperty({
+    example: '08:00',
+    description: 'Hora de apertura HH:mm (24 h).',
+  })
+  @Matches(TIME_OF_DAY_PATTERN, { message: TIME_OF_DAY_MESSAGE })
+  open!: string;
+
+  @ApiProperty({
+    example: '20:00',
+    description:
+      'Hora de cierre HH:mm (24 h): ultima hora en que se aceptan pedidos por QR. Si es menor o igual que open, cierra al dia siguiente (00:00 = fin del dia).',
+  })
+  @Matches(TIME_OF_DAY_PATTERN, { message: TIME_OF_DAY_MESSAGE })
+  close!: string;
+}
 
 class UpdateBranchSettingsDto {
   @ApiPropertyOptional()
@@ -139,6 +173,20 @@ class UpdateBranchSettingsDto {
   businessDayStartHour?: number;
 
   @ApiPropertyOptional({
+    type: [OpeningWindowDto],
+    nullable: true,
+    maxItems: OPENING_HOURS_MAX_WINDOWS,
+    description:
+      'Horario semanal de atencion de pedidos QR (maximo 4 franjas por dia, sin traslapes). null borra el horario; un arreglo vacio es invalido.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(OPENING_HOURS_MAX_WINDOWS)
+  @ValidateNested({ each: true })
+  @Type(() => OpeningWindowDto)
+  openingHours?: OpeningWindowDto[] | null;
+
+  @ApiPropertyOptional({
     example: 10,
     description:
       'Propina sugerida (porcentaje 0 a 30) que sale preseleccionada al pagar por QR. 0 deja la propina en cero.',
@@ -234,6 +282,15 @@ class BranchSettingsResponseDto {
 
   @ApiProperty({ example: 4 })
   businessDayStartHour!: number;
+
+  @ApiProperty({
+    type: [OpeningWindowDto],
+    nullable: true,
+    required: false,
+    description:
+      'Horario semanal de atencion de pedidos QR. null = sin horario (solo manda el interruptor manual). La clave siempre viaja; ausente solo con un backend antiguo.',
+  })
+  openingHours!: OpeningWindowDto[] | null;
 
   @ApiPropertyOptional({
     example: 0,
