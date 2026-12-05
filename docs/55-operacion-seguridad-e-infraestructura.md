@@ -193,6 +193,24 @@ Apagar los jobs no cubre el estado que cada instancia guarda en su propia memori
 
 Con dos instancias activas cada una llevaría sus propios contadores y cachés (por ejemplo, un aviso del comensal registrado en una no se vería desde la otra): es parte del supuesto de una sola instancia.
 
+## Dependencias y auditoría de vulnerabilidades
+
+El 2026-12-05 `npm audit` del backend informa 0 vulnerabilidades (antes 29: 24 altas y 5 moderadas, casi todas por `glob` y `minimatch` anidados en las herramientas de desarrollo). Se logró sin `npm audit fix --force`, con la sección `overrides` de `package.json`:
+
+| Override | Valor | Por qué |
+| --- | --- | --- |
+| `glob` | `14.0.7` y, dentro de él, `minimatch` `11.0.10` | corrige los avisos de `glob` y de su `minimatch` anidado (sin la parte anidada queda 1 aviso bajo) |
+| `@typescript-eslint/typescript-estree`, `test-exclude`, `rimraf` | `minimatch` `11.0.10` | los tres traían un `minimatch` 11 antiguo |
+| `effect` | `3.22.6` | dependencia transitiva de Prisma (`@prisma/config`) con un aviso alto |
+| `@hono/node-server`, `@opentelemetry/instrumentation-http` | versiones fijas | de rondas anteriores |
+
+Reglas para mantenerlo:
+
+- Después de cambiar una dependencia: `npm install`, `npm audit`, `npx prisma validate`, `npx tsc --noEmit`, `npm run lint`, `npm test` y `npm run build`.
+- Al subir de versión Nest, Jest, ESLint o Prisma, revisar si cada override sigue haciendo falta: un override fija la versión también para quien pida un rango distinto y puede romper el paquete que lo pide (por eso `npm run test:cov` usa el proveedor `v8`, más abajo).
+- Si aparece un aviso nuevo, primero `npm audit fix` sin `--force`; si propone un cambio mayor, decidirlo aparte y dejarlo anotado aquí.
+- `npm install` avisa (`allow-scripts`) que 6 paquetes tienen scripts de instalación sin aprobar: `@firebase/util`, `@prisma/engines`, `@scarf/scarf`, `prisma`, `protobufjs` y `unrs-resolver`. No es una vulnerabilidad. Si npm llega a exigir aprobarlos, usar `npm approve-scripts` (lo indica el propio aviso). El `postinstall` del proyecto es `prisma generate`.
+
 ## Cobertura de tests
 
 `npm run test:cov` usa el proveedor `v8` (`coverageProvider` en `package.json`) porque el override de `glob@14` rompe `babel-plugin-istanbul`.

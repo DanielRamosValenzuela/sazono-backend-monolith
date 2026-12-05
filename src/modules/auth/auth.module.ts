@@ -26,7 +26,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       useFactory: (configService: ConfigService) => {
         const expiresIn = (configService.get<string>(
           'JWT_ACCESS_TOKEN_EXPIRES_IN',
-        ) ?? '8h') as StringValue;
+        ) ?? '15m') as StringValue;
 
         return {
           secret:

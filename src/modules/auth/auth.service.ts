@@ -798,7 +798,7 @@ export class AuthService {
     session?: { familyId: string },
   ): Promise<SignedTokens> {
     const expiresIn =
-      this.configService.get<string>('JWT_ACCESS_TOKEN_EXPIRES_IN') ?? '8h';
+      this.configService.get<string>('JWT_ACCESS_TOKEN_EXPIRES_IN') ?? '15m';
     const refreshTokenExpiresIn = (this.configService.get<string>(
       'JWT_REFRESH_TOKEN_EXPIRES_IN',
     ) ?? DEFAULT_REFRESH_TOKEN_EXPIRES_IN) as StringValue;
