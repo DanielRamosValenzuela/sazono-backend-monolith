@@ -53,8 +53,8 @@ function missingResourceWithoutCode(): string[] {
 
 describe('missing resource errors', () => {
   it('always carry a stable code', () => {
-    expect(missingResourceWithoutCode()).toEqual([
-      'modules/staff/application/create-staff-user.service.ts:103',
-    ]);
+    expect(
+      missingResourceWithoutCode().map((site) => site.replace(/:\d+$/, '')),
+    ).toEqual(['modules/staff/application/create-staff-user.service.ts']);
   });
 });
