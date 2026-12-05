@@ -97,16 +97,20 @@
   "overrides": {
     "@hono/node-server": "1.19.13",
     "@opentelemetry/instrumentation-http": "0.222.0",
-    "glob": "14.0.2",
+    "glob": {
+      ".": "14.0.7",
+      "minimatch": "11.0.10"
+    },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "test-exclude": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "rimraf": {
-      "minimatch": "11.0.1"
-    }
+      "minimatch": "11.0.10"
+    },
+    "effect": "3.22.6"
   },
   "jest": {
     "moduleFileExtensions": [
