@@ -80,6 +80,33 @@ describe('FinalizePaymentService cash session link', () => {
     expect(tx.payment.create).toHaveBeenCalledTimes(1);
   });
 
+  it('links the payment to its attempt so a keyed retry can find the original payment', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, input);
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ paymentAttemptId: 'a1' }),
+      }),
+    );
+  });
+
+  it('does not link the payment when the attempt row is written after the payment', async () => {
+    const tx = buildTx({ sessionId: 'cs1' });
+
+    await service.execute(tx as never, {
+      ...input,
+      attemptAlreadySucceeded: true,
+    });
+
+    expect(tx.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ paymentAttemptId: null }),
+      }),
+    );
+  });
+
   it('still refuses a payment whose attempt was already resolved by someone else', async () => {
     const tx = buildTx({ sessionId: 'cs1' });
     tx.paymentAttempt.updateMany.mockResolvedValue({ count: 0 });

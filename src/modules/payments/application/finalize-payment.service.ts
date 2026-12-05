@@ -69,6 +69,9 @@ export class FinalizePaymentService {
     return tx.payment.create({
       data: {
         billId: input.billId,
+        paymentAttemptId: input.attemptAlreadySucceeded
+          ? null
+          : input.attemptId,
         billSplitParticipantId: input.billSplitParticipantId ?? null,
         amount: input.amount,
         currency: input.currency,

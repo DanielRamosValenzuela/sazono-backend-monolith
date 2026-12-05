@@ -99,6 +99,7 @@ export class SettleBillPaymentService {
     tipDelta: Prisma.Decimal,
     checkout?: ChargePaymentCheckout,
     collector?: PaymentCollector,
+    attemptIdempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     const lookup = this.buildIdempotencyLookup(
       bill.id,
@@ -108,7 +109,15 @@ export class SettleBillPaymentService {
     );
 
     if (!lookup) {
-      return this.settle(channel, bill, amount, tipDelta, checkout, collector);
+      return this.settle(
+        channel,
+        bill,
+        amount,
+        tipDelta,
+        checkout,
+        collector,
+        attemptIdempotencyKey,
+      );
     }
 
     try {
@@ -119,6 +128,7 @@ export class SettleBillPaymentService {
         tipDelta,
         checkout,
         collector,
+        attemptIdempotencyKey,
       );
     } catch (error) {
       const booked = await this.findBookedPayment(lookup);
@@ -170,6 +180,7 @@ export class SettleBillPaymentService {
     tipDelta: Prisma.Decimal,
     checkout?: ChargePaymentCheckout,
     collector?: PaymentCollector,
+    attemptIdempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     if (!PAYABLE_BILL_STATUSES.includes(bill.status)) {
       throw billNotPayableException();
@@ -206,6 +217,7 @@ export class SettleBillPaymentService {
       provider: this.offlinePaymentRecorder.providerName,
       principalAmount: amount,
       checkPaymentInReview: true,
+      idempotencyKey: attemptIdempotencyKey,
     });
 
     let charge: ChargePaymentResult | undefined;

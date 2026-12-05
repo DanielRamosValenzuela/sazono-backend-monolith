@@ -254,3 +254,83 @@ describe('CreateDinerBillSplitDto validation', () => {
     ).toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 });
+
+describe('QrPaymentsController diner payment routes', () => {
+  const payOrder = jest.fn().mockResolvedValue({ paymentId: 'p-1' });
+  const payBill = jest.fn().mockResolvedValue({ paymentId: 'p-2' });
+  const payParticipant = jest.fn().mockResolvedValue({ paymentId: 'p-3' });
+  const controller = new QrPaymentsController(
+    { execute: payOrder } as unknown as PayQrOrderService,
+    { execute: payBill } as unknown as PayQrBillService,
+    {} as GetQrBillService,
+    {} as GetQrOrderPaymentStatusService,
+    {} as GetQrPaymentConfigService,
+    { execute: payParticipant } as unknown as PayBillSplitParticipantService,
+    {} as GetBillSplitParticipantService,
+    {} as StartRedirectPaymentService,
+    {} as GetQrBillSplitService,
+    {} as CreateDinerBillSplitService,
+    {} as CancelBillSplitService,
+  );
+  const ORDER = '44444444-4444-4444-8444-444444444444';
+  const KEY = 'intent-0123456789';
+  const calls = {
+    order: (key?: string) =>
+      controller.payQrOrder(QR, ORDER, { tipAmount: '0' }, key),
+    bill: (key?: string) => controller.payQrBill(QR, { amount: '1000' }, key),
+    participant: (key?: string) =>
+      controller.payBillSplitParticipant('part-token', {}, key),
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('forwards a valid Idempotency-Key to the three payment services', async () => {
+    await calls.order(KEY);
+    await calls.bill(KEY);
+    await calls.participant(KEY);
+
+    expect(payOrder).toHaveBeenCalledWith(QR, ORDER, expect.anything(), KEY);
+    expect(payBill).toHaveBeenCalledWith(QR, expect.anything(), KEY);
+    expect(payParticipant).toHaveBeenCalledWith(
+      'part-token',
+      expect.anything(),
+      KEY,
+    );
+  });
+
+  it('passes undefined to the services when the header is missing', async () => {
+    await calls.order();
+    await calls.bill();
+    await calls.participant();
+
+    expect(payOrder.mock.calls[0][3]).toBeUndefined();
+    expect(payBill.mock.calls[0][2]).toBeUndefined();
+    expect(payParticipant.mock.calls[0][2]).toBeUndefined();
+  });
+
+  it.each(['order', 'bill', 'participant'] as const)(
+    'rejects a malformed Idempotency-Key on the %s route with PAYMENT_IDEMPOTENCY_KEY_INVALID',
+    (route) => {
+      for (const key of ['short', 'has spaces in it', 'x'.repeat(101), '']) {
+        let thrown: unknown;
+
+        try {
+          void calls[route](key);
+        } catch (error) {
+          thrown = error;
+        }
+
+        expect(thrown).toBeInstanceOf(BadRequestException);
+        expect(
+          (thrown as BadRequestException).getResponse() as { code: string },
+        ).toMatchObject({ code: 'PAYMENT_IDEMPOTENCY_KEY_INVALID' });
+      }
+
+      expect(payOrder).not.toHaveBeenCalled();
+      expect(payBill).not.toHaveBeenCalled();
+      expect(payParticipant).not.toHaveBeenCalled();
+    },
+  );
+});

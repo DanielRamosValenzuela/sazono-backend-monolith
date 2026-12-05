@@ -45,6 +45,11 @@ import {
   FinalizePaymentService,
   PaymentSource,
 } from './finalize-payment.service';
+import { toBillAfterPayment } from './idempotent-payment';
+import {
+  evaluateAttemptReplay,
+  findAttemptByKey,
+} from './payment-attempt-idempotency';
 import { mapPaymentResult } from './payment-result-mapper';
 import {
   OFFLINE_PAYMENT_RECORDER,
@@ -88,6 +93,7 @@ export class PayQrOrderService {
     qrToken: string,
     orderId: string,
     dto: PayQrOrderDto,
+    idempotencyKey?: string,
   ): Promise<PaymentResultResponseDto> {
     const table = await this.prisma.table.findUnique({
       where: {
@@ -99,25 +105,52 @@ export class PayQrOrderService {
       throw new NotFoundException('El QR indicado no esta disponible.');
     }
 
-    const order = await this.prisma.order.findUnique({
-      where: {
-        id: orderId,
-      },
-      include: {
-        orderItems: true,
-        tableSession: true,
-        branch: {
-          include: {
-            restaurant: true,
+    const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
+
+    if (tipDelta.lt(0)) {
+      throw new BadRequestException('La propina no puede ser negativa.');
+    }
+
+    const [order, keyedAttempt] = await Promise.all([
+      this.prisma.order.findUnique({
+        where: {
+          id: orderId,
+        },
+        include: {
+          orderItems: true,
+          tableSession: true,
+          branch: {
+            include: {
+              restaurant: true,
+            },
           },
         },
-      },
-    });
+      }),
+      idempotencyKey
+        ? findAttemptByKey(this.prisma, idempotencyKey, { tableId: table.id })
+        : null,
+    ]);
 
     if (!order || order.tableSession.tableId !== table.id) {
       throw new NotFoundException(
         'La orden indicada no pertenece a la mesa del QR.',
       );
+    }
+
+    const replay = evaluateAttemptReplay(keyedAttempt, {
+      tipAmount: tipDelta,
+      orderId: order.id,
+    });
+
+    if (replay) {
+      const paidBill = await this.prisma.bill.findUniqueOrThrow({
+        where: { id: order.billId },
+      });
+
+      return mapPaymentResult(replay.payment, toBillAfterPayment(paidBill), {
+        orderId: order.id,
+        status: order.status,
+      });
     }
 
     if (!PAYABLE_ORDER_STATUSES.includes(order.status)) {
@@ -127,12 +160,6 @@ export class PayQrOrderService {
     }
 
     assertQrOrderSessionActive(order.tableSession.status);
-
-    const tipDelta = new Prisma.Decimal(dto.tipAmount ?? 0);
-
-    if (tipDelta.lt(0)) {
-      throw new BadRequestException('La propina no puede ser negativa.');
-    }
 
     const checkout = buildCheckoutFromDto(dto);
 
@@ -158,6 +185,7 @@ export class PayQrOrderService {
       amount: paidAmount,
       tipAmount: tipDelta,
       provider: this.offlinePaymentRecorder.providerName,
+      idempotencyKey,
     });
 
     let charge: ChargePaymentResult | undefined;

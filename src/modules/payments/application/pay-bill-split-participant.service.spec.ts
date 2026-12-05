@@ -310,4 +310,133 @@ describe('PayBillSplitParticipantService', () => {
       },
     });
   });
+
+  describe('with an Idempotency-Key', () => {
+    const KEY = 'split-key-0001';
+    const succeededAttempt = (overrides: Record<string, unknown> = {}) => ({
+      id: 'attempt-9',
+      billId: 'bill-1',
+      orderId: null,
+      billSplitParticipantId: 'participant-1',
+      amount: new Prisma.Decimal(5300),
+      tipAmount: new Prisma.Decimal(300),
+      status: PaymentAttemptStatus.SUCCEEDED,
+      providerReference: 'ORD9',
+      payment: {
+        id: 'payment-9',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(5300),
+        currency: 'CLP',
+        provider: 'MERCADO_PAGO',
+        providerReference: 'ORD9',
+        status: 'PAID',
+        paidAt: new Date('2026-12-05T12:00:00.000Z'),
+      },
+      ...overrides,
+    });
+    const paidParticipant = () => ({
+      id: 'participant-1',
+      billSplitId: 'split-1',
+      status: BillSplitParticipantStatus.PAID,
+      allocatedAmount: new Prisma.Decimal(5000),
+      paidAmount: new Prisma.Decimal(5000),
+      billSplit: {
+        bill: {
+          id: 'bill-1',
+          status: BillStatus.PAID,
+          subtotalAmount: new Prisma.Decimal(5000),
+          discountAmount: new Prisma.Decimal(0),
+          tipAmount: new Prisma.Decimal(300),
+          totalAmount: new Prisma.Decimal(5300),
+          remainingAmount: new Prisma.Decimal(0),
+          branch: {
+            restaurantId: 'restaurant-1',
+            restaurant: { currency: 'CLP' },
+          },
+        },
+      },
+    });
+
+    it('returns the original payment for a PAID participant without charging', async () => {
+      participantFindUniqueMock.mockResolvedValue(paidParticipant());
+      attemptFindFirstMock.mockResolvedValue(succeededAttempt());
+
+      const result = await service.execute('token', dto, KEY);
+
+      expect(result).toMatchObject({
+        paymentId: 'payment-9',
+        providerReference: 'ORD9',
+        bill: {
+          billId: 'bill-1',
+          status: BillStatus.PAID,
+          remainingAmount: '0',
+        },
+        order: null,
+      });
+      expect(attemptFindFirstMock.mock.calls[0][0]).toMatchObject({
+        where: { idempotencyKey: KEY, billId: 'bill-1' },
+      });
+      expect(chargeExecuteMock).not.toHaveBeenCalled();
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+    });
+
+    it('rejects the key with another tip as PAYMENT_IDEMPOTENCY_KEY_REUSED', async () => {
+      participantFindUniqueMock.mockResolvedValue(paidParticipant());
+      attemptFindFirstMock.mockResolvedValue(succeededAttempt());
+
+      await expect(
+        service.execute('token', { ...(dto as object), tipAmount: '900' }, KEY),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED' },
+      });
+      expect(chargeExecuteMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects the key of another participant of the same bill', async () => {
+      attemptFindFirstMock.mockResolvedValue(
+        succeededAttempt({ billSplitParticipantId: 'participant-2' }),
+      );
+
+      await expect(service.execute('token', dto, KEY)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED' },
+      });
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+    });
+
+    it('passes the key to the attempt reservation when there is no previous attempt', async () => {
+      chargeExecuteMock.mockResolvedValue({
+        kind: 'PENDING',
+        providerName: 'MERCADO_PAGO',
+        providerReference: 'ORD01',
+      });
+
+      await expect(service.execute('token', dto, KEY)).rejects.toMatchObject({
+        response: { code: 'PAYMENT_IN_REVIEW' },
+      });
+
+      expect(attemptCreateMock).toHaveBeenCalledWith({
+        data: expect.objectContaining({ idempotencyKey: KEY }),
+      });
+    });
+
+    it('does not look up attempts by key without the header', async () => {
+      chargeExecuteMock.mockResolvedValue({
+        kind: 'PENDING',
+        providerName: 'MERCADO_PAGO',
+        providerReference: 'ORD01',
+      });
+
+      await expect(service.execute('token', dto)).rejects.toMatchObject({
+        response: { code: 'PAYMENT_IN_REVIEW' },
+      });
+
+      for (const call of attemptFindFirstMock.mock.calls as Array<
+        [{ where: Record<string, unknown> }]
+      >) {
+        expect(call[0].where).not.toHaveProperty('idempotencyKey');
+      }
+    });
+  });
 });

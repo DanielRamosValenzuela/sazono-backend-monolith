@@ -10,6 +10,7 @@ import {
 } from '@prisma/client';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import { ChargePaymentService } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import { FinalizePaymentService } from './finalize-payment.service';
@@ -582,5 +583,217 @@ describe('PayQrOrderService', () => {
     await expect(
       service.execute('qr-token-1', 'order-1', {}),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  describe('with an Idempotency-Key', () => {
+    const KEY = 'diner-key-0001';
+    const emitMock = jest.fn();
+    const chargeExecuteMock = jest.fn();
+    const keyedService = () =>
+      new PayQrOrderService(
+        prisma,
+        offlinePaymentRecorder,
+        { execute: chargeExecuteMock } as unknown as ChargePaymentService,
+        finalizePaymentService,
+        failPaymentService,
+        { emit: emitMock } as unknown as EventEmitter2,
+        approvedChargeCompensation,
+      );
+    const succeededAttempt = (overrides: Record<string, unknown> = {}) => ({
+      id: 'attempt-9',
+      billId: 'bill-1',
+      orderId: 'order-1',
+      billSplitParticipantId: null,
+      amount: new Prisma.Decimal(12800),
+      tipAmount: new Prisma.Decimal(1000),
+      status: PaymentAttemptStatus.SUCCEEDED,
+      providerReference: 'ORD9',
+      payment: {
+        id: 'payment-9',
+        billId: 'bill-1',
+        amount: new Prisma.Decimal(12800),
+        currency: 'CLP',
+        provider: 'MERCADO_PAGO',
+        providerReference: 'ORD9',
+        status: PaymentStatus.PAID,
+        paidAt: new Date('2026-12-05T12:00:00.000Z'),
+      },
+      ...overrides,
+    });
+    const paidBill = {
+      id: 'bill-1',
+      status: BillStatus.PAID,
+      subtotalAmount: new Prisma.Decimal(11800),
+      discountAmount: new Prisma.Decimal(0),
+      tipAmount: new Prisma.Decimal(1000),
+      totalAmount: new Prisma.Decimal(12800),
+      remainingAmount: new Prisma.Decimal(0),
+    };
+
+    it('returns the original payment on a SUCCEEDED replay even though the order is already ROUTED and never charges again', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue({
+        ...awaitingOrder,
+        status: OrderStatus.ROUTED,
+      });
+      attemptFindFirstMock.mockResolvedValueOnce(succeededAttempt());
+      billFindUniqueOrThrowMock.mockResolvedValue(paidBill);
+
+      const result = await keyedService().execute(
+        'qr-token',
+        'order-1',
+        { tipAmount: '1000', cardToken: 'other-card', paymentMethodId: 'visa' },
+        KEY,
+      );
+
+      expect(result).toMatchObject({
+        paymentId: 'payment-9',
+        providerReference: 'ORD9',
+        order: { orderId: 'order-1', status: OrderStatus.ROUTED },
+        bill: { status: BillStatus.PAID, remainingAmount: '0' },
+      });
+      expect(chargeExecuteMock).not.toHaveBeenCalled();
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+      expect(enqueueStationTicketPrintsAfterCommit).not.toHaveBeenCalled();
+      expect(emitMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it('scopes the key lookup to the table of the QR', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+      chargeExecuteMock.mockResolvedValue({
+        kind: 'PENDING',
+        providerName: 'MERCADO_PAGO',
+        providerReference: 'ORD01',
+      });
+      attemptUpdateMock.mockResolvedValue({});
+
+      await expect(
+        keyedService().execute(
+          'qr-token',
+          'order-1',
+          { cardToken: 't', paymentMethodId: 'visa', installments: 1 },
+          KEY,
+        ),
+      ).rejects.toThrow(/en revision/);
+
+      expect(attemptFindFirstMock.mock.calls[0][0]).toMatchObject({
+        where: {
+          idempotencyKey: KEY,
+          bill: { tableSession: { tableId: 'table-1' } },
+        },
+      });
+      expect(attemptCreateMock).toHaveBeenCalledWith({
+        data: expect.objectContaining({ idempotencyKey: KEY }),
+      });
+    });
+
+    it('does not query by key nor persist one without the header', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+      attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+      chargeExecuteMock.mockResolvedValue({
+        kind: 'PENDING',
+        providerName: 'MERCADO_PAGO',
+        providerReference: 'ORD01',
+      });
+      attemptUpdateMock.mockResolvedValue({});
+
+      await expect(
+        keyedService().execute('qr-token', 'order-1', {
+          cardToken: 't',
+          paymentMethodId: 'visa',
+          installments: 1,
+        }),
+      ).rejects.toThrow(/en revision/);
+
+      for (const call of attemptFindFirstMock.mock.calls as Array<
+        [{ where: Record<string, unknown> }]
+      >) {
+        expect(call[0].where).not.toHaveProperty('idempotencyKey');
+      }
+      expect(
+        (
+          attemptCreateMock.mock.calls[0] as [{ data: Record<string, unknown> }]
+        )[0].data.idempotencyKey,
+      ).toBeUndefined();
+    });
+
+    it('rejects a key that belongs to another order of the same table without reserving anything', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+      attemptFindFirstMock.mockResolvedValueOnce(
+        succeededAttempt({ orderId: 'order-2' }),
+      );
+
+      await expect(
+        keyedService().execute(
+          'qr-token',
+          'order-1',
+          { tipAmount: '1000' },
+          KEY,
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IDEMPOTENCY_KEY_REUSED' },
+      });
+
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+      expect(chargeExecuteMock).not.toHaveBeenCalled();
+    });
+
+    it('answers PAYMENT_IN_PROGRESS while the first attempt with the key is still pending', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue(awaitingOrder);
+      attemptFindFirstMock.mockResolvedValueOnce(
+        succeededAttempt({
+          status: PaymentAttemptStatus.PENDING,
+          providerReference: null,
+          payment: null,
+        }),
+      );
+
+      await expect(
+        keyedService().execute(
+          'qr-token',
+          'order-1',
+          { tipAmount: '1000' },
+          KEY,
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IN_PROGRESS' },
+      });
+
+      expect(reservePaymentAttempt).not.toHaveBeenCalled();
+    });
+
+    it('launches the order read and the key lookup without waiting for each other', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      let releaseOrder: (value: unknown) => void = () => undefined;
+      orderFindUniqueMock.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            releaseOrder = resolve;
+          }),
+      );
+      attemptFindFirstMock.mockImplementationOnce(() => {
+        releaseOrder({ ...awaitingOrder, status: OrderStatus.ROUTED });
+
+        return Promise.resolve(succeededAttempt());
+      });
+      billFindUniqueOrThrowMock.mockResolvedValue(paidBill);
+
+      const result = await keyedService().execute(
+        'qr-token',
+        'order-1',
+        { tipAmount: '1000' },
+        KEY,
+      );
+
+      expect(result.paymentId).toBe('payment-9');
+    });
   });
 });
