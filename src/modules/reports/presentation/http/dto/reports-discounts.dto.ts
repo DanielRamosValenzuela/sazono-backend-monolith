@@ -1,9 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { DiscountReason } from '@prisma/client';
 import { IsEnum, IsIn, IsOptional, IsUUID } from 'class-validator';
-import { ReportDateRangeDto } from './reports.dto';
+import { ReportCsvQueryDto } from './reports-csv.dto';
 
-export class DiscountsReportQueryDto extends ReportDateRangeDto {
+export class DiscountsReportQueryDto extends ReportCsvQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',
     description:

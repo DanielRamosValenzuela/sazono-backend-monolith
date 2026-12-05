@@ -4,6 +4,7 @@ import {
   Param,
   ParseUUIDPipe,
   Query,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -18,7 +19,8 @@ import {
   GetWasteReportService,
   type WasteReportResponse,
 } from '../../application/get-waste-report.service';
-import { ReportDateRangeDto } from './dto/reports.dto';
+import { WasteReportQueryDto } from './dto/reports-csv.dto';
+import { toCsvFile } from './to-csv-file';
 
 @ApiTags('reports')
 @ApiBearerAuth()
@@ -31,13 +33,19 @@ export class ReportsWasteController {
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
     summary:
-      'Merma por producto y estacion: items reembolsados marcados como ya preparados. ADMIN y SUPERVISOR.',
+      'Merma por producto y estacion: items reembolsados marcados como ya preparados. ADMIN y SUPERVISOR. format=csv descarga el reporte (locale es|en).',
   })
   getWaste(
     @CurrentAuthUser() authUser: JwtPayload,
     @Param('branchId', ParseUUIDPipe) branchId: string,
-    @Query() query: ReportDateRangeDto,
-  ): Promise<WasteReportResponse> {
+    @Query() query: WasteReportQueryDto,
+  ): Promise<WasteReportResponse | StreamableFile> {
+    if (query.format === 'csv') {
+      return this.wasteReportService
+        .executeCsv(authUser, branchId, query)
+        .then(toCsvFile);
+    }
+
     return this.wasteReportService.execute(authUser, branchId, query);
   }
 }
