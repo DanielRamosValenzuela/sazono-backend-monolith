@@ -55,6 +55,18 @@ Todo error que el backend devuelve a la UI debe poder traducirse sin leer el tex
 | `IMAGE_TYPE_UNSUPPORTED`        | 400    | subir imagen de item u opción de modificador cuyo contenido no es JPEG, PNG ni WEBP (se revisa la firma del archivo, no el nombre; GIF no se acepta) (doc 10)                           |                     |
 | `IMAGE_INVALID`                 | 400    | las mismas rutas con una imagen dañada o incompleta que `sharp` no puede decodificar (doc 10)                                                                                           |                     |
 | `IMAGE_DIMENSIONS_TOO_LARGE`    | 400    | las mismas rutas con una imagen de más de 40 millones de píxeles (doc 10)                                                                                                               |                     |
+| `QR_ORDERING_CLOSED` | 400 | `POST /qr/tables/:qrToken/orders` con el interruptor manual apagado (`reason: MANUAL`) o fuera del horario de atención (`reason: OUTSIDE_HOURS`); con `Idempotency-Key` ya usada devuelve el pedido original (doc r5-d01) | `reason`, `nextOpenAt` (ISO UTC, solo `OUTSIDE_HOURS`) |
+| `ITEM_OUT_OF_SCHEDULE` | 400 | `POST /orders` y `POST /qr/tables/:qrToken/orders` con un ítem cuya categoría (o la de un ancestro) está fuera de su ventana horaria (doc r5-d01) | `itemName`, `categoryName`, `nextAvailableAt` (ISO UTC o `null`) |
+| `OPENING_HOURS_EMPTY` | 400 | `PATCH /branches/:id` con `settings.openingHours` como arreglo vacío (`null` lo borra) | |
+| `OPENING_HOURS_TOO_MANY_PER_DAY` | 400 | `PATCH /branches/:id` con más de 4 franjas que abren el mismo día | |
+| `OPENING_HOURS_SAME_TIME` | 400 | `PATCH /branches/:id` con una franja de `open` igual a `close` | |
+| `OPENING_HOURS_OVERLAP` | 400 | `PATCH /branches/:id` con franjas traslapadas (incluye cruce de medianoche y de domingo a lunes) | |
+| `OPENING_HOURS_INVALID` | 400 | `PATCH /branches/:id` con una franja mal formada que el DTO no atrapó (defensivo) | |
+| `CATEGORY_AVAILABILITY_ONLY_ONE_TIME` | 400 | `PATCH /menus/categories/:id/availability` con solo `from` o solo `until` | |
+| `CATEGORY_AVAILABILITY_SAME_TIME` | 400 | la misma ruta con `from` igual a `until` | |
+| `CATEGORY_AVAILABILITY_NO_RESTRICTION` | 400 | la misma ruta sin días ni horas, o con los 7 días sin horas | |
+| `CATEGORY_AVAILABILITY_INVALID` | 400 | la misma ruta con una ventana mal formada que el DTO no atrapó (defensivo) | |
+| `MENU_CATEGORY_MENU_ARCHIVED` | 409 | la misma ruta sobre una carta archivada | |
 
 ## Reglas para errores nuevos
 
