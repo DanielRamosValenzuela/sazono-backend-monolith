@@ -19,6 +19,10 @@ solo usuario a la vez: al registrarlo, `RegisterDeviceTokenService` borra las fi
 mismo `fcmToken` de otros usuarios (dispositivo compartido) y conserva como máximo los
 10 tokens más recientes por usuario. El DTO exige `fcmToken` de 20 a 4096 caracteres.
 
+Idioma por dispositivo (ronda 5, D14): `staff_device_tokens.locale` (`'es' | 'en'`, por defecto `'es'`). `POST /notifications/device-tokens` acepta `locale` opcional (`@IsIn(['es','en'])`, otro valor da 400 `VALIDATION_FAILED`); el upsert guarda `locale ?? 'es'` al crear y solo actualiza la columna cuando el cliente envía `locale` (un cliente antiguo que se vuelve a registrar no pisa un `en` guardado).
+
+Los textos de los avisos viven en `src/modules/notifications/domain/push-text.ts` (funciones puras por tipo: nueva orden, pedido listo, ticket reportado, piden la cuenta, llaman al mesero, comanda sin imprimir, impresora sin conexión y en línea, boleta sin emitir). `PushNotificationService.notifyBranchRoles` y `sendToStaffUsers` reciben un `PushPayloadInput`: un payload estático (se envía igual a todos, como el aviso de D02) o una función `(locale) => payload`. Con función, los tokens se agrupan por (sonido, idioma) y se envía un multicast por grupo (máximo 4, en paralelo); un idioma desconocido en la base se trata como `es`. Lo que escribe el usuario (nombre de impresora, motivo del reporte, etiqueta de la mesa) no se traduce.
+
 ### Módulo nuevo `src/modules/notifications/`
 
 - `common/firebase/firebase-admin.service.ts` (módulo `FirebaseModule`, `@Global()`,
