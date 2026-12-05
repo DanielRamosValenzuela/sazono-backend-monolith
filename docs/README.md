@@ -63,3 +63,5 @@ porque se agrego despues, no por orden de lectura.
 ## Objetivo
 
 Estos documentos existen para que una IA que trabaje en backend tenga el contexto de dominio, estados, restricciones y arquitectura que realmente necesita para implementar el sistema sin extrapolar reglas desde el frontend.
+
+R5-D02. [Avisos entre roles y canal en vivo de sucursal](r5-d02-avisos-entre-roles.md)
