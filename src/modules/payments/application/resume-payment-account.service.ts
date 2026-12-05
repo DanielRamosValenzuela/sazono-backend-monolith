@@ -53,7 +53,10 @@ export class ResumePaymentAccountService {
       );
 
     if (!account) {
-      throw new ConflictException('La cuenta indicada ya no existe.');
+      throw new ConflictException({
+        code: 'PAYMENT_ACCOUNT_CHANGED',
+        message: 'La cuenta indicada ya no existe.',
+      });
     }
 
     return mapPaymentAccountToStatusResponse(account);

@@ -1,5 +1,5 @@
 import {
-  BadRequestException,
+  NotFoundException,
   ConflictException,
   Injectable,
 } from '@nestjs/common';
@@ -29,7 +29,10 @@ export class DeleteMenuCategoryTranslationService {
     });
 
     if (!category) {
-      throw new BadRequestException('La categoria indicada no existe.');
+      throw new NotFoundException({
+        code: 'MENU_CATEGORY_NOT_FOUND',
+        message: 'La categoría indicada no existe.',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

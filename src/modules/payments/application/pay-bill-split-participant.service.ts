@@ -100,9 +100,10 @@ export class PayBillSplitParticipantService {
     });
 
     if (!participant) {
-      throw new NotFoundException(
-        'El participante del split indicado no existe.',
-      );
+      throw new NotFoundException({
+        code: 'SPLIT_PARTICIPANT_NOT_FOUND',
+        message: 'El participante del split indicado no existe.',
+      });
     }
 
     const bill = participant.billSplit.bill;

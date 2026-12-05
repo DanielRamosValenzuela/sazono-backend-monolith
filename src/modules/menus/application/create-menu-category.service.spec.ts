@@ -86,7 +86,10 @@ describe('CreateMenuCategoryService', () => {
 
     await expect(
       service.execute(authUser, 'menu-1', { name: 'X', parentId: 'foreign' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'MENU_CATEGORY_NOT_FOUND' },
+    });
     expect(categoryCreateMock).not.toHaveBeenCalled();
   });
 

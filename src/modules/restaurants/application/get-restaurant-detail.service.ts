@@ -52,7 +52,10 @@ export class GetRestaurantDetailService {
     });
 
     if (!restaurant) {
-      throw new NotFoundException('El restaurante no existe.');
+      throw new NotFoundException({
+        code: 'RESTAURANT_NOT_FOUND',
+        message: 'El restaurante no existe.',
+      });
     }
 
     const identities = await this.authProvider.getUsersByIds(

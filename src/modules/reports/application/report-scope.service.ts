@@ -88,7 +88,10 @@ export class ReportScopeService {
     const clock = await this.reportsRepository.findBranchClock(branchId);
 
     if (clock === null) {
-      throw new NotFoundException('La sucursal indicada no existe.');
+      throw new NotFoundException({
+        code: 'BRANCH_NOT_FOUND',
+        message: 'La sucursal indicada no existe.',
+      });
     }
 
     const methods = parseMethods(query.method);
@@ -138,7 +141,10 @@ export class ReportScopeService {
     const clock = await this.reportsRepository.findBranchClock(branchId);
 
     if (clock === null) {
-      throw new NotFoundException('La sucursal indicada no existe.');
+      throw new NotFoundException({
+        code: 'BRANCH_NOT_FOUND',
+        message: 'La sucursal indicada no existe.',
+      });
     }
 
     const today = businessDateKey(

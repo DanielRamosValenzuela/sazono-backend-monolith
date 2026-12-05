@@ -483,9 +483,10 @@ export class GetOrderDetailService {
       !records.header ||
       (access.cashierScoped && !cashierOwnsBillToday(records.payments, access))
     ) {
-      throw new NotFoundException(
-        'La comanda no existe o no esta disponible para tu perfil.',
-      );
+      throw new NotFoundException({
+        code: 'ORDER_NOT_FOUND',
+        message: 'La comanda no existe o no está disponible para tu perfil.',
+      });
     }
 
     return buildOrderDetail(

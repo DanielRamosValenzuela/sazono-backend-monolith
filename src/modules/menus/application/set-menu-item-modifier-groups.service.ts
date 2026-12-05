@@ -86,7 +86,10 @@ export class SetMenuItemModifierGroupsService {
 
     await this.prisma.$transaction(async (tx) => {
       if (!(await lockMenuItem(tx, menuItemId))) {
-        throw new NotFoundException('El item indicado no existe.');
+        throw new NotFoundException({
+          code: 'MENU_ITEM_NOT_FOUND',
+          message: 'El ítem indicado no existe.',
+        });
       }
 
       await tx.menuItemModifierGroup.deleteMany({

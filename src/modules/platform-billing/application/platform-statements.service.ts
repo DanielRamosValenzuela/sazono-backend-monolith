@@ -378,9 +378,10 @@ export class PlatformStatementsService {
     });
 
     if (!stored) {
-      throw new NotFoundException(
-        'No existe un estado de cuenta emitido para ese período.',
-      );
+      throw new NotFoundException({
+        code: 'PLATFORM_STATEMENT_NOT_FOUND',
+        message: 'No existe un estado de cuenta emitido para ese período.',
+      });
     }
 
     if (!ALLOWED_TRANSITIONS[stored.status].includes(status)) {
@@ -464,9 +465,10 @@ export class PlatformStatementsService {
     });
 
     if (!stored) {
-      throw new NotFoundException(
-        'No existe un estado de cuenta emitido para ese período.',
-      );
+      throw new NotFoundException({
+        code: 'PLATFORM_STATEMENT_NOT_FOUND',
+        message: 'No existe un estado de cuenta emitido para ese período.',
+      });
     }
 
     if (stored.status !== 'VOID') {
@@ -596,7 +598,10 @@ export class PlatformStatementsService {
     });
 
     if (!restaurant) {
-      throw new NotFoundException('Restaurante no encontrado.');
+      throw new NotFoundException({
+        code: 'RESTAURANT_NOT_FOUND',
+        message: 'Restaurante no encontrado.',
+      });
     }
 
     return restaurant;

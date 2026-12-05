@@ -56,7 +56,10 @@ export class ReprintService {
     });
 
     if (!original) {
-      throw new NotFoundException('La comanda indicada no existe.');
+      throw new NotFoundException({
+        code: 'STATION_TICKET_NOT_FOUND',
+        message: 'La comanda indicada no existe.',
+      });
     }
 
     if (original.kind !== PrintJobKind.COMANDA) {
@@ -75,7 +78,10 @@ export class ReprintService {
     }
 
     if (!original.stationTicketId) {
-      throw new NotFoundException('La comanda indicada no existe.');
+      throw new NotFoundException({
+        code: 'STATION_TICKET_NOT_FOUND',
+        message: 'La comanda indicada no existe.',
+      });
     }
 
     if (!isReceiptDocument(original.document)) {

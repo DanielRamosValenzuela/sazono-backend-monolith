@@ -76,7 +76,10 @@ export class SetZoneStaffService {
 
     await this.prisma.$transaction(async (tx) => {
       if (!(await lockTableZone(tx, zoneId))) {
-        throw new NotFoundException('La zona indicada no existe.');
+        throw new NotFoundException({
+          code: 'ZONE_NOT_FOUND',
+          message: 'La zona indicada no existe.',
+        });
       }
 
       await tx.staffUserZone.deleteMany({
@@ -111,7 +114,10 @@ export class SetZoneStaffService {
     });
 
     if (!updatedZone) {
-      throw new NotFoundException('La zona indicada no existe.');
+      throw new NotFoundException({
+        code: 'ZONE_NOT_FOUND',
+        message: 'La zona indicada no existe.',
+      });
     }
 
     return {

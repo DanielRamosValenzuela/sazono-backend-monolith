@@ -139,7 +139,10 @@ export class UpdateRestaurantService {
         });
 
         if (!existing) {
-          throw new NotFoundException('El restaurante no existe.');
+          throw new NotFoundException({
+            code: 'RESTAURANT_NOT_FOUND',
+            message: 'El restaurante no existe.',
+          });
         }
 
         const updated = await this.persist(tx, restaurantId, data);

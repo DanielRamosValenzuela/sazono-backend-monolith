@@ -149,13 +149,15 @@ describe('CreateModifierGroupService', () => {
 
   it('rejects a parent option of another branch or a missing one', async () => {
     optionFindUniqueMock.mockResolvedValue(parentWithAncestors(1, 'branch-2'));
-    await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(service.execute(authUser, dto)).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'MODIFIER_OPTION_NOT_FOUND' },
+    });
 
     optionFindUniqueMock.mockResolvedValue(null);
-    await expect(service.execute(authUser, dto)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(service.execute(authUser, dto)).rejects.toMatchObject({
+      status: 404,
+      response: { code: 'MODIFIER_OPTION_NOT_FOUND' },
+    });
   });
 });

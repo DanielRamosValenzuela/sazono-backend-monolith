@@ -467,7 +467,10 @@ export class DeviceProtocolService {
     });
 
     if (result === 'NOT_FOUND') {
-      throw new NotFoundException('El trabajo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_JOB_NOT_FOUND',
+        message: 'El trabajo indicado no existe.',
+      });
     }
 
     return { result };
@@ -618,7 +621,10 @@ export class DeviceProtocolService {
     });
 
     if (!job) {
-      throw new NotFoundException('El trabajo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_JOB_NOT_FOUND',
+        message: 'El trabajo indicado no existe.',
+      });
     }
   }
 
@@ -636,7 +642,10 @@ export class DeviceProtocolService {
     });
 
     if (!job) {
-      throw new NotFoundException('El trabajo indicado no existe.');
+      throw new NotFoundException({
+        code: 'PRINT_JOB_NOT_FOUND',
+        message: 'El trabajo indicado no existe.',
+      });
     }
 
     return job;

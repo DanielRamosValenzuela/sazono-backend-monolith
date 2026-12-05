@@ -74,7 +74,10 @@ describe('menu translation delete services', () => {
 
       await expect(
         service.execute(authUser, 'item-1', 'en'),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({
+        status: 404,
+        response: { code: 'MENU_ITEM_NOT_FOUND' },
+      });
       expect(deleteManyMock).not.toHaveBeenCalled();
     });
 
@@ -139,7 +142,10 @@ describe('menu translation delete services', () => {
 
       await expect(
         service.execute(authUser, 'category-1', 'en'),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({
+        status: 404,
+        response: { code: 'MENU_CATEGORY_NOT_FOUND' },
+      });
     });
 
     it('rejects a menu that is not a draft', async () => {

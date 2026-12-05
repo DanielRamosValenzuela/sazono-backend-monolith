@@ -46,7 +46,10 @@ export class CancelBillSplitService {
     });
 
     if (!bill) {
-      throw new NotFoundException('La cuenta indicada no existe.');
+      throw new NotFoundException({
+        code: 'BILL_NOT_FOUND',
+        message: 'La cuenta indicada no existe.',
+      });
     }
 
     const context = await this.branchAccessService.ensureAccess(

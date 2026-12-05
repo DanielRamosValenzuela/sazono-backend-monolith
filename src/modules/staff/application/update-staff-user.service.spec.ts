@@ -2,7 +2,6 @@
   BadRequestException,
   ConflictException,
   ForbiddenException,
-  NotFoundException,
 } from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
@@ -306,7 +305,9 @@ describe('UpdateStaffUserService', () => {
       service.execute(authUser, 'staff-external', {
         firstName: 'Otro',
       }),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).rejects.toMatchObject({
+      response: { code: 'STAFF_USER_NOT_FOUND' },
+    });
     noWritesHappened();
   });
 
@@ -708,7 +709,9 @@ describe('UpdateStaffUserService', () => {
 
       await expect(
         service.execute(authUser, 'staff-1', { firstName: 'Otro' }),
-      ).rejects.toBeInstanceOf(NotFoundException);
+      ).rejects.toMatchObject({
+        response: { code: 'STAFF_USER_NOT_FOUND' },
+      });
       noWritesHappened();
     });
 

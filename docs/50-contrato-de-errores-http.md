@@ -222,3 +222,30 @@ Ya tienen código el login (`INVALID_CREDENTIALS`, `PIN_INVALID` y `PIN_LOCKED`,
 - Nombres de archivo de los CSV en español (`cuentas-abandonadas_...`, `ventas-por-dia-semana_...`).
 - Notificaciones push: el texto se redacta en el idioma del dispositivo (`staff_device_tokens.locale`, `es` por defecto, `en` si el cliente lo registró así) con `push-text.ts`, más `data.type` y `data.orderId` para que un cliente pueda localizar. Un payload estático (por ejemplo el aviso de D02) sigue saliendo igual para todos los idiomas.
 - `Sin asignar` y `QR/Online` (`CAJA_UNASSIGNED_LABEL`, `CAJA_ONLINE_LABEL`) siguen viajando como texto en el JSON de reportes; la UI puede traducir esos dos valores exactos.
+
+## Recursos inexistentes: 404 con código estable
+
+Todo "no existe" responde `{ statusCode, error, code, message }` con un código propio por entidad en lugar del genérico `NOT_FOUND`. El texto en español se conserva (con tildes) y la UI lo traduce por código con `ApiErrors.codes.<CODE>`. Lo verifica `src/common/http/not-found-codes.spec.ts`.
+
+| Código | Estado | Entidad |
+| --- | --- | --- |
+| `BILL_NOT_FOUND` | 404 | cuenta (cobro, bloqueo de cuenta, división) |
+| `BRANCH_NOT_FOUND` | 404 | sucursal (edición, reportes, impresión del informe Z) |
+| `RESTAURANT_NOT_FOUND` | 404 | restaurante (por slug, detalle, edición, alta de sucursal, facturación de plataforma) |
+| `REFUND_NOT_FOUND` | 404 | reembolso (nota de crédito pendiente) |
+| `TERMINAL_NOT_FOUND`, `TERMINAL_CHARGE_NOT_FOUND` | 404 | terminal de tarjeta y cobro por terminal |
+| `ZONE_NOT_FOUND` | 404 | zona; `PUT` de zona de una mesa con un `zoneId` ajeno o inexistente pasa de 400 a 404 |
+| `TABLE_NOT_FOUND` | 404 | mesa (solicitud de asistencia) |
+| `MENU_ITEM_NOT_FOUND`, `MENU_CATEGORY_NOT_FOUND` | 404 | ítem y categoría de la carta; las traducciones y la categoría padre pasan de 400 a 404 |
+| `MODIFIER_OPTION_NOT_FOUND` | 404 | opción de modificador; la opción padre del cuerpo pasa de 400 a 404 |
+| `SPLIT_PARTICIPANT_NOT_FOUND` | 404 | participante de una cuenta dividida |
+| `PAYMENT_ACCOUNT_NOT_FOUND` | 404 | cuenta de pasarela no configurada para el restaurante |
+| `PLATFORM_STATEMENT_NOT_FOUND` | 404 | estado de cuenta de plataforma sin emitir |
+| `PRINT_DEVICE_NOT_FOUND`, `PRINT_JOB_NOT_FOUND`, `PRINTER_NOT_FOUND`, `PREPARATION_STATION_NOT_FOUND`, `STATION_TICKET_NOT_FOUND` | 404 | dispositivo, trabajo, impresora, estación y comanda de impresión |
+| `ORDER_NOT_FOUND` | 404 | pedido del detalle de reportes |
+| `STAFF_USER_NOT_FOUND` | 404 | usuario staff del restaurante autenticado |
+| `PAYMENT_ACCOUNT_CHANGED` | 409 | pausar o reanudar: la cuenta de pasarela desapareció durante la operación (carrera, no un recurso pedido) |
+| `PRINTER_NOT_ASSIGNABLE` | 400 | asignar impresoras a un dispositivo: alguna no existe en la sucursal o su transporte no es atendible por ese tipo de dispositivo |
+| `BRANCH_SCOPE_INVALID` | 400 | alta o edición de staff: una o más sucursales no existen o no pertenecen al restaurante (a propósito sin distinguir, para no revelar sucursales de otros restaurantes) |
+
+Los mensajes públicos del QR ("El QR indicado no está disponible", "La sucursal no tiene una carta publicada disponible") no dicen "no existe" y conservan 404 sin código; la UI los trata por estado.

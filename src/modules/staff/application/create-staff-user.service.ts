@@ -88,9 +88,11 @@ export class CreateStaffUserService {
     });
 
     if (branches.length !== branchIds.length) {
-      throw new BadRequestException(
-        'Una o mas sucursales no existen o no pertenecen al restaurante autenticado.',
-      );
+      throw new BadRequestException({
+        code: 'BRANCH_SCOPE_INVALID',
+        message:
+          'Una o mas sucursales no existen o no pertenecen al restaurante autenticado.',
+      });
     }
 
     let authIdentity = await this.authProvider.findUserByEmail(normalizedEmail);

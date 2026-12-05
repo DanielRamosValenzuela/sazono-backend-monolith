@@ -39,9 +39,10 @@ export async function findManageableStaffUser(
   });
 
   if (!target) {
-    throw new NotFoundException(
-      'El usuario staff no existe en el restaurante autenticado.',
-    );
+    throw new NotFoundException({
+      code: 'STAFF_USER_NOT_FOUND',
+      message: 'El usuario staff no existe en el restaurante autenticado.',
+    });
   }
 
   assertStaffVisibleToAdmin(context.adminBranchIds, target.branchRoles);

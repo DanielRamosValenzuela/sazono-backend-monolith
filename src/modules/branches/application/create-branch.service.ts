@@ -98,7 +98,10 @@ export class CreateBranchService {
       );
 
       if (locked.length === 0) {
-        throw new NotFoundException('El restaurante no existe.');
+        throw new NotFoundException({
+          code: 'RESTAURANT_NOT_FOUND',
+          message: 'El restaurante no existe.',
+        });
       }
 
       if (locked[0].status !== RestaurantStatus.ACTIVE) {

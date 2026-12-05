@@ -48,8 +48,13 @@ describe('lockAndReadBill', () => {
       $queryRaw: jest.fn().mockResolvedValue([]),
     } as unknown as Prisma.TransactionClient;
 
-    await expect(lockAndReadBill(tx, 'missing')).rejects.toBeInstanceOf(
-      NotFoundException,
+    const error: unknown = await lockAndReadBill(tx, 'missing').catch(
+      (caught: unknown) => caught,
     );
+
+    expect(error).toBeInstanceOf(NotFoundException);
+    expect((error as NotFoundException).getResponse()).toMatchObject({
+      code: 'BILL_NOT_FOUND',
+    });
   });
 });

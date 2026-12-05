@@ -120,9 +120,10 @@ export class UpdateBranchService {
     });
 
     if (!branch) {
-      throw new NotFoundException(
-        'La sucursal no existe en el restaurante autenticado.',
-      );
+      throw new NotFoundException({
+        code: 'BRANCH_NOT_FOUND',
+        message: 'La sucursal no existe en el restaurante autenticado.',
+      });
     }
 
     if (!context.adminBranchIds.has(branchId)) {

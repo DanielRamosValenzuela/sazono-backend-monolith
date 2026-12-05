@@ -1,5 +1,5 @@
 import {
-  BadRequestException,
+  NotFoundException,
   ConflictException,
   Injectable,
 } from '@nestjs/common';
@@ -29,7 +29,10 @@ export class DeleteMenuItemTranslationService {
     });
 
     if (!item) {
-      throw new BadRequestException('El item indicado no existe.');
+      throw new NotFoundException({
+        code: 'MENU_ITEM_NOT_FOUND',
+        message: 'El ítem indicado no existe.',
+      });
     }
 
     await this.branchAccessService.ensureAccess(

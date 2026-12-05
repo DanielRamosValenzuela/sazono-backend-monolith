@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MenuCategoryStatus } from '@prisma/client';
 
 export const MAX_CATEGORY_DEPTH = 3;
@@ -61,9 +61,10 @@ export function assertValidCategoryParent(
   const byId = new Map(categories.map((category) => [category.id, category]));
 
   if (!byId.has(parentId)) {
-    throw new BadRequestException(
-      'La categoria padre no existe en esta carta.',
-    );
+    throw new NotFoundException({
+      code: 'MENU_CATEGORY_NOT_FOUND',
+      message: 'La categoría padre no existe en esta carta.',
+    });
   }
 
   const parentDepth = depthFrom(byId, parentId, categoryId);
