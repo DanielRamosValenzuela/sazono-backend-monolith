@@ -51,7 +51,11 @@ type Options = {
 
 function build(options: Options = {}) {
   const tx = {
-    passwordResetToken: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(1),
+    passwordResetToken: {
+      create: jest.fn().mockResolvedValue({}),
+      count: jest.fn().mockResolvedValue(options.recentTokens ?? 0),
+    },
   };
   const prisma = {
     staffUser: {
@@ -207,20 +211,24 @@ describe('PasswordRecoveryService.deliver', () => {
     });
   });
 
-  it('stops at three tokens per identity per hour', async () => {
-    const { service, prisma, mail } = build({
+  it('stops at three tokens per identity per hour, counting under a per identity lock', async () => {
+    const { service, tx, mail, audit } = build({
       recentTokens: PER_IDENTITY_PER_HOUR,
     });
 
     await service.deliver({ email: 'persona@example.com' }, META);
 
-    expect(prisma.passwordResetToken.count).toHaveBeenCalledWith({
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.passwordResetToken.count).toHaveBeenCalledWith({
       where: {
         authUserId: AUTH_USER_ID,
         createdAt: { gte: new Date(NOW.getTime() - 3_600_000) },
       },
     });
+    expect(tx.passwordResetToken.create).not.toHaveBeenCalled();
     expect(mail.enqueue).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(mail.kick).not.toHaveBeenCalled();
   });
 
   it('stops at the global hourly cap of reset emails without logging personal data', async () => {
@@ -254,8 +262,10 @@ describe('PasswordRecoveryService.deliver', () => {
     mail.kick.mockImplementation(() => order.push('kick'));
     prisma.$transaction.mockImplementation(
       async (callback: (client: unknown) => Promise<unknown>) => {
-        await callback(tx);
+        const result = await callback(tx);
         order.push('commit');
+
+        return result;
       },
     );
 
@@ -363,7 +373,7 @@ describe('PasswordRecoveryService.deliver', () => {
   it('tolerates missing tables with a single hourly warning', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     const { service, prisma } = build();
-    prisma.passwordResetToken.count.mockRejectedValue(missingTable());
+    prisma.$transaction.mockRejectedValue(missingTable());
 
     await expect(
       service.deliver({ email: 'persona@example.com' }, META),
@@ -377,7 +387,7 @@ describe('PasswordRecoveryService.deliver', () => {
 
   it('rethrows unexpected failures', async () => {
     const { service, prisma } = build();
-    prisma.passwordResetToken.count.mockRejectedValue(new Error('db down'));
+    prisma.emailOutbox.count.mockRejectedValue(new Error('db down'));
 
     await expect(
       service.deliver({ email: 'persona@example.com' }, META),

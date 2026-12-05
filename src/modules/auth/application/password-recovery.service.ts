@@ -175,14 +175,6 @@ export class PasswordRecoveryService {
 
     const now = Date.now();
     const since = new Date(now - HOUR_MS);
-    const recentTokens = await this.prisma.passwordResetToken.count({
-      where: { authUserId: identity.authUserId, createdAt: { gte: since } },
-    });
-
-    if (recentTokens >= PER_IDENTITY_PER_HOUR) {
-      return;
-    }
-
     const recentEmails = await this.prisma.emailOutbox.count({
       where: { template: 'PASSWORD_RESET', createdAt: { gte: since } },
     });
@@ -199,7 +191,17 @@ export class PasswordRecoveryService {
     const resetUrl = `${this.mailConfig.uiPublicUrl}/${locale}/restablecer#token=${token}`;
     const to = identity.email;
 
-    await this.prisma.$transaction(async (tx) => {
+    const issued = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`password-reset:${identity.authUserId}`}))`;
+
+      const recentTokens = await tx.passwordResetToken.count({
+        where: { authUserId: identity.authUserId, createdAt: { gte: since } },
+      });
+
+      if (recentTokens >= PER_IDENTITY_PER_HOUR) {
+        return false;
+      }
+
       await tx.passwordResetToken.create({
         data: {
           authUserId: identity.authUserId,
@@ -229,7 +231,13 @@ export class PasswordRecoveryService {
         profiles,
         meta,
       );
+
+      return true;
     });
+
+    if (!issued) {
+      return;
+    }
 
     this.mail.kick();
 

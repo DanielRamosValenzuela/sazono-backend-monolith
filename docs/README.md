@@ -63,3 +63,4 @@ porque se agrego despues, no por orden de lectura.
 ## Objetivo
 
 Estos documentos existen para que una IA que trabaje en backend tenga el contexto de dominio, estados, restricciones y arquitectura que realmente necesita para implementar el sistema sin extrapolar reglas desde el frontend.
+- [Correo transaccional: aviso de lead y recuperación de contraseña (r5-d09)](r5-d09-correo-transaccional.md)

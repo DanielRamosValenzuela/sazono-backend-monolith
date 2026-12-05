@@ -51,6 +51,10 @@ El navegador nunca llama al backend directo: todo pasa por `/api/backend` de saz
 
 El contador de peticiones agrupa IPv4-mapeadas (`::ffff:a.b.c.d`) con la IPv4 y las IPv6 por prefijo `/64`; los dispositivos de impresión (`Authorization: Device <token>`) cuentan por token y no por IP. El cupo por defecto es `THROTTLE_LIMIT` (100) peticiones cada `THROTTLE_TTL_SECONDS` (60) por ruta y cliente; las rutas que declaran su propio `@Throttle` (por ejemplo el alta pública de leads, 3 por minuto) usan ese límite. Con la IP real, todos los equipos de un mismo local comparten el cupo por ruta: si un restaurante con varias tablets recibe 429, subir `THROTTLE_LIMIT` (por ejemplo 600).
 
+## Tracker de límites sin sesión
+
+El tracker global (`createThrottleTracker`) crea un cubo por cada `Authorization: Device <20-200 caracteres>` sin verificar el token, así que un anónimo evade un límite por IP rotando esa cabecera. Las rutas públicas sensibles (`POST /auth/password/forgot`, `POST /auth/password/reset` y `POST /leads`) usan `ipOnlyThrottleTracker` (`src/common/http/ip-throttle-tracker.ts`), que ignora `Authorization` y cuenta solo por IP. Para que sea la IP real del cliente deben estar definidos `PROXY_SHARED_SECRET` y `BACKEND_PROXY_SECRET`.
+
 ## Cabeceras y CORS
 
 Todas las respuestas llevan `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Strict-Transport-Security` y `X-Permitted-Cross-Domain-Policies`; `X-Powered-By` está desactivado. No se define CSP porque la API solo devuelve JSON y Swagger UI necesita scripts en línea.
@@ -107,11 +111,12 @@ Los jobs corren con `setInterval` (`SchedulerRegistry` de `@nestjs/schedule`) de
 | `READY_ORDERS_AUTO_DELIVER_ENABLED` | entrega automática de órdenes listas según el ajuste de la sucursal (no aplica a mesas virtuales) | 30 s (fijo) | |
 | `QR_UNPAID_ORDERS_EXPIRE_ENABLED` | expira las órdenes QR sin pagar que llevan más de 30 min sin cambios | 5 min (fijo) | |
 | `PAYMENTS_MAINTENANCE_ENABLED` | verificación de integridad de cobros y purga de eventos de webhook (doc 12) | 6 h (fijo) | siempre apagado con `NODE_ENV=test` |
+| `MAIL_WORKER_ENABLED` | envío de la bandeja de correo `email_outbox` (aviso de lead y recuperación de contraseña, doc `r5-d09-correo-transaccional`) | 10 s (`MAIL_WORKER_INTERVAL_MS`) más un tick inmediato al encolar | solo con `MAIL_API_KEY`, `MAIL_FROM` y `UI_PUBLIC_URL` definidas; siempre apagado con `NODE_ENV=test` |
 | `PLATFORM_FEE_SCHEDULER_ENABLED` | borradores mensuales de estados de cuenta de plataforma (doc 14) | revisa cada 15 min y crea los del mes anterior desde el día 1 a las 03:00 `America/Santiago` | siempre apagado con `NODE_ENV=test` |
 
 El diseño asume una sola instancia en producción. Durante un deploy con solapamiento los cambios de estado son idempotentes (updates condicionales, unique `(restaurant_id, period_month)` en `platform_fee_statements`, `FOR UPDATE SKIP LOCKED` en impresión y documentos tributarios); lo único que se duplica son consultas de estado al proveedor. El contador `reconcileAttempts` de los reembolsos solo avanza si el reembolso no cambió desde que se leyó, así dos instancias no escalan un reembolso a revisión manual antes de tiempo.
 
-Si algún día hay una segunda instancia, apagar sus jobs con `PRINTING_WORKER_ENABLED`, `TAX_DOCUMENTS_WORKER_ENABLED`, `CARD_TERMINAL_WORKER_ENABLED`, `REFUND_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_ENABLED`, `TRANSBANK_RECONCILIATION_ENABLED`, `COUNTER_SESSIONS_SWEEP_ENABLED`, `READY_ORDERS_AUTO_DELIVER_ENABLED`, `QR_UNPAID_ORDERS_EXPIRE_ENABLED`, `PAYMENTS_MAINTENANCE_ENABLED` y `PLATFORM_FEE_SCHEDULER_ENABLED`, o construir un helper de lock con `pg_try_advisory_lock` sobre una conexión dedicada (no sirve usar `$queryRaw` porque el pool cambia de conexión entre la llamada de lock y la de unlock).
+Si algún día hay una segunda instancia, apagar sus jobs con `PRINTING_WORKER_ENABLED`, `TAX_DOCUMENTS_WORKER_ENABLED`, `CARD_TERMINAL_WORKER_ENABLED`, `REFUND_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_ENABLED`, `TRANSBANK_RECONCILIATION_ENABLED`, `COUNTER_SESSIONS_SWEEP_ENABLED`, `READY_ORDERS_AUTO_DELIVER_ENABLED`, `QR_UNPAID_ORDERS_EXPIRE_ENABLED`, `PAYMENTS_MAINTENANCE_ENABLED`, `MAIL_WORKER_ENABLED` y `PLATFORM_FEE_SCHEDULER_ENABLED`, o construir un helper de lock con `pg_try_advisory_lock` sobre una conexión dedicada (no sirve usar `$queryRaw` porque el pool cambia de conexión entre la llamada de lock y la de unlock).
 
 Apagar los jobs no cubre el estado que cada instancia guarda en su propia memoria (se pierde al reiniciar y no se comparte):
 
