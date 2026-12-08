@@ -62,11 +62,11 @@ La columna Producción dice qué debe poner el dueño en Render; "default" signi
 | `PRISMA_CONNECT_ON_STARTUP`, `DB_POOL_MAX`, `DB_TX_MAX_WAIT_MS`, `DB_TX_TIMEOUT_MS` | `false`, `10`, `10000`, `15000` | Conexión al arrancar, tamaño del pool y tiempos de las transacciones | `PRISMA_CONNECT_ON_STARTUP=true`; el resto, default |
 | `OTEL_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_DEBUG` | `false`, `sazono-backend-monolith`, sin definir, `false` | Trazas OpenTelemetry opcionales | default |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | sin definir | Push FCM a la app Android y a los dispositivos de impresión. Sin las tres el push es un no-op silencioso | las tres, copiadas del JSON de la cuenta de servicio (la clave con `\n` literales) |
-| `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL` | `0`, sin definir, sin definir | Versión mínima de la app Android (ver "Versión mínima de la app Android") | subir el mínimo solo después de instalar la versión nueva en todas las tabletas; la URL debe ser `https` |
-| `BRANCH_PULSE_ENABLED` | `true` fuera de producción, `false` en producción | Canal en vivo de sucursal (`docs/r5-d02-avisos-entre-roles.md`) | `true` solo tras confirmar el plan de Vercel del proxy |
-| `MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL` | sin definir | Correo transaccional (`docs/r5-d09-correo-transaccional.md`). Con `MAIL_API_KEY` las otras dos son obligatorias; sin ella no se envía nada y la recuperación de contraseña responde 503 `MAIL_NOT_CONFIGURED` | las tres para activar el correo; remitente con dominio verificado (SPF/DKIM) y `UI_PUBLIC_URL` con `https` |
-| `LEAD_NOTIFY_EMAILS` | sin definir (se avisa a los `platform_admin` activos) | Hasta 5 correos que reciben el aviso de cada lead | los correos del dueño |
-| `MAIL_REPLY_TO`, `MAIL_API_BASE_URL` | sin definir, `https://api.resend.com` | Responder a y URL de la API de correo (`https` en producción) | default |
+| `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL` | `0`, sin definir, sin definir | Respaldo de los ajustes `staffApp.*` del panel de plataforma, que mandan si existen (ver "Versión mínima de la app Android" y `docs/58`) | subir el mínimo solo después de instalar la versión nueva en todas las tabletas; la URL debe ser `https` |
+| `BRANCH_PULSE_ENABLED` | `true` fuera de producción, `false` en producción | Respaldo del ajuste `realtime.branchPulseEnabled` del panel (`docs/r5-d02-avisos-entre-roles.md`, `docs/58`) | `true` solo tras confirmar el plan de Vercel del proxy |
+| `MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL` | sin definir | Correo transaccional (`docs/r5-d09-correo-transaccional.md`). Con `MAIL_API_KEY` es obligatoria `UI_PUBLIC_URL`; `MAIL_FROM` es respaldo del ajuste `mail.from` del panel (`docs/58`). Sin clave no se envía nada y la recuperación de contraseña responde 503 `MAIL_NOT_CONFIGURED` | `MAIL_API_KEY` y `UI_PUBLIC_URL` en el entorno y el remitente en el panel (dominio verificado SPF/DKIM); `UI_PUBLIC_URL` con `https` |
+| `LEAD_NOTIFY_EMAILS` | sin definir (se avisa a los `platform_admin` activos) | Respaldo del ajuste `mail.leadNotifyEmails` del panel (hasta 5 correos que reciben el aviso de cada lead) | configurarlos en el panel |
+| `MAIL_REPLY_TO`, `MAIL_API_BASE_URL` | sin definir, `https://api.resend.com` | Respaldo del ajuste `mail.replyTo` y URL de la API de correo (`https` en producción; nunca editable desde el panel porque recibe la clave) | default |
 | `MAIL_TIMEOUT_MS`, `MAIL_WORKER_ENABLED`, `MAIL_WORKER_INTERVAL_MS`, `MAIL_WORKER_BATCH_SIZE`, `MAIL_MAX_ATTEMPTS`, `MAIL_RETRY_BASE_SECONDS` | `10000` (1000 a 60000), `true`, `10000` (2000 a 3600000), `10` (1 a 50), `6` (1 a 20), `30` (1 a 3600) | Ajuste del worker de la bandeja `email_outbox` | default |
 | `PAYMENTS_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM (32 bytes en base64) de los tokens de pasarela y de los tokens tributarios | obligatoria en cuanto se conecte una pasarela o un proveedor tributario (`openssl rand -base64 32`) |
 | `PAYMENTS_QR_GATEWAY_REQUIRED`, `PAYMENTS_APPLICATION_FEE_BPS` | `true`, `0` (0 a 10000) | Exige pasarela en el pago QR; comisión reservada en basis points | `true`; `0` |
@@ -89,10 +89,10 @@ La columna Producción dice qué debe poner el dueño en Render; "default" signi
 
 Qué debe poner el dueño en Render por funcionalidad (todo lo demás tiene un default válido):
 
-- Correo (aviso de lead y recuperación de contraseña): `MAIL_API_KEY`, `MAIL_FROM`, `UI_PUBLIC_URL` y, para elegir quién recibe los avisos, `LEAD_NOTIFY_EMAILS`.
+- Correo (aviso de lead y recuperación de contraseña): en Render `MAIL_API_KEY` y `UI_PUBLIC_URL`; el remitente (`mail.from`) y quién recibe los avisos (`mail.leadNotifyEmails`) se configuran en el panel de plataforma.
 - Push y avisos a dispositivos: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.
-- Canal en vivo de sucursal: `BRANCH_PULSE_ENABLED=true`.
-- Actualización obligatoria de la app Android: `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL`.
+- Canal en vivo de sucursal: ajuste `realtime.branchPulseEnabled` del panel (o `BRANCH_PULSE_ENABLED=true`).
+- Actualización obligatoria de la app Android: ajustes `staffApp.*` del panel (o `STAFF_APP_MIN_VERSION_CODE`, `STAFF_APP_LATEST_VERSION_NAME`, `STAFF_APP_DOWNLOAD_URL`).
 - Sesiones: decidir `JWT_ACCESS_TOKEN_EXPIRES_IN` (ver la tabla).
 - Pagos y boletas: `PAYMENTS_ENCRYPTION_KEY` y las variables de `MERCADOPAGO_*` o `TRANSBANK_*` de la pasarela que se use.
 
@@ -152,7 +152,7 @@ Un filtro global (`AllExceptionsFilter`) normaliza toda respuesta de error a:
 
 ## Versión mínima de la app Android
 
-`GET /api/v1/app-config/staff-app` es público (sin token; una cabecera `Authorization` se ignora), no consulta la base de datos, no lleva `Cache-Control` y tiene su propio límite de 60 peticiones por minuto por cliente. Responde `{ minVersionCode, latestVersionName, downloadUrl }` a partir de tres variables de entorno:
+`GET /api/v1/app-config/staff-app` es público (sin token; una cabecera `Authorization` se ignora), lee la copia en memoria de los ajustes de plataforma (sin consulta por petición), no lleva `Cache-Control` y tiene su propio límite de 60 peticiones por minuto por cliente. Responde `{ minVersionCode, latestVersionName, downloadUrl }` a partir de tres ajustes (`staffApp.minVersionCode`, `staffApp.latestVersionName`, `staffApp.downloadUrl`) que se editan en el panel de plataforma y, si no existen en la base, de tres variables de entorno de respaldo:
 
 - `STAFF_APP_MIN_VERSION_CODE`: entero entre 0 y 1000000. Por defecto `0` = nunca bloquear. Un valor negativo, decimal o mayor a 1000000 hace fallar el arranque; uno no numérico se toma como 0.
 - `STAFF_APP_LATEST_VERSION_NAME`: texto de hasta 20 caracteres, solo informativo.
@@ -160,7 +160,7 @@ Un filtro global (`AllExceptionsFilter`) normaliza toda respuesta de error a:
 
 La versión mínima la aplica solo la UI dentro de la app Android (pantalla Actualiza la app); la web nunca consulta el endpoint y el backend no rechaza peticiones por versión. Cualquier error del endpoint (404 de un backend antiguo, 429, 5xx, red) significa no bloquear.
 
-Orden de despliegue: instalar la versión nueva en TODAS las tabletas antes de subir el mínimo. Para destrabar, poner `STAFF_APP_MIN_VERSION_CODE=0` y redesplegar (cambiar el valor requiere reiniciar). La impresión sigue funcionando mientras se muestra Actualiza la app, porque el cliente de impresión corre fuera del AdminShell. En producción conviene tener `PROXY_SHARED_SECRET` configurado para que el límite sea por cliente y no por la IP del proxy.
+Orden de despliegue: instalar la versión nueva en TODAS las tabletas antes de subir el mínimo. Para destrabar, poner el ajuste `staffApp.minVersionCode` en 0 desde el panel (vale en menos de 30 s y sin reiniciar) o, si el panel no está disponible, `DELETE FROM platform_settings WHERE key = 'staffApp.minVersionCode'` y `STAFF_APP_MIN_VERSION_CODE=0`. La impresión sigue funcionando mientras se muestra Actualiza la app, porque el cliente de impresión corre fuera del AdminShell. En producción conviene tener `PROXY_SHARED_SECRET` configurado para que el límite sea por cliente y no por la IP del proxy.
 
 ## Jobs en proceso e instancias
 

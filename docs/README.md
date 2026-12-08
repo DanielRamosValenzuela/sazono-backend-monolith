@@ -51,6 +51,7 @@
 55. [55 Operación, seguridad e infraestructura del backend](55-operacion-seguridad-e-infraestructura.md)
 56. [56 Migración de endurecimiento de la auditoría](56-migracion-endurecimiento-auditoria.md)
 57. [57 Migración de las funciones de la ronda 5](57-migracion-funciones-ronda-5.md)
+58. [58 Ajustes de plataforma editables por el super admin](58-ajustes-de-plataforma.md)
 62. [62 Importar, exportar y copiar cartas entre sucursales](62-importar-exportar-cartas.md)
 
 Nota: los números 34, 36, 42 y 47 no existen en esta carpeta: son documentos de diseño del repositorio raíz (estado de cuenta mensual, preparación tributaria, combos y análisis de confirmaciones de UX). El contrato implementado de los estados de cuenta mensuales de plataforma, incluida la reemisión, está en el doc 14.

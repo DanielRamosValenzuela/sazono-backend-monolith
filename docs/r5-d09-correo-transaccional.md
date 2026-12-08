@@ -52,16 +52,16 @@ El mensaje del error guarda solo el estado HTTP y el `name` del proveedor: nunca
 
 ## Variables de entorno
 
-Sin `MAIL_API_KEY` el correo queda apagado (no hay worker ni escrituras). Si `MAIL_API_KEY` existe, `MAIL_FROM` y `UI_PUBLIC_URL` son obligatorias: el proceso aborta al arrancar con "MAIL_API_KEY requiere las siguientes variables: ..." sin imprimir la clave. Los valores en blanco se ignoran.
+Sin `MAIL_API_KEY` el correo queda apagado (no hay worker ni escrituras). Si `MAIL_API_KEY` existe, `UI_PUBLIC_URL` es obligatoria: el proceso aborta al arrancar con "MAIL_API_KEY requiere la variable: UI_PUBLIC_URL" sin imprimir la clave. El remitente (`MAIL_FROM`), el responder a y los destinatarios de leads pueden venir del panel de plataforma (`docs/58-ajustes-de-plataforma.md`), que manda sobre el entorno; el correo queda habilitado cuando existen clave, remitente y `UI_PUBLIC_URL`. Los valores en blanco se ignoran.
 
 | Variable | Obligatoria | Ejemplo / valida |
 | --- | --- | --- |
 | `MAIL_API_KEY` | no | `re_xxxxxxxx`, mínimo 8 caracteres; secreto |
-| `MAIL_FROM` | con la clave | `Sazono <no-responder@sazono.cl>` o solo el correo, hasta 200 caracteres |
+| `MAIL_FROM` | respaldo de `mail.from` (panel) | `Sazono <no-responder@sazono.cl>` o solo el correo, hasta 200 caracteres |
 | `MAIL_REPLY_TO` | no | correo válido |
 | `MAIL_API_BASE_URL` | no | `https://api.resend.com` (por defecto); con `NODE_ENV=production` exige `https` |
 | `UI_PUBLIC_URL` | con la clave | `https://sazono-ui.vercel.app`; el enlace de recuperación se arma siempre con este origen, nunca con `Host`/`Origin` de la petición; con `NODE_ENV=production` exige `https` |
-| `LEAD_NOTIFY_EMAILS` | no | hasta 5 correos separados por coma; si falta, el aviso va a los `platform_admin` activos (correo leído con `AUTH_PROVIDER.getUsersByIds`) |
+| `LEAD_NOTIFY_EMAILS` | respaldo de `mail.leadNotifyEmails` (panel) | hasta 5 correos separados por coma; si falta, el aviso va a los `platform_admin` activos (correo leído con `AUTH_PROVIDER.getUsersByIds`) |
 | `MAIL_TIMEOUT_MS` | no | entero >= 1000, defecto 10000 |
 | `MAIL_WORKER_ENABLED` | no | booleano, defecto `true`; siempre apagado con `NODE_ENV=test` o sin proveedor |
 | `MAIL_WORKER_INTERVAL_MS` | no | entero >= 2000, defecto 10000 |
@@ -73,7 +73,7 @@ Sin `MAIL_API_KEY` el correo queda apagado (no hay worker ni escrituras). Si `MA
 
 `CreateLeadService` dispara `LeadNotificationService.notify(lead)` en segundo plano (`void ... .catch(warn genérico)`) justo después de `prisma.lead.create`. No lo disparan el camino honeypot, la coalescencia de 60 s ni el duplicado de 24 h. Un fallo del correo nunca hace fallar el alta del lead y el lead siempre queda visible en `/admin/leads`.
 
-- Destinatarios: `LEAD_NOTIFY_EMAILS` o, si no existe, los `platform_admin` con estado `ACTIVE` (hasta 5).
+- Destinatarios: el ajuste `mail.leadNotifyEmails` del panel, `LEAD_NOTIFY_EMAILS` o, si no existen, los `platform_admin` con estado `ACTIVE` (hasta 5).
 - Topes por destinatario leídos con una sola consulta a `email_outbox`: 10 avisos por hora y 30 en 24 h; el destinatario que los supera se omite y los demás siguen. Protegen la cuota del plan gratuito (100 correos al día) para que un abuso del formulario no bloquee las recuperaciones.
 - `dedupeKey = lead:<leadId>:<correo>`: dos avisos del mismo lead al mismo destinatario son imposibles.
 - Idioma: siempre es. `reply_to` es el correo del lead, así que responder el aviso le escribe a la persona.
