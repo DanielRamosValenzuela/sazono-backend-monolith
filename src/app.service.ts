@@ -1,6 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { PrismaService } from './common/prisma/prisma.service';
+import { PlatformSettingsService } from './modules/platform-settings/application/platform-settings.service';
 
 const READINESS_TIMEOUT_MS = 2000;
 
@@ -8,7 +8,7 @@ const READINESS_TIMEOUT_MS = 2000;
 export class AppService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    private readonly settings: PlatformSettingsService,
   ) {}
 
   getStatus() {
@@ -19,15 +19,10 @@ export class AppService {
   }
 
   getStaffAppConfig() {
-    const minVersionCode = Number(
-      this.config.get('STAFF_APP_MIN_VERSION_CODE') ?? 0,
-    );
-
     return {
-      minVersionCode: Number.isFinite(minVersionCode) ? minVersionCode : 0,
-      latestVersionName:
-        this.config.get<string>('STAFF_APP_LATEST_VERSION_NAME') ?? null,
-      downloadUrl: this.config.get<string>('STAFF_APP_DOWNLOAD_URL') ?? null,
+      minVersionCode: this.settings.get('staffApp.minVersionCode'),
+      latestVersionName: this.settings.get('staffApp.latestVersionName'),
+      downloadUrl: this.settings.get('staffApp.downloadUrl'),
     };
   }
 

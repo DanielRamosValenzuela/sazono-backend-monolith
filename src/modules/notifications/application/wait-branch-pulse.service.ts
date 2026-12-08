@@ -1,8 +1,8 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Role } from '@prisma/client';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import { PlatformSettingsService } from '../../platform-settings/application/platform-settings.service';
 import {
   PULSE_DEFAULT_WAIT_SECONDS,
   PULSE_MAX_WAIT_SECONDS,
@@ -26,14 +26,14 @@ export class WaitBranchPulseService implements OnModuleInit {
   constructor(
     private readonly hub: BranchPulseHub,
     private readonly branchAccessService: BranchAccessService,
-    private readonly config: ConfigService,
+    private readonly settings: PlatformSettingsService,
   ) {}
 
   onModuleInit(): void {
     this.logger.log(
       this.isEnabled()
-        ? 'Canal en vivo de sucursal habilitado (BRANCH_PULSE_ENABLED).'
-        : 'Canal en vivo de sucursal deshabilitado (BRANCH_PULSE_ENABLED=false): las pantallas usan solo el sondeo.',
+        ? 'Canal en vivo de sucursal habilitado.'
+        : 'Canal en vivo de sucursal deshabilitado: las pantallas usan solo el sondeo.',
     );
   }
 
@@ -67,6 +67,6 @@ export class WaitBranchPulseService implements OnModuleInit {
   }
 
   private isEnabled(): boolean {
-    return this.config.get<boolean>('BRANCH_PULSE_ENABLED') !== false;
+    return this.settings.get('realtime.branchPulseEnabled');
   }
 }

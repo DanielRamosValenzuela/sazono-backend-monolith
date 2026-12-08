@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { PlatformSettingsService } from '../../platform-settings/application/platform-settings.service';
 
 const DEFAULT_BASE_URL = 'https://api.resend.com';
 const MIN_LEASE_SECONDS = 120;
@@ -11,18 +12,21 @@ function trimTrailingSlashes(value: string): string {
 
 @Injectable()
 export class MailConfigService {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly settings: PlatformSettingsService,
+  ) {}
 
   get apiKey(): string {
     return this.config.get<string>('MAIL_API_KEY')?.trim() ?? '';
   }
 
   get from(): string {
-    return this.config.get<string>('MAIL_FROM')?.trim() ?? '';
+    return this.settings.get('mail.from') ?? '';
   }
 
   get replyTo(): string | undefined {
-    return this.config.get<string>('MAIL_REPLY_TO')?.trim() || undefined;
+    return this.settings.get('mail.replyTo') ?? undefined;
   }
 
   get baseUrl(): string {
@@ -38,16 +42,7 @@ export class MailConfigService {
   }
 
   get leadNotifyEmails(): string[] {
-    const raw = this.config.get<string>('LEAD_NOTIFY_EMAILS') ?? '';
-
-    return [
-      ...new Set(
-        raw
-          .split(',')
-          .map((address) => address.trim().toLowerCase())
-          .filter((address) => address.length > 0),
-      ),
-    ];
+    return this.settings.get('mail.leadNotifyEmails');
   }
 
   get timeoutMs(): number {
@@ -58,12 +53,16 @@ export class MailConfigService {
     return Boolean(this.apiKey && this.from && this.uiPublicUrl);
   }
 
-  get workerEnabled(): boolean {
-    if (this.config.get<string>('NODE_ENV') === 'test' || !this.enabled) {
+  get workerScheduled(): boolean {
+    if (this.config.get<string>('NODE_ENV') === 'test') {
       return false;
     }
 
     return this.config.get<boolean>('MAIL_WORKER_ENABLED') ?? true;
+  }
+
+  get workerEnabled(): boolean {
+    return this.enabled && this.workerScheduled;
   }
 
   get intervalMs(): number {

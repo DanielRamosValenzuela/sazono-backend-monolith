@@ -703,14 +703,8 @@ function validateMailCrossFields(validatedConfig: EnvironmentVariables): void {
   const problems: string[] = [];
 
   if (validatedConfig.MAIL_API_KEY) {
-    const missingVariableNames = (
-      ['MAIL_FROM', 'UI_PUBLIC_URL'] as Array<keyof EnvironmentVariables>
-    ).filter((variableName) => !validatedConfig[variableName]);
-
-    if (missingVariableNames.length > 0) {
-      problems.push(
-        `MAIL_API_KEY requiere las siguientes variables: ${missingVariableNames.join(', ')}`,
-      );
+    if (!validatedConfig.UI_PUBLIC_URL) {
+      problems.push('MAIL_API_KEY requiere la variable: UI_PUBLIC_URL');
     }
   }
 

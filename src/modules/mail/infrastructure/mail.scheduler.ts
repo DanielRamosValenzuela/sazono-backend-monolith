@@ -22,7 +22,7 @@ export class MailScheduler implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    if (!this.config.workerEnabled) {
+    if (!this.config.workerScheduled) {
       return;
     }
 
@@ -52,7 +52,7 @@ export class MailScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(): Promise<void> {
-    if (this.running) {
+    if (this.running || !this.config.workerEnabled) {
       return;
     }
 

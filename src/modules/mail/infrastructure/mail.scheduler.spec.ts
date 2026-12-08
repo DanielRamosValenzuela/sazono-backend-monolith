@@ -3,13 +3,18 @@ import type { EmailWorkerService } from '../application/email-worker.service';
 import type { MailConfigService } from '../application/mail-config.service';
 import { MAIL_WORKER_JOB_NAME, MailScheduler } from './mail.scheduler';
 
-function build(enabled: boolean, runOnce = jest.fn().mockResolvedValue({})) {
+function build(
+  enabled: boolean,
+  runOnce = jest.fn().mockResolvedValue({}),
+  scheduled = enabled,
+) {
   const registry = new SchedulerRegistry();
   const scheduler = new MailScheduler(
     registry,
     { runOnce } as unknown as EmailWorkerService,
     {
       workerEnabled: enabled,
+      workerScheduled: scheduled,
       intervalMs: 60_000,
       batchSize: 10,
     } as unknown as MailConfigService,
@@ -25,6 +30,21 @@ describe('MailScheduler', () => {
     scheduler.onModuleInit();
 
     expect(registry.doesExist('interval', MAIL_WORKER_JOB_NAME)).toBe(false);
+  });
+
+  it('registers the interval even while mail is not configured yet and skips the tick until it is', async () => {
+    const { registry, scheduler, runOnce } = build(
+      false,
+      jest.fn().mockResolvedValue({}),
+      true,
+    );
+
+    scheduler.onModuleInit();
+    await scheduler.tick();
+
+    expect(registry.doesExist('interval', MAIL_WORKER_JOB_NAME)).toBe(true);
+    expect(runOnce).not.toHaveBeenCalled();
+    scheduler.onModuleDestroy();
   });
 
   it('registers the interval when enabled and removes it on destroy', () => {

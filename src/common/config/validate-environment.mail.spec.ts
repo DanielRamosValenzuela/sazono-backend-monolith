@@ -57,16 +57,16 @@ describe('validateEnvironment mail variables', () => {
     expect(config.MAIL_WORKER_BATCH_SIZE).toBe(50);
   });
 
-  it('requires sender and public url when there is a key, naming what is missing', () => {
+  it('requires the public url when there is a key and leaves the sender to the platform settings', () => {
     expect(messageOf({ MAIL_API_KEY: KEY })).toContain(
-      'MAIL_API_KEY requiere las siguientes variables: MAIL_FROM, UI_PUBLIC_URL',
-    );
-    expect(messageOf({ ...mailOn, MAIL_FROM: undefined })).toContain(
-      'requiere las siguientes variables: MAIL_FROM',
+      'MAIL_API_KEY requiere la variable: UI_PUBLIC_URL',
     );
     expect(messageOf({ ...mailOn, UI_PUBLIC_URL: undefined })).toContain(
-      'requiere las siguientes variables: UI_PUBLIC_URL',
+      'MAIL_API_KEY requiere la variable: UI_PUBLIC_URL',
     );
+    expect(
+      validateEnvironment({ ...mailOn, MAIL_FROM: undefined }).MAIL_FROM,
+    ).toBeUndefined();
   });
 
   it('never echoes the key in an error message', () => {

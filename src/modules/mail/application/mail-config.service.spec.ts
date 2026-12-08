@@ -1,10 +1,33 @@
 import type { ConfigService } from '@nestjs/config';
+import type { PlatformSettingsService } from '../../platform-settings/application/platform-settings.service';
+import {
+  SETTING_DEFINITIONS,
+  type SettingKey,
+} from '../../platform-settings/application/settings-registry';
 import { MailConfigService } from './mail-config.service';
 
-const build = (values: Record<string, unknown>) =>
-  new MailConfigService({
-    get: (key: string) => values[key],
-  } as unknown as ConfigService);
+const build = (
+  values: Record<string, unknown>,
+  stored: Partial<Record<SettingKey, unknown>> = {},
+) =>
+  new MailConfigService(
+    {
+      get: (key: string) => values[key],
+    } as unknown as ConfigService,
+    {
+      get: (key: SettingKey) => {
+        if (key in stored) {
+          return stored[key];
+        }
+
+        const definition = SETTING_DEFINITIONS[key];
+
+        return (
+          definition.fromEnv(values[definition.env]) ?? definition.defaultValue
+        );
+      },
+    } as unknown as PlatformSettingsService,
+  );
 
 const complete = {
   MAIL_API_KEY: 're_test_key',
@@ -57,6 +80,35 @@ describe('MailConfigService', () => {
       }).leadNotifyEmails,
     ).toEqual(['hola@sazono.cl', 'socio@sazono.cl']);
     expect(build({}).leadNotifyEmails).toEqual([]);
+  });
+
+  it('prefers the platform setting over the environment', () => {
+    const config = build(complete, {
+      'mail.from': 'Sazono <hola@db.test>',
+      'mail.replyTo': 'responder@db.test',
+      'mail.leadNotifyEmails': ['db@sazono.test'],
+    });
+
+    expect(config.from).toBe('Sazono <hola@db.test>');
+    expect(config.replyTo).toBe('responder@db.test');
+    expect(config.leadNotifyEmails).toEqual(['db@sazono.test']);
+  });
+
+  it('becomes enabled with a sender that only exists in the platform settings', () => {
+    const withoutEnvSender = { ...complete, MAIL_FROM: undefined };
+
+    expect(build(withoutEnvSender).enabled).toBe(false);
+    expect(
+      build(withoutEnvSender, { 'mail.from': 'Sazono <hola@db.test>' }).enabled,
+    ).toBe(true);
+  });
+
+  it('schedules the worker before mail is configured but only runs it once it is', () => {
+    const waiting = build({ NODE_ENV: 'production', MAIL_API_KEY: 're_x' });
+
+    expect(waiting.workerScheduled).toBe(true);
+    expect(waiting.workerEnabled).toBe(false);
+    expect(build({ NODE_ENV: 'test' }).workerScheduled).toBe(false);
   });
 
   it('keeps the lease above the longest serial batch', () => {

@@ -1,5 +1,4 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   THROTTLER_LIMIT,
   THROTTLER_SKIP,
@@ -10,6 +9,11 @@ import { Test } from '@nestjs/testing';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaService } from './common/prisma/prisma.service';
+import { PlatformSettingsService } from './modules/platform-settings/application/platform-settings.service';
+import {
+  SETTING_DEFINITIONS,
+  type SettingKey,
+} from './modules/platform-settings/application/settings-registry';
 
 describe('AppController', () => {
   let appController: AppController;
@@ -25,7 +29,19 @@ describe('AppController', () => {
       providers: [
         AppService,
         { provide: PrismaService, useValue: { $queryRaw: queryRaw } },
-        { provide: ConfigService, useValue: { get: configGet } },
+        {
+          provide: PlatformSettingsService,
+          useValue: {
+            get: (key: SettingKey) => {
+              const definition = SETTING_DEFINITIONS[key];
+
+              return (
+                definition.fromEnv(configGet(definition.env)) ??
+                definition.defaultValue
+              );
+            },
+          },
+        },
       ],
     }).compile();
 

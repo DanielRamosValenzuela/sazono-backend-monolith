@@ -173,6 +173,133 @@ describe('HTTP integration (sin base de datos real)', () => {
     });
   });
 
+  describe('ajustes de plataforma', () => {
+    const SETTINGS_URL = '/api/v1/platform/settings';
+    const platformToken = () =>
+      testApp.tokenFor({
+        profileType: LoginProfileType.PLATFORM_ADMIN,
+        profileId: 'admin-1',
+        restaurantId: undefined,
+      });
+
+    it('exige un token de administrador de plataforma', async () => {
+      await request(server).get(SETTINGS_URL).expect(401);
+      await request(server)
+        .get('/api/v1/platform/system-status')
+        .set('Authorization', 'Bearer basura')
+        .expect(401);
+      await request(server)
+        .get(SETTINGS_URL)
+        .set('Authorization', `Bearer ${testApp.tokenFor({})}`)
+        .expect(403);
+      await request(server)
+        .patch(SETTINGS_URL)
+        .set('Authorization', `Bearer ${testApp.tokenFor({})}`)
+        .send({ changes: [] })
+        .expect(403);
+    });
+
+    it('lista los ajustes con su origen', async () => {
+      const response = await request(server)
+        .get(SETTINGS_URL)
+        .set('Authorization', `Bearer ${platformToken()}`)
+        .expect(200);
+
+      expect(response.body).toMatchObject({ tableMissing: false });
+      expect(
+        (response.body as { items: Array<{ key: string }> }).items.map(
+          (item) => item.key,
+        ),
+      ).toContain('mail.leadNotifyEmails');
+    });
+
+    it('rechaza un cuerpo mal formado y propiedades desconocidas (400)', async () => {
+      const auth = `Bearer ${platformToken()}`;
+
+      await request(server)
+        .patch(SETTINGS_URL)
+        .set('Authorization', auth)
+        .send({ changes: [] })
+        .expect(400);
+      await request(server)
+        .patch(SETTINGS_URL)
+        .set('Authorization', auth)
+        .send({
+          changes: [{ key: 'mail.replyTo', expectedVersion: 0, extra: 1 }],
+        })
+        .expect(400);
+    });
+
+    it('guarda un cambio valido y rechaza uno invalido con su regla', async () => {
+      testApp.prisma.platformAdmin.findFirst.mockResolvedValue({
+        id: 'admin-1',
+      });
+      testApp.prisma.platformSetting.findUnique.mockResolvedValue(null);
+      testApp.prisma.platformSetting.createMany.mockResolvedValue({ count: 1 });
+      Reflect.set(testApp.prisma, '$executeRaw', jest.fn());
+      testApp.prisma.platformAdmin.findMany.mockResolvedValue([]);
+      Reflect.set(
+        testApp.prisma,
+        '$transaction',
+        jest
+          .fn()
+          .mockImplementation((callback: (client: unknown) => unknown) =>
+            callback(testApp.prisma),
+          ),
+      );
+      const auth = `Bearer ${platformToken()}`;
+
+      const invalid = await request(server)
+        .patch(SETTINGS_URL)
+        .set('Authorization', auth)
+        .send({
+          changes: [
+            {
+              key: 'staffApp.downloadUrl',
+              expectedVersion: 0,
+              value: 'http://x.cl/app.apk',
+            },
+          ],
+        })
+        .expect(400);
+
+      expect(invalid.body).toMatchObject({
+        code: 'SETTING_INVALID_VALUE',
+        rule: 'https_required',
+      });
+
+      await request(server)
+        .patch(SETTINGS_URL)
+        .set('Authorization', auth)
+        .send({
+          changes: [
+            {
+              key: 'mail.leadNotifyEmails',
+              expectedVersion: 0,
+              value: ['ventas@sazono.cl'],
+            },
+          ],
+        })
+        .expect(200);
+      expect(testApp.prisma.platformSetting.createMany).toHaveBeenCalled();
+    });
+
+    it('el estado del sistema responde sin valores secretos', async () => {
+      const response = await request(server)
+        .get('/api/v1/platform/system-status')
+        .set('Authorization', `Bearer ${platformToken()}`)
+        .expect(200);
+      const text = JSON.stringify(response.body);
+
+      expect(text).not.toContain(process.env.JWT_ACCESS_TOKEN_SECRET ?? 'x');
+      expect(
+        (response.body as { checks: Array<{ id: string }> }).checks.map(
+          (check) => check.id,
+        ),
+      ).toContain('security.production');
+    });
+  });
+
   describe('validacion de entrada', () => {
     it('un parametro que no es UUID responde 400', async () => {
       await request(server)

@@ -76,6 +76,7 @@ async function bootstrap() {
 
   app.use(gzipJsonResponses);
   app.use(`/${apiPrefix}/${API_V1_PREFIX}/reports`, noStoreResponses);
+  app.use(`/${apiPrefix}/${API_V1_PREFIX}/platform`, noStoreResponses);
   app.useBodyParser('json');
   app.use(invalidJsonErrorHandler);
 

@@ -7,13 +7,14 @@ import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { MailConfigService } from '../../mail/application/mail-config.service';
 import { MailService } from '../../mail/application/mail.service';
+import { LEAD_NOTIFY_MAX_EMAILS } from '../../platform-settings/application/settings-registry';
 
 export const LEAD_MAX_PER_HOUR = 10;
 export const LEAD_MAX_PER_DAY = 30;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-const MAX_RECIPIENTS = 5;
+const MAX_RECIPIENTS = LEAD_NOTIFY_MAX_EMAILS;
 const MAX_MESSAGE_LENGTH = 1000;
 const RECENT_NOTICES_READ_LIMIT = 200;
 

@@ -1,9 +1,9 @@
 import { ForbiddenException, Logger } from '@nestjs/common';
-import type { ConfigService } from '@nestjs/config';
 import { Role } from '@prisma/client';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import type { PlatformSettingsService } from '../../platform-settings/application/platform-settings.service';
 import type { BranchPulseHub } from './branch-pulse.hub';
 import { WaitBranchPulseService } from './wait-branch-pulse.service';
 
@@ -33,7 +33,7 @@ describe('WaitBranchPulseService', () => {
     service = new WaitBranchPulseService(
       { wait: waitMock } as unknown as BranchPulseHub,
       { ensureAccess: ensureAccessMock } as unknown as BranchAccessService,
-      { get: configGetMock } as unknown as ConfigService,
+      { get: configGetMock } as unknown as PlatformSettingsService,
     );
   });
 
@@ -87,13 +87,13 @@ describe('WaitBranchPulseService', () => {
     ]);
   });
 
-  it('answers disabled without waiting when BRANCH_PULSE_ENABLED is false', async () => {
+  it('answers disabled without waiting when the live branch setting is off', async () => {
     configGetMock.mockReturnValue(false);
 
     await expect(
       service.execute(authUser, { branchId, cursor: 5 }),
     ).resolves.toEqual({ enabled: false, cursor: 0, changed: [] });
-    expect(configGetMock).toHaveBeenCalledWith('BRANCH_PULSE_ENABLED');
+    expect(configGetMock).toHaveBeenCalledWith('realtime.branchPulseEnabled');
     expect(waitMock).not.toHaveBeenCalled();
   });
 
