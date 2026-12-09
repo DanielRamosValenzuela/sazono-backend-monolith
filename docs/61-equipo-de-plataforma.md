@@ -6,6 +6,8 @@ Estado: **código y pruebas listos; no requiere migración propia.** Depende de 
 
 Todas las rutas exigen `platform_admin` **y** rol `OWNER` activo (`@RequirePlatformOwner()` arriba de `@UseGuards(JwtAuthGuard, ProfileTypeGuard)`, ver el orden en el doc 59). Un `SUPPORT` recibe 403 `PLATFORM_OWNER_REQUIRED`; sin token, 401. Además, cada escritura vuelve a leer la base dentro de su operación y exige que quien llama siga siendo `OWNER` activo (sin caché), así que la caché de 20 s de la guarda no sirve para operar tras una degradación.
 
+Lo que un `SUPPORT` sí puede hacer sobre su propia cuenta no está aquí: abrir, terminar y listar **sus propias** sesiones «Ver como» (`GET /platform/support-sessions/mine`) está en el doc 60. El equipo de plataforma lo administra solo un propietario; un `SUPPORT` no puede ver, crear ni cambiar cuentas del equipo, ni el historial de sesiones de otras personas.
+
 ## Endpoints (prefijo `/api/v1`)
 
 | Método y ruta | Qué hace | Límite |
@@ -99,7 +101,7 @@ Forma estándar `{ statusCode, error, code, message }`:
 - `modules/platform-admins/application/platform-admins.service.spec.ts`: lista con una sola consulta de correos; alta (identidad, fila, auditoría sin contraseña, siempre `SUPPORT`), los 409 y 400 del proveedor, compensación al fallar la fila (también cuando el borrado falla, y cuando la identidad ya tiene perfil), rechazo de quien dejó de ser propietario antes de tocar el proveedor; cambio (propio, inexistente, candado y revalidación, desactivar con revocación, negación de sids y cierre de sesiones de soporte, degradar con `ROLE_CHANGED`, dos auditorías, ascender y reactivar sin revocar, sin cambios, último propietario con `disable` y `demote`, tabla de soporte inexistente, falla de la consulta de correo después del cambio).
 - `modules/platform-admins/presentation/http/platform-admins.controller.spec.ts`: ruta, orden de guardas, límite de 10 por minuto, `ParseUUIDPipe`, actor y metadatos.
 - `modules/platform-admins/presentation/http/dto/platform-admins.dto.spec.ts`: normalización de correo, `SUPPORT` sí y `OWNER` no al crear, contraseña, estados y rol del `PATCH`, propiedades desconocidas.
-- `common/http/controller-contracts.spec.ts`: las tres rutas están en la lista exacta de rutas solo propietario y respetan el orden de guardas.
+- `common/http/controller-contracts.spec.ts`: las tres rutas están en la lista exacta de rutas solo propietario y respetan el orden de guardas; ninguna figura en `SUPPORT_CAN_USE` (la lista exacta de rutas de plataforma que un `SUPPORT` puede usar, doc 59).
 - `test/platform-admins.e2e-spec.ts` (con la aplicación real y Prisma simulado): 401 sin token o con token falso, 403 a un perfil de staff, 403 `PLATFORM_OWNER_REQUIRED` a un `SUPPORT` en las tres rutas sin escribir nada, 403 a un propietario desactivado, lista, alta 201 (sin contraseña en respuesta ni auditoría), 409, compensación, validaciones 400, y `PATCH` (desactivar con revocación y cierre de sesiones de soporte, ascender, propio, uuid inválido, inexistente, último propietario, cuerpos inválidos).
 
 ## Qué falta y decisiones
@@ -108,3 +110,4 @@ Forma estándar `{ statusCode, error, code, message }`:
 - **Sin invitación por correo**: el propietario define la contraseña inicial y se la entrega a la persona por un canal seguro. Una invitación con enlace (reutilizando el flujo de recuperación de contraseña) se puede agregar después sin cambiar el contrato.
 - **Sin paginación** en la lista: el equipo de plataforma es de unas pocas personas.
 - **Los motivos de cierre** `ADMIN_DISABLED` y `ADMIN_ROLE_CHANGED` quedan en `support_sessions.end_reason` (texto libre, sin restricción en el esquema).
+- **Sin escrituras de SUPPORT sobre cuentas de restaurante.** Reiniciar la contraseña o el PIN de alguien, levantar un bloqueo de ingreso o reenviar un enlace de recuperación no son acciones de plataforma: las hace el administrador del restaurante, o la propia persona con «¿Olvidaste tu contraseña?». Está abierta la pregunta del dueño GAP-05 (doc 59): un reinicio de contraseña de emergencia, solo para `OWNER`, para un administrador de restaurante que perdió su acceso; hoy se resuelve por SQL o desde el panel de Supabase.

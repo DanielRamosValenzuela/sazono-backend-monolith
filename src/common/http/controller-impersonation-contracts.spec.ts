@@ -44,7 +44,6 @@ const SUPPORT_TOKEN: JwtPayload = {
 };
 
 const NO_IMPERSONATION_ROUTES: Record<string, 'always' | 'csv'> = {
-  'BillingController.getCurrentBill': 'always',
   'DeviceTokensController.getSound': 'always',
   'MenuTransferController.exportMenu': 'always',
   'ReportsCashController.getCashSessions': 'csv',

@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   BranchStatus,
+  EmailOutboxStatus,
   RestaurantStatus,
   Role,
   StaffUserStatus,
@@ -31,6 +32,31 @@ export class RestaurantDetailStaffBranchRoleDto {
   role!: Role;
 }
 
+export class RestaurantDetailStaffResetEmailDto {
+  @ApiProperty({ enum: EmailOutboxStatus, enumName: 'EmailOutboxStatus' })
+  status!: EmailOutboxStatus;
+
+  @ApiProperty({ example: 1 })
+  attempts!: number;
+
+  @ApiProperty()
+  createdAt!: string;
+
+  @ApiProperty({ nullable: true, required: false })
+  sentAt!: string | null;
+}
+
+export class RestaurantDetailStaffPushDeviceDto {
+  @ApiProperty({ example: 'android' })
+  platform!: string;
+
+  @ApiProperty()
+  soundEnabled!: boolean;
+
+  @ApiProperty()
+  lastSeenAt!: string;
+}
+
 export class RestaurantDetailStaffDto {
   @ApiProperty({ format: 'uuid' })
   staffUserId!: string;
@@ -49,6 +75,67 @@ export class RestaurantDetailStaffDto {
 
   @ApiProperty({ type: [RestaurantDetailStaffBranchRoleDto] })
   branchRoles!: RestaurantDetailStaffBranchRoleDto[];
+
+  @ApiProperty({
+    description:
+      'Administra todas las sucursales activas del restaurante (el administrador principal).',
+  })
+  isRestaurantOwner!: boolean;
+
+  @ApiProperty()
+  hasPin!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    description: 'Bloqueo del PIN de ingreso, solo si sigue vigente.',
+  })
+  pinLockedUntil!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    description: 'Bloqueo del PIN de aprobacion, solo si sigue vigente.',
+  })
+  approvalPinLockedUntil!: string | null;
+
+  @ApiProperty({
+    example: 0,
+    description:
+      'Segundos que faltan para que se libere el bloqueo de ingreso por correo y contrasena (0 = sin bloqueo). Se lee de la memoria de esta instancia del servidor.',
+  })
+  emailLoginLockedSeconds!: number;
+
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    description:
+      'Ultima vez que se emitio o renovo una sesion de esta persona. Solo hay datos de los ultimos 31 dias aproximadamente: nulo significa sin sesion reciente, no necesariamente que nunca ingreso.',
+  })
+  lastActiveAt!: string | null;
+
+  @ApiProperty({
+    type: RestaurantDetailStaffResetEmailDto,
+    nullable: true,
+    required: false,
+    description:
+      'Ultimo correo de recuperacion de contrasena de las ultimas 24 horas. Sin el enlace ni el detalle del error del proveedor.',
+  })
+  lastResetEmail!: RestaurantDetailStaffResetEmailDto | null;
+
+  @ApiProperty({
+    example: 0,
+    description:
+      'Solicitudes de recuperacion de contrasena de la ultima hora. El tope es 3 por hora por persona.',
+  })
+  resetRequestsLastHour!: number;
+
+  @ApiProperty({
+    type: [RestaurantDetailStaffPushDeviceDto],
+    description:
+      'Dispositivos con notificaciones push registrados (maximo 10), el mas reciente primero. Nunca incluye el token del dispositivo.',
+  })
+  pushDevices!: RestaurantDetailStaffPushDeviceDto[];
 }
 
 export class RestaurantDetailResponseDto {

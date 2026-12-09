@@ -3,6 +3,7 @@ import { BillStatus, Prisma, Role, TableSessionStatus } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { GetCurrentBillService } from './get-current-bill.service';
+import { allocateBillNumber } from './allocate-bill-number';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 
 jest.mock('./allocate-bill-number', () => ({
@@ -192,6 +193,88 @@ describe('GetCurrentBillService', () => {
         'session-closed',
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('support impersonation', () => {
+    const supportUser = {
+      sub: 'auth-admin-1',
+      profileType: LoginProfileType.STAFF,
+      profileId: 'session-imp',
+      restaurantId: 'restaurant-1',
+      sid: 'session-imp',
+      imp: { sessionId: 'session-imp', platformAdminId: 'admin-1' },
+    };
+
+    beforeEach(() => {
+      ensureAccessMock.mockResolvedValue({
+        staffUserId: '00000000-0000-0000-0000-000000000000',
+        restaurantId: 'restaurant-1',
+        branchId: 'branch-1',
+        roles: [Role.ADMIN],
+      });
+    });
+
+    it('never creates a bill for an open session without one', async () => {
+      findUniqueMock.mockResolvedValue({
+        id: 'session-legacy',
+        branchId: 'branch-1',
+        status: TableSessionStatus.OPEN,
+        bill: null,
+      });
+
+      const failure = service.execute(supportUser, 'session-legacy');
+
+      await expect(failure).rejects.toBeInstanceOf(BadRequestException);
+      await expect(failure).rejects.toMatchObject({
+        response: { code: 'BILL_NOT_AVAILABLE' },
+      });
+
+      expect(createBillMock).not.toHaveBeenCalled();
+      expect(allocateBillNumber).not.toHaveBeenCalled();
+    });
+
+    it('returns the existing bill and writes nothing', async () => {
+      findUniqueMock.mockResolvedValue({
+        id: 'session-1',
+        branchId: 'branch-1',
+        status: TableSessionStatus.OPEN,
+        bill: {
+          id: 'bill-1',
+          tableSessionId: 'session-1',
+          branchId: 'branch-1',
+          status: BillStatus.PARTIALLY_PAID,
+          subtotalAmount: new Prisma.Decimal('10000'),
+          taxAmount: new Prisma.Decimal('1597'),
+          tipAmount: new Prisma.Decimal('0'),
+          totalAmount: new Prisma.Decimal('10000'),
+          remainingAmount: new Prisma.Decimal('4000'),
+          discountAmount: new Prisma.Decimal('0'),
+          openedAt: new Date('2026-07-03T12:00:00.000Z'),
+          closedAt: null,
+          closeReason: null,
+          billSplits: [
+            {
+              id: 'split-1',
+              status: 'PARTIALLY_PAID',
+              splitMode: 'EQUAL',
+              createdBySource: 'STAFF',
+              participants: [{ status: 'PAID' }, { status: 'PENDING' }],
+            },
+          ],
+        },
+      });
+
+      const result = await service.execute(supportUser, 'session-1');
+
+      expect(result.billId).toBe('bill-1');
+      expect(result.remainingAmount).toBe('4000');
+      expect(result.activeSplit).toMatchObject({
+        participantCount: 2,
+        paidCount: 1,
+      });
+      expect(createBillMock).not.toHaveBeenCalled();
+      expect(allocateBillNumber).not.toHaveBeenCalled();
+    });
   });
 
   describe('activeSplit', () => {

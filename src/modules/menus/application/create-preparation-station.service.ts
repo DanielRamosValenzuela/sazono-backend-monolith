@@ -1,5 +1,6 @@
 ﻿import { ConflictException, Injectable } from '@nestjs/common';
 import { Role, PreparationStationStatus } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { mapPreparationStation } from './menu-mapper';
@@ -14,15 +15,18 @@ export class CreatePreparationStationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
     authUser: JwtPayload,
     dto: CreatePreparationStationDto,
   ): Promise<PreparationStationResponseDto> {
-    await this.branchAccessService.ensureAccess(authUser, dto.branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      dto.branchId,
+      [Role.ADMIN],
+    );
 
     const normalizedName = dto.name.trim();
     const existingStation = await this.prisma.preparationStation.findFirst({
@@ -41,13 +45,32 @@ export class CreatePreparationStationService {
       );
     }
 
-    const station = await this.prisma.preparationStation.create({
-      data: {
+    const station = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.preparationStation.create({
+        data: {
+          branchId: dto.branchId,
+          name: normalizedName,
+          stationType: dto.stationType,
+          status: PreparationStationStatus.ACTIVE,
+        },
+      });
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
         branchId: dto.branchId,
-        name: normalizedName,
-        stationType: dto.stationType,
-        status: PreparationStationStatus.ACTIVE,
-      },
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'PREPARATION_STATION_CREATED',
+        entityType: 'PreparationStation',
+        entityId: created.id,
+        after: {
+          name: created.name,
+          stationType: created.stationType,
+          status: created.status,
+        },
+      });
+
+      return created;
     });
 
     return mapPreparationStation(station);

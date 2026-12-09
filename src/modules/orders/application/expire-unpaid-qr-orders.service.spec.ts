@@ -1,4 +1,5 @@
 import { OrderSource, OrderStatus } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { cancelUnpaidQrOrder } from './cancel-unpaid-qr-order';
 import { ExpireUnpaidQrOrdersService } from './expire-unpaid-qr-orders.service';
@@ -18,11 +19,14 @@ describe('ExpireUnpaidQrOrdersService', () => {
     $transaction: transactionMock,
   } as unknown as PrismaService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
+
   let service: ExpireUnpaidQrOrdersService;
 
   beforeEach(() => {
     jest.resetAllMocks();
-    service = new ExpireUnpaidQrOrdersService(prisma);
+    service = new ExpireUnpaidQrOrdersService(prisma, auditService);
     transactionMock.mockImplementation(
       (callback: (client: unknown) => Promise<unknown>) => callback({}),
     );
@@ -49,6 +53,8 @@ describe('ExpireUnpaidQrOrdersService', () => {
       id,
       billId: `bill-${id}`,
       tableSessionId: `session-${id}`,
+      branchId: 'branch-1',
+      branch: { restaurantId: 'restaurant-1' },
     }));
     orderFindManyMock.mockResolvedValue(stale);
     cancelMock
@@ -60,5 +66,35 @@ describe('ExpireUnpaidQrOrdersService', () => {
 
     expect(cancelMock).toHaveBeenCalledTimes(3);
     expect(cancelMock.mock.calls[0][2]).toBe('qr-order-expired');
+  });
+
+  it('audits only the expired orders as a system action', async () => {
+    orderFindManyMock.mockResolvedValue(
+      ['a', 'b'].map((id) => ({
+        id,
+        billId: `bill-${id}`,
+        tableSessionId: `session-${id}`,
+        branchId: 'branch-1',
+        branch: { restaurantId: 'restaurant-1' },
+      })),
+    );
+    cancelMock
+      .mockResolvedValueOnce('CANCELLED')
+      .mockResolvedValueOnce('PAYMENT_IN_PROGRESS');
+
+    await service.execute(now);
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: null,
+      actorRole: null,
+      action: 'ORDER_CANCELLED',
+      entityType: 'Order',
+      entityId: 'a',
+      before: { billId: 'bill-a' },
+      after: { status: OrderStatus.CANCELLED, by: 'EXPIRY' },
+    });
   });
 });

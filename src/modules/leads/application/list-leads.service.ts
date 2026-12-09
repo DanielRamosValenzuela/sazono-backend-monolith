@@ -66,6 +66,7 @@ export class ListLeadsService {
         { name: { contains: query.q, mode: 'insensitive' } },
         { email: { contains: query.q, mode: 'insensitive' } },
         { businessName: { contains: query.q, mode: 'insensitive' } },
+        { phone: { contains: query.q, mode: 'insensitive' } },
       ];
     }
 

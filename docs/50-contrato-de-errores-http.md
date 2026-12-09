@@ -56,7 +56,7 @@ Sesiones de solo lectura que abre un administrador de plataforma sobre un restau
 | Código                      | Estado | Dónde                                                                                                                                                                              |
 | --------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IMPERSONATION_READ_ONLY`   | 403    | cualquier método que no sea `GET` o `HEAD` con un token de soporte, antes de llegar al controlador (la única excepción es `POST /support-sessions/current/end`)                      |
-| `IMPERSONATION_FORBIDDEN`   | 403    | lecturas que una sesión de soporte no puede hacer: cuenta en vivo, sonido de notificación, exportar carta, PDF de boleta, cobro de terminal y los reportes con `format=csv`         |
+| `IMPERSONATION_FORBIDDEN`   | 403    | lecturas que una sesión de soporte no puede hacer: sonido de notificación, exportar carta, PDF de boleta, el detalle de un cobro de terminal (`GET .../terminal-charges/:chargeId`, que consulta al proveedor y puede aprobar el cobro) y los reportes con `format=csv`. La cuenta en vivo ya no figura: con un token de soporte no se crea una cuenta (doc 60)         |
 | `SUPPORT_SESSION_NOT_FOUND` | 404    | `POST /platform/support-sessions/:sessionId/end` con una sesión inexistente o que no abrió quien llama (salvo un OWNER); `POST /support-sessions/current/end` con un token que no es de soporte |
 | `SUPPORT_SESSION_LIMIT`     | 409    | `POST /platform/support-sessions` cuando el operador ya tiene 3 sesiones abiertas                                                                                                  |
 
@@ -131,6 +131,7 @@ Sesiones de solo lectura que abre un administrador de plataforma sobre un restau
 | `BILL_NOT_OPEN`                 | 409    | imprimir la cuenta (precuenta) de una cuenta que no está OPEN ni PARTIALLY_PAID (doc 48 sección 9.6) |                     |
 | `BILL_EMPTY`                    | 409    | imprimir la cuenta de una cuenta sin líneas abiertas (doc 48 sección 9.6) |                     |
 | `BILL_NOT_PAID`                 | 409    | imprimir el comprobante de pago de una cuenta sin ningún pago PAID (doc 48 sección 9.6) |                     |
+| `BILL_NOT_AVAILABLE`            | 400    | `GET /billing/table-sessions/:tableSessionId/current-bill` cuando la sesión no tiene cuenta y no se puede crear una: con un token de soporte (nunca crea) o con la sesión cerrada o abandonada. Antes respondía `BAD_REQUEST` con el mismo mensaje (doc 60) |                     |
 | `REFUND_NOT_COMPLETED`          | 409    | imprimir el comprobante de un reembolso que no está SUCCEEDED (doc 48 sección 9.6) |                     |
 | `NO_RECEIPT_PRINTER`            | 409    | imprimir cuenta, comprobante, reembolso o Z sin impresora activa marcada para cuentas y comprobantes (doc 48 sección 9.6) |                     |
 | `RECEIPT_PRINTER_REQUIRED`      | 409    | varias impresoras de cuentas y ninguna elegida; el cuerpo trae `printers: [{ id, name }]` (doc 48 sección 9.6) |                     |
@@ -245,7 +246,7 @@ Todo "no existe" responde `{ statusCode, error, code, message }` con un código 
 | --- | --- | --- |
 | `BILL_NOT_FOUND` | 404 | cuenta (cobro, bloqueo de cuenta, división) |
 | `BRANCH_NOT_FOUND` | 404 | sucursal (edición, reportes, impresión del informe Z) |
-| `RESTAURANT_NOT_FOUND` | 404 | restaurante (por slug, detalle, edición, alta de sucursal, facturación de plataforma) |
+| `RESTAURANT_NOT_FOUND` | 404 | restaurante (por slug, detalle, edición, alta de sucursal, facturación de plataforma, y `GET /restaurants/:id/attention`, `/activity` y `/fee-summary`) |
 | `REFUND_NOT_FOUND` | 404 | reembolso (nota de crédito pendiente) |
 | `TERMINAL_NOT_FOUND`, `TERMINAL_CHARGE_NOT_FOUND` | 404 | terminal de tarjeta y cobro por terminal |
 | `ZONE_NOT_FOUND` | 404 | zona; `PUT` de zona de una mesa con un `zoneId` ajeno o inexistente pasa de 400 a 404 |

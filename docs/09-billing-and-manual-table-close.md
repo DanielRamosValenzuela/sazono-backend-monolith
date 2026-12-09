@@ -14,6 +14,7 @@ Este slice conecta por primera vez `TableSession` con `Bill` y completa el flujo
 
 - una `TableSession` nueva crea su `Bill` en el mismo flujo transaccional
 - si existe una sesion activa legacy sin `Bill`, el backend la autocorrige al consultar billing o cerrar la mesa
+- esa autocorreccion al consultar la cuenta en vivo **no corre con un token de soporte «Ver como»** (solo lectura): sin cuenta responde 400 `BILL_NOT_AVAILABLE` y no escribe nada. Tampoco se crea una cuenta para una sesion cerrada o abandonada (doc 60)
 - solo puede existir una `Bill` por `table_session_id`
 - una mesa solo puede cerrarse si la cuenta actual no tiene saldo pendiente
 - al cerrar la mesa, la `TableSession` pasa a `CLOSED`, la `Bill` se marca `PAID` y la mesa vuelve a `AVAILABLE`

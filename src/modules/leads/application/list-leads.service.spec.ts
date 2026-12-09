@@ -72,7 +72,7 @@ describe('ListLeadsService', () => {
     });
   });
 
-  it('searches name, email and business case-insensitively and honors limit and offset', async () => {
+  it('searches name, email, business and phone case-insensitively and honors limit and offset', async () => {
     await service.execute({ q: 'ana', limit: 20, offset: 40 });
 
     const where = {
@@ -80,6 +80,7 @@ describe('ListLeadsService', () => {
         { name: { contains: 'ana', mode: 'insensitive' } },
         { email: { contains: 'ana', mode: 'insensitive' } },
         { businessName: { contains: 'ana', mode: 'insensitive' } },
+        { phone: { contains: 'ana', mode: 'insensitive' } },
       ],
     };
 

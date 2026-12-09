@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { MenuStatus, TranslationEntityType } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { SupabaseService } from '../../../common/supabase/supabase.service';
@@ -19,12 +20,13 @@ describe('DeleteMenuItemService', () => {
   const itemDeleteManyMock = jest.fn();
   const transactionMock = jest.fn();
   const mediaFindManyMock = jest.fn();
+  const auditRecordMock = jest.fn();
   const prisma = {
-    menuItem: { findUnique: findUniqueMock, deleteMany: itemDeleteManyMock },
-    translation: { deleteMany: translationDeleteManyMock },
+    menuItem: { findUnique: findUniqueMock },
     menuItemMedia: { findMany: mediaFindManyMock },
     $transaction: transactionMock,
   } as unknown as PrismaService;
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   const removeMock = jest.fn();
   const fromMock = jest.fn(() => ({ remove: removeMock }));
@@ -42,6 +44,7 @@ describe('DeleteMenuItemService', () => {
 
   const itemIn = (status: MenuStatus, media: { url: string }[] = []) => ({
     id: 'item-1',
+    name: 'Lomo saltado',
     media,
     menuCategory: { menu: { branchId: 'branch-1', status } },
   });
@@ -54,11 +57,22 @@ describe('DeleteMenuItemService', () => {
       prisma,
       supabaseService,
       branchAccessService,
+      auditService,
     );
-    ensureAccessMock.mockResolvedValue(undefined);
-    translationDeleteManyMock.mockReturnValue('translations');
-    itemDeleteManyMock.mockReturnValue('item');
-    transactionMock.mockResolvedValue([]);
+    ensureAccessMock.mockResolvedValue({
+      restaurantId: 'restaurant-1',
+      staffUserId: 'staff-admin',
+      roles: ['ADMIN'],
+    });
+    translationDeleteManyMock.mockResolvedValue({ count: 0 });
+    itemDeleteManyMock.mockResolvedValue({ count: 1 });
+    transactionMock.mockImplementation(
+      (callback: (tx: unknown) => Promise<unknown>) =>
+        callback({
+          translation: { deleteMany: translationDeleteManyMock },
+          menuItem: { deleteMany: itemDeleteManyMock },
+        }),
+    );
     removeMock.mockResolvedValue({ error: null });
     mediaFindManyMock.mockResolvedValue([]);
   });
@@ -82,9 +96,27 @@ describe('DeleteMenuItemService', () => {
     expect(itemDeleteManyMock).toHaveBeenCalledWith({
       where: { id: 'item-1' },
     });
-    expect(transactionMock).toHaveBeenCalledWith(['translations', 'item']);
+    expect(transactionMock).toHaveBeenCalledTimes(1);
     expect(fromMock).toHaveBeenCalledWith('menu-media');
     expect(removeMock).toHaveBeenCalledWith(['menu-items/item-1/abc123.png']);
+  });
+
+  it('audits who deleted the item with its name', async () => {
+    findUniqueMock.mockResolvedValue(itemIn(MenuStatus.DRAFT));
+
+    await service.execute(authUser, 'item-1');
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-admin',
+      actorRole: 'ADMIN',
+      action: 'MENU_ITEM_DELETED',
+      entityType: 'MENU_ITEM',
+      entityId: 'item-1',
+      before: { name: 'Lomo saltado' },
+    });
   });
 
   it('keeps the stored image when a duplicated menu item still references it', async () => {
@@ -124,6 +156,7 @@ describe('DeleteMenuItemService', () => {
         ConflictException,
       );
       expect(transactionMock).not.toHaveBeenCalled();
+      expect(auditRecordMock).not.toHaveBeenCalled();
     },
   );
 

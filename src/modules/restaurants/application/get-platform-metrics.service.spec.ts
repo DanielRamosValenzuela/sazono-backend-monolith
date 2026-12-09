@@ -49,7 +49,10 @@ describe('GetPlatformMetricsService', () => {
   it('reports net sales: paid minus tips minus successful refunds', async () => {
     const { service } = build({});
 
-    const result = await service.execute(new Date('2026-12-15T15:00:00Z'));
+    const result = await service.execute(
+      true,
+      new Date('2026-12-15T15:00:00Z'),
+    );
 
     expect(result.totals).toMatchObject({
       restaurants: 7,
@@ -66,7 +69,10 @@ describe('GetPlatformMetricsService', () => {
       monthly: [{ month: '2026-11', amount: D(1_011_624), count: 40 }],
     });
 
-    const result = await service.execute(new Date('2026-12-01T01:00:00Z'));
+    const result = await service.execute(
+      true,
+      new Date('2026-12-01T01:00:00Z'),
+    );
 
     expect(result.monthlyPayments).toHaveLength(12);
     expect(result.monthlyPayments[0]).toEqual({
@@ -90,7 +96,10 @@ describe('GetPlatformMetricsService', () => {
   it('exposes the operator revenue of the last closed month and pending work', async () => {
     const { service, prisma } = build({ fee: 10_116 });
 
-    const result = await service.execute(new Date('2026-12-15T15:00:00Z'));
+    const result = await service.execute(
+      true,
+      new Date('2026-12-15T15:00:00Z'),
+    );
 
     expect(result.totals).toMatchObject({
       lastClosedMonthPeriod: '2026-11',
@@ -113,10 +122,38 @@ describe('GetPlatformMetricsService', () => {
     });
   });
 
+  it('leaves out the operator revenue and does not even read it when the viewer is not an owner', async () => {
+    const { service, prisma } = build({ fee: 10_116 });
+
+    const result = await service.execute(
+      false,
+      new Date('2026-12-15T15:00:00Z'),
+    );
+
+    expect(result.totals).not.toHaveProperty('lastClosedMonthFee');
+    expect(result.totals).not.toHaveProperty('pendingStatementsCount');
+    expect(prisma.platformFeeStatement.aggregate).not.toHaveBeenCalled();
+    expect(prisma.platformFeeStatement.count).not.toHaveBeenCalled();
+    expect(result.totals).toMatchObject({
+      restaurants: 7,
+      activeRestaurants: 6,
+      branches: 9,
+      staffUsers: 30,
+      paymentsAmount: '1040000.00',
+      paymentsCount: 120,
+      lastClosedMonthPeriod: '2026-11',
+      newLeadsCount: 3,
+    });
+    expect(result.monthlyPayments).toHaveLength(12);
+  });
+
   it('shows a zero fee when the last closed month has no statements', async () => {
     const { service } = build({ fee: null });
 
-    const result = await service.execute(new Date('2026-12-15T15:00:00Z'));
+    const result = await service.execute(
+      true,
+      new Date('2026-12-15T15:00:00Z'),
+    );
 
     expect(result.totals.lastClosedMonthFee).toBe('0.00');
   });
@@ -128,7 +165,10 @@ describe('GetPlatformMetricsService', () => {
       ],
     });
 
-    const result = await service.execute(new Date('2026-12-15T15:00:00Z'));
+    const result = await service.execute(
+      true,
+      new Date('2026-12-15T15:00:00Z'),
+    );
 
     expect(result.topRestaurants).toEqual([
       { restaurantId: 'r-1', name: 'Bistro', amount: '500000.00', count: 12 },

@@ -31,7 +31,7 @@ const AUDITED_SELECT = {
   status: true,
 } satisfies Prisma.RestaurantSelect;
 
-const AUDITED_FIELDS = Object.keys(AUDITED_SELECT) as Array<
+export const AUDITED_FIELDS = Object.keys(AUDITED_SELECT) as Array<
   keyof typeof AUDITED_SELECT
 >;
 

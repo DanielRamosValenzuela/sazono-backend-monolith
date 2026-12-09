@@ -67,6 +67,18 @@ export class PlatformSupportSessionsController {
     return this.service.end(authUser, sessionId, readRequestMeta(request));
   }
 
+  @Get('mine')
+  @ApiOperation({
+    summary:
+      'Tus propias sesiones "Ver como", las más recientes primero, con el estado calculado (ACTIVE, ENDED o EXPIRED). El filtro por operador sale del token, nunca de la consulta. Sirve para encontrar y terminar las que dejaste abiertas.',
+  })
+  listMine(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Query() query: ListSupportSessionsQueryDto,
+  ): Promise<ListSupportSessionsResponseDto> {
+    return this.service.listMine(authUser, query);
+  }
+
   @Get()
   @RequirePlatformOwner()
   @ApiOperation({

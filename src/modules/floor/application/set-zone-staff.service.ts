@@ -4,6 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { BranchRoleStatus, Role, StaffUserStatus } from '@prisma/client';
+import { highestRole } from '../../../common/audit/actor-role';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { FLOOR_ASSIGN_ROLES } from '../domain/floor-assignment-roles';
@@ -19,6 +21,7 @@ export class SetZoneStaffService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -39,10 +42,11 @@ export class SetZoneStaffService {
       });
     }
 
-    await this.branchAccessService.ensureAccess(authUser, zone.branchId, [
-      Role.ADMIN,
-      Role.SUPERVISOR,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      zone.branchId,
+      [Role.ADMIN, Role.SUPERVISOR],
+    );
 
     const uniqueStaffUserIds = Array.from(new Set(dto.staffUserIds));
 
@@ -82,6 +86,13 @@ export class SetZoneStaffService {
         });
       }
 
+      const previousStaffUserIds = (
+        await tx.staffUserZone.findMany({
+          where: { zoneId },
+          select: { staffUserId: true },
+        })
+      ).map((member) => member.staffUserId);
+
       await tx.staffUserZone.deleteMany({
         where: {
           zoneId,
@@ -92,6 +103,25 @@ export class SetZoneStaffService {
           staffUserId,
           zoneId,
         })),
+      });
+
+      if (
+        previousStaffUserIds.length === uniqueStaffUserIds.length &&
+        uniqueStaffUserIds.every((id) => previousStaffUserIds.includes(id))
+      ) {
+        return;
+      }
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: zone.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: highestRole(context.roles),
+        action: 'TABLE_ZONE_STAFF_CHANGED',
+        entityType: 'TableZone',
+        entityId: zoneId,
+        before: { name: zone.name, staffUserIds: previousStaffUserIds },
+        after: { name: zone.name, staffUserIds: uniqueStaffUserIds },
       });
     });
 

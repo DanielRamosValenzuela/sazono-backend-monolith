@@ -124,7 +124,7 @@ describe('GetTransbankAccountStatusService', () => {
     });
   });
 
-  it('hides every identifier from a support session even though it acts as ADMIN', async () => {
+  it('hides every identifier from a support session but keeps the error message', async () => {
     findByRestaurantAndProviderMock.mockResolvedValue(connectedAccount);
 
     const result = await service.execute({
@@ -136,8 +136,21 @@ describe('GetTransbankAccountStatusService', () => {
       externalAccountId: null,
       publicKey: null,
       childCommerceCode: null,
-      lastErrorMessage: null,
+      lastErrorMessage: 'detalle interno',
     });
+  });
+
+  it('caps the error message shown to a support session at 200 characters', async () => {
+    findByRestaurantAndProviderMock.mockResolvedValue({
+      ...connectedAccount,
+      lastErrorMessage: 'x'.repeat(500),
+    });
+
+    const result = await service.execute({
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload);
+
+    expect(result?.lastErrorMessage).toBe('x'.repeat(200));
   });
 
   it('returns every identifier to an ADMIN', async () => {

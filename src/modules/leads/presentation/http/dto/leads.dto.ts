@@ -115,7 +115,7 @@ export class LeadResponseDto {
 export class ListLeadsQueryDto {
   @ApiPropertyOptional({
     example: 'ana',
-    description: 'Busca por nombre, email o negocio.',
+    description: 'Busca por nombre, email, negocio o telefono.',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>

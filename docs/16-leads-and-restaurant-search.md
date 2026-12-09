@@ -56,7 +56,7 @@ Parámetros (`ListLeadsQueryDto`):
 
 | Parámetro | Descripción |
 | --- | --- |
-| `q` | Hasta 80 caracteres, sin distinguir mayúsculas. Busca el texto dentro de `name`, `email` o `businessName` |
+| `q` | Hasta 80 caracteres, sin distinguir mayúsculas. Busca el texto dentro de `name`, `email`, `businessName` o `phone` (el teléfono se compara tal como se guardó, sin normalizar dígitos) |
 | `status` | `NEW`, `CONTACTED` o `CLOSED` |
 | `limit` | 1 a 200, default 50 |
 | `offset` | 0 a 100000, default 0 |

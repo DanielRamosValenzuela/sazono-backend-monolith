@@ -30,5 +30,6 @@ import { RestaurantAnalyticsController } from './presentation/http/restaurant-an
     JwtAuthGuard,
     ProfileTypeGuard,
   ],
+  exports: [GetBranchAttentionService],
 })
 export class AnalyticsModule {}

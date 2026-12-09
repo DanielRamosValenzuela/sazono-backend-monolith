@@ -3,6 +3,8 @@ import { Role } from '@prisma/client';
 import type { RestaurantPaymentAccount } from '@prisma/client';
 import type { PaymentAccountStatusResponseDto } from '../presentation/http/dto/payment-accounts.dto';
 
+const SUPPORT_ERROR_MESSAGE_MAX = 200;
+
 const PAYMENT_ACCOUNT_READER_ROLES: Role[] = [
   Role.ADMIN,
   Role.SUPERVISOR,
@@ -21,9 +23,14 @@ export function assertCanReadPaymentAccountStatus(context: {
 
 export function mapPaymentAccountToStatusResponse(
   account: RestaurantPaymentAccount,
-  options: { redactIdentifiers?: boolean } = {},
+  options: { redactIdentifiers?: boolean; showError?: boolean } = {},
 ): PaymentAccountStatusResponseDto {
   const redact = options.redactIdentifiers === true;
+  const lastErrorMessage = redact
+    ? options.showError === true
+      ? (account.lastErrorMessage?.slice(0, SUPPORT_ERROR_MESSAGE_MAX) ?? null)
+      : null
+    : account.lastErrorMessage;
 
   return {
     provider: account.provider,
@@ -37,6 +44,6 @@ export function mapPaymentAccountToStatusResponse(
     scope: account.scope,
     connectedAt: account.connectedAt?.toISOString() ?? null,
     accessTokenExpiresAt: account.accessTokenExpiresAt?.toISOString() ?? null,
-    lastErrorMessage: redact ? null : account.lastErrorMessage,
+    lastErrorMessage,
   };
 }

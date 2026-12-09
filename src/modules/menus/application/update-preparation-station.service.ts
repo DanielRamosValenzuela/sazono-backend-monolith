@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { MenuStatus, PreparationStationStatus, Role } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -20,6 +21,7 @@ export class UpdatePreparationStationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccessService: BranchAccessService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -40,9 +42,11 @@ export class UpdatePreparationStationService {
       });
     }
 
-    await this.branchAccessService.ensureAccess(authUser, station.branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.branchAccessService.ensureAccess(
+      authUser,
+      station.branchId,
+      [Role.ADMIN],
+    );
 
     if (
       dto.status === PreparationStationStatus.INACTIVE &&
@@ -75,15 +79,39 @@ export class UpdatePreparationStationService {
       }
     }
 
-    const updatedStation = await this.prisma.preparationStation.update({
-      where: {
-        id: station.id,
-      },
-      data: {
-        ...(normalizedName ? { name: normalizedName } : {}),
-        ...(dto.stationType ? { stationType: dto.stationType } : {}),
-        ...(dto.status ? { status: dto.status } : {}),
-      },
+    const updatedStation = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.preparationStation.update({
+        where: {
+          id: station.id,
+        },
+        data: {
+          ...(normalizedName ? { name: normalizedName } : {}),
+          ...(dto.stationType ? { stationType: dto.stationType } : {}),
+          ...(dto.status ? { status: dto.status } : {}),
+        },
+      });
+
+      await this.auditService.record(tx, {
+        restaurantId: context.restaurantId,
+        branchId: station.branchId,
+        actorStaffUserId: context.staffUserId,
+        actorRole: Role.ADMIN,
+        action: 'PREPARATION_STATION_UPDATED',
+        entityType: 'PreparationStation',
+        entityId: station.id,
+        before: {
+          name: station.name,
+          stationType: station.stationType,
+          status: station.status,
+        },
+        after: {
+          name: updated.name,
+          stationType: updated.stationType,
+          status: updated.status,
+        },
+      });
+
+      return updated;
     });
 
     return mapPreparationStation(updatedStation);

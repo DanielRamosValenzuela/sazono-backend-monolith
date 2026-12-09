@@ -91,7 +91,7 @@ describe('GetPaymentAccountStatusService', () => {
     });
   });
 
-  it('hides every identifier from a support session even though it acts as ADMIN', async () => {
+  it('hides every identifier from a support session but keeps the error message', async () => {
     getStaffContextMock.mockResolvedValue(contextWith(['ADMIN']));
     findUniqueMock.mockResolvedValue(account);
 
@@ -103,8 +103,34 @@ describe('GetPaymentAccountStatusService', () => {
       status: PaymentAccountStatus.CONNECTED,
       externalAccountId: null,
       publicKey: null,
-      lastErrorMessage: null,
+      childCommerceCode: null,
+      lastErrorMessage: 'detalle interno',
     });
+  });
+
+  it('caps the error message shown to a support session at 200 characters', async () => {
+    getStaffContextMock.mockResolvedValue(contextWith(['ADMIN']));
+    findUniqueMock.mockResolvedValue({
+      ...account,
+      lastErrorMessage: 'x'.repeat(500),
+    });
+
+    const result = await service.execute({
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload);
+
+    expect(result?.lastErrorMessage).toBe('x'.repeat(200));
+  });
+
+  it('keeps a missing error message null for a support session', async () => {
+    getStaffContextMock.mockResolvedValue(contextWith(['ADMIN']));
+    findUniqueMock.mockResolvedValue({ ...account, lastErrorMessage: null });
+
+    const result = await service.execute({
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload);
+
+    expect(result?.lastErrorMessage).toBeNull();
   });
 
   it('returns null when the restaurant has no Mercado Pago account', async () => {

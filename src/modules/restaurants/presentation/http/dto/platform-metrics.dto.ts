@@ -31,16 +31,19 @@ export class PlatformMetricsTotalsDto {
 
   @ApiProperty({
     example: '10116.00',
+    required: false,
     description:
-      'Comision de Sazono del ultimo mes cerrado: estados en borrador, emitidos o pagados (excluye exonerados y anulados).',
+      'Comision de Sazono del ultimo mes cerrado: estados en borrador, emitidos o pagados (excluye exonerados y anulados). Solo para propietarios de plataforma: se omite para soporte.',
   })
-  lastClosedMonthFee!: string;
+  lastClosedMonthFee?: string;
 
   @ApiProperty({
     example: 2,
-    description: 'Estados de cuenta emitidos y aun no pagados.',
+    required: false,
+    description:
+      'Estados de cuenta emitidos y aun no pagados. Solo para propietarios de plataforma: se omite para soporte.',
   })
-  pendingStatementsCount!: number;
+  pendingStatementsCount?: number;
 
   @ApiProperty({ example: 3, description: 'Leads con estado NEW.' })
   newLeadsCount!: number;

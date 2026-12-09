@@ -501,4 +501,84 @@ describe('SupportSessionsService', () => {
       );
     });
   });
+
+  describe('listMine', () => {
+    const base = {
+      reason: REASON,
+      restaurant: { id: RESTAURANT_ID, name: 'Casa Sur', slug: 'casa-sur' },
+      platformAdmin: { id: ADMIN_ID, firstName: 'Camila', lastName: 'Rojas' },
+      startedAt: new Date('2026-12-09T12:00:00.000Z'),
+      expiresAt: new Date('2026-12-09T12:30:00.000Z'),
+      endedAt: null,
+    };
+
+    it('forces the operator filter from the token', async () => {
+      sessionFindMany.mockResolvedValue([]);
+
+      await service.listMine(adminToken, {});
+
+      expect(sessionFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { platformAdminId: ADMIN_ID },
+          orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+          take: 20,
+        }),
+      );
+    });
+
+    it('combines the own filter with the restaurant filter and the limit', async () => {
+      sessionFindMany.mockResolvedValue([]);
+
+      await service.listMine(adminToken, {
+        restaurantId: RESTAURANT_ID,
+        limit: 5,
+      });
+
+      expect(sessionFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { platformAdminId: ADMIN_ID, restaurantId: RESTAURANT_ID },
+          take: 5,
+        }),
+      );
+    });
+
+    it('never lets the caller choose another operator', async () => {
+      sessionFindMany.mockResolvedValue([]);
+
+      await service.listMine(adminToken, {
+        platformAdminId: OTHER_ADMIN_ID,
+      } as never);
+
+      expect(sessionFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { platformAdminId: ADMIN_ID } }),
+      );
+    });
+
+    it('returns the same item shape as the full list with the computed status', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-09T12:10:00.000Z'));
+      sessionFindMany.mockResolvedValue([{ ...base, id: SESSION_ID }]);
+
+      try {
+        const result = await service.listMine(adminToken, {});
+
+        expect(result).toEqual({
+          items: [
+            {
+              sessionId: SESSION_ID,
+              restaurant: base.restaurant,
+              operator: base.platformAdmin,
+              reason: REASON,
+              startedAt: '2026-12-09T12:00:00.000Z',
+              expiresAt: '2026-12-09T12:30:00.000Z',
+              endedAt: null,
+              status: 'ACTIVE',
+            },
+          ],
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });

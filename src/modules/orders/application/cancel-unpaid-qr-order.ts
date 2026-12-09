@@ -8,6 +8,7 @@ import {
   TableSessionStatus,
   TableStatus,
 } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import { lockBill } from '../../billing/application/lock-bill';
 
 export const UNPAID_QR_ORDER_STATUSES: OrderStatus[] = [
@@ -18,6 +19,38 @@ export const UNPAID_QR_ORDER_STATUSES: OrderStatus[] = [
 export const QR_ORDER_CANCELLED_BY_DINER_REASON = 'qr-order-cancelled';
 export const QR_ORDER_EXPIRED_REASON = 'qr-order-expired';
 export const QR_PENDING_ATTEMPT_GRACE_MS = 60 * 60_000;
+
+export const QR_ORDER_CANCEL_SELECT = {
+  id: true,
+  billId: true,
+  tableSessionId: true,
+  branchId: true,
+  branch: { select: { restaurantId: true } },
+} satisfies Prisma.OrderSelect;
+
+export function recordQrOrderCancelled(
+  auditService: AuditService,
+  tx: Prisma.TransactionClient,
+  order: {
+    id: string;
+    billId: string;
+    branchId: string;
+    branch: { restaurantId: string };
+  },
+  by: 'DINER' | 'EXPIRY',
+): Promise<void> {
+  return auditService.record(tx, {
+    restaurantId: order.branch.restaurantId,
+    branchId: order.branchId,
+    actorStaffUserId: null,
+    actorRole: null,
+    action: 'ORDER_CANCELLED',
+    entityType: 'Order',
+    entityId: order.id,
+    before: { billId: order.billId },
+    after: { status: OrderStatus.CANCELLED, by },
+  });
+}
 
 export type CancelUnpaidQrOrderResult =
   'CANCELLED' | 'NOT_UNPAID' | 'PAYMENT_IN_PROGRESS';

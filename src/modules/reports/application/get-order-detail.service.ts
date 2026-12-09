@@ -165,6 +165,8 @@ export type OrderDetailResponse = {
     discount: string;
     consumption: string;
     excludedItemsTotal: string;
+    subtotal: string;
+    tax: string;
     billTotal: string;
     remaining: string;
     paid: string;
@@ -425,6 +427,8 @@ export function buildOrderDetail(
       discount: money(discountTotal),
       consumption: money(itemsTotal.sub(discountTotal)),
       excludedItemsTotal: money(excludedTotal),
+      subtotal: money(header.subtotal_amount),
+      tax: money(header.tax_amount),
       billTotal: money(header.total_amount),
       remaining: money(header.remaining_amount),
       paid: money(paidAmount),

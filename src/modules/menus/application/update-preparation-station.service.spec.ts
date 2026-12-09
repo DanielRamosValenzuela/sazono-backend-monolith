@@ -5,6 +5,7 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { UpdatePreparationStationService } from './update-preparation-station.service';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 
@@ -13,6 +14,7 @@ describe('UpdatePreparationStationService', () => {
   const stationFindFirstMock = jest.fn();
   const stationUpdateMock = jest.fn();
   const itemFindManyMock = jest.fn();
+  const auditRecordMock = jest.fn();
   const prisma = {
     preparationStation: {
       findUnique: stationFindUniqueMock,
@@ -20,7 +22,10 @@ describe('UpdatePreparationStationService', () => {
       update: stationUpdateMock,
     },
     menuItem: { findMany: itemFindManyMock },
+    $transaction: (callback: (tx: unknown) => unknown) =>
+      callback({ preparationStation: { update: stationUpdateMock } }),
   } as unknown as PrismaService;
+  const auditService = { record: auditRecordMock } as unknown as AuditService;
 
   const ensureAccessMock = jest.fn();
   const branchAccessService = {
@@ -38,8 +43,78 @@ describe('UpdatePreparationStationService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new UpdatePreparationStationService(prisma, branchAccessService);
+    service = new UpdatePreparationStationService(
+      prisma,
+      branchAccessService,
+      auditService,
+    );
     itemFindManyMock.mockResolvedValue([]);
+  });
+
+  it('audits who changed a station with the before and after values', async () => {
+    stationFindUniqueMock.mockResolvedValue({
+      id: 'station-1',
+      branchId: 'branch-1',
+      name: 'Cocina',
+      stationType: PreparationStationType.KITCHEN,
+      status: PreparationStationStatus.ACTIVE,
+    });
+    ensureAccessMock.mockResolvedValue({
+      restaurantId: 'restaurant-1',
+      staffUserId: 'staff-admin',
+      roles: ['ADMIN'],
+    });
+    stationFindFirstMock.mockResolvedValue(null);
+    stationUpdateMock.mockResolvedValue({
+      id: 'station-1',
+      branchId: 'branch-1',
+      name: 'Barra',
+      stationType: PreparationStationType.BAR,
+      status: PreparationStationStatus.ACTIVE,
+    });
+
+    await service.execute(authUser, 'station-1', {
+      name: 'Barra',
+      stationType: PreparationStationType.BAR,
+    });
+
+    expect(auditRecordMock).toHaveBeenCalledTimes(1);
+    expect(auditRecordMock).toHaveBeenCalledWith(expect.anything(), {
+      restaurantId: 'restaurant-1',
+      branchId: 'branch-1',
+      actorStaffUserId: 'staff-admin',
+      actorRole: 'ADMIN',
+      action: 'PREPARATION_STATION_UPDATED',
+      entityType: 'PreparationStation',
+      entityId: 'station-1',
+      before: {
+        name: 'Cocina',
+        stationType: PreparationStationType.KITCHEN,
+        status: PreparationStationStatus.ACTIVE,
+      },
+      after: {
+        name: 'Barra',
+        stationType: PreparationStationType.BAR,
+        status: PreparationStationStatus.ACTIVE,
+      },
+    });
+  });
+
+  it('records nothing when the update is refused', async () => {
+    stationFindUniqueMock.mockResolvedValue({
+      id: 'station-1',
+      branchId: 'branch-1',
+      name: 'Cocina',
+      stationType: PreparationStationType.KITCHEN,
+      status: PreparationStationStatus.ACTIVE,
+    });
+    ensureAccessMock.mockResolvedValue({ roles: ['ADMIN'] });
+    stationFindFirstMock.mockResolvedValue({ id: 'station-2' });
+
+    await expect(
+      service.execute(authUser, 'station-1', { name: 'Bar' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(auditRecordMock).not.toHaveBeenCalled();
   });
 
   describe('deactivating a station used by the published menu', () => {

@@ -48,7 +48,10 @@ const decimal = (value: Prisma.Decimal | null | undefined): Prisma.Decimal =>
 export class GetPlatformMetricsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute(now = new Date()): Promise<PlatformMetricsResponseDto> {
+  async execute(
+    includePlatformRevenue: boolean,
+    now = new Date(),
+  ): Promise<PlatformMetricsResponseDto> {
     const currentPeriod = zonedDateKey(now, DEFAULT_RESTAURANT_TIMEZONE).slice(
       0,
       7,
@@ -165,16 +168,22 @@ export class GetPlatformMetricsService {
         ORDER BY amount DESC
         LIMIT ${TOP_RESTAURANTS_LIMIT}
       `,
-      this.prisma.platformFeeStatement.aggregate({
-        where: {
-          periodMonth: new Date(`${lastClosedMonthPeriod}-01T00:00:00.000Z`),
-          status: { in: BILLED_STATUSES },
-        },
-        _sum: { feeAmount: true },
-      }),
-      this.prisma.platformFeeStatement.count({
-        where: { status: PlatformFeeStatementStatus.ISSUED },
-      }),
+      includePlatformRevenue
+        ? this.prisma.platformFeeStatement.aggregate({
+            where: {
+              periodMonth: new Date(
+                `${lastClosedMonthPeriod}-01T00:00:00.000Z`,
+              ),
+              status: { in: BILLED_STATUSES },
+            },
+            _sum: { feeAmount: true },
+          })
+        : null,
+      includePlatformRevenue
+        ? this.prisma.platformFeeStatement.count({
+            where: { status: PlatformFeeStatementStatus.ISSUED },
+          })
+        : null,
       this.prisma.lead.count({ where: { status: LeadStatus.NEW } }),
     ]);
 
@@ -194,10 +203,14 @@ export class GetPlatformMetricsService {
           .toFixed(2),
         paymentsCount: paymentsAggregate._count._all,
         lastClosedMonthPeriod,
-        lastClosedMonthFee: decimal(lastClosedMonthFee._sum.feeAmount).toFixed(
-          2,
-        ),
-        pendingStatementsCount,
+        ...(lastClosedMonthFee && pendingStatementsCount !== null
+          ? {
+              lastClosedMonthFee: decimal(
+                lastClosedMonthFee._sum.feeAmount,
+              ).toFixed(2),
+              pendingStatementsCount,
+            }
+          : {}),
         newLeadsCount,
       },
       monthlyPayments: this.buildMonthlyPayments(months, monthlyRows),

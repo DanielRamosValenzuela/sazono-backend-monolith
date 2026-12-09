@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { PlatformAccessService } from '../../../../common/platform-access/platform-access.service';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { RequirePlatformOwner } from '../../../auth/decorators/require-platform-owner.decorator';
@@ -56,6 +57,7 @@ export class RestaurantsController {
     private readonly updateRestaurantService: UpdateRestaurantService,
     private readonly getRestaurantBySlugService: GetRestaurantBySlugService,
     private readonly searchRestaurantsService: SearchRestaurantsService,
+    private readonly platformAccess: PlatformAccessService,
   ) {}
 
   @Get('search')
@@ -87,8 +89,12 @@ export class RestaurantsController {
     summary:
       'Retorna metricas agregadas de la plataforma para el dashboard de administracion.',
   })
-  getPlatformMetrics(): Promise<PlatformMetricsResponseDto> {
-    return this.getPlatformMetricsService.execute();
+  async getPlatformMetrics(
+    @CurrentAuthUser() authUser: JwtPayload,
+  ): Promise<PlatformMetricsResponseDto> {
+    return this.getPlatformMetricsService.execute(
+      await this.platformAccess.isActiveOwner(authUser),
+    );
   }
 
   @Get()
@@ -112,9 +118,13 @@ export class RestaurantsController {
       'Retorna el detalle de un restaurante con sus sucursales y su staff.',
   })
   getRestaurantDetail(
+    @CurrentAuthUser() authUser: JwtPayload,
     @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
   ): Promise<RestaurantDetailResponseDto> {
-    return this.getRestaurantDetailService.execute(restaurantId);
+    return this.getRestaurantDetailService.execute(
+      restaurantId,
+      authUser.profileId,
+    );
   }
 
   @Patch(':restaurantId')

@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ParseUUIDPipe } from '@nestjs/common';
+import { ParseUUIDPipe, RequestMethod } from '@nestjs/common';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
 import { getMetadataStorage } from 'class-validator';
 
@@ -73,6 +73,13 @@ function routeGuards(controller: ControllerClass, method: string): unknown[] {
   ) ?? []) as unknown[];
 
   return [...classGuards, ...methodGuards];
+}
+
+function httpMethod(controller: ControllerClass, method: string) {
+  return Reflect.getMetadata(
+    'method',
+    (controller.prototype as Record<string, object>)[method],
+  ) as RequestMethod;
 }
 
 function requiredProfileType(controller: ControllerClass, method: string) {
@@ -182,10 +189,18 @@ describe('controller contracts', () => {
       'PlatformSettingsController.list',
       'PlatformSettingsController.systemStatus',
       'PlatformSupportSessionsController.end',
+      'PlatformSupportSessionsController.listMine',
       'PlatformSupportSessionsController.start',
+      'RestaurantInsightsController.getAttention',
+      'RestaurantInsightsController.getFeeSummary',
+      'RestaurantInsightsController.listActivity',
       'RestaurantsController.getPlatformMetrics',
       'RestaurantsController.getRestaurantDetail',
       'RestaurantsController.listRestaurants',
+    ];
+    const SUPPORT_WRITES = [
+      'PlatformSupportSessionsController.end',
+      'PlatformSupportSessionsController.start',
     ];
     const classified = controllers.flatMap((controller) =>
       routeMethods(controller).map((method) => ({
@@ -212,7 +227,23 @@ describe('controller contracts', () => {
         .sort();
 
       expect(ownerOnly).toEqual(OWNER_ONLY);
-      expect(supportCanUse).toEqual(expect.arrayContaining(SUPPORT_CAN_USE));
+      expect(supportCanUse).toEqual(SUPPORT_CAN_USE);
+    });
+
+    it('lets SUPPORT write only through the explicit SUPPORT_WRITES list', () => {
+      const supportWrites = platformRoutes
+        .filter(
+          ({ controller, method, guards }) =>
+            !guards.includes(PlatformOwnerGuard) &&
+            httpMethod(controller, method) !== RequestMethod.GET,
+        )
+        .map(({ key }) => key)
+        .sort();
+
+      expect(supportWrites).toEqual(SUPPORT_WRITES);
+      expect(SUPPORT_WRITES.every((key) => SUPPORT_CAN_USE.includes(key))).toBe(
+        true,
+      );
     });
 
     it('runs PlatformOwnerGuard after JwtAuthGuard and ProfileTypeGuard, once, on platform_admin routes only', () => {

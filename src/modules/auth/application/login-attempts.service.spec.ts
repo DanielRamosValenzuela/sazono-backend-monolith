@@ -109,4 +109,58 @@ describe('LoginAttemptsService', () => {
 
     await expect(service.reserve('ana@resto.cl')).resolves.toBeUndefined();
   });
+
+  describe('peek', () => {
+    it('is zero for an account without failures or below the limit', async () => {
+      await expect(service.peek('ana@resto.cl')).resolves.toBe(0);
+
+      await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS - 1);
+
+      await expect(service.peek('ana@resto.cl')).resolves.toBe(0);
+    });
+
+    it('tells the seconds left of the lock and counts down', async () => {
+      await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+
+      await expect(service.peek('ana@resto.cl')).resolves.toBe(
+        LOGIN_LOCKOUT_MS / 1000,
+      );
+
+      jest.advanceTimersByTime(10 * 60 * 1000 + 500);
+
+      await expect(service.peek('ana@resto.cl')).resolves.toBe(5 * 60);
+
+      jest.advanceTimersByTime(LOGIN_LOCKOUT_MS);
+
+      await expect(service.peek('ana@resto.cl')).resolves.toBe(0);
+    });
+
+    it('never reserves an attempt, so looking does not lock the account', async () => {
+      await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS - 1);
+
+      for (let index = 0; index < LOGIN_MAX_FAILED_ATTEMPTS * 2; index += 1) {
+        await service.peek('ana@resto.cl');
+      }
+
+      await expect(service.reserve('ana@resto.cl')).resolves.toBeUndefined();
+      await expect(service.reserve('ana@resto.cl')).rejects.toBeInstanceOf(
+        HttpException,
+      );
+    });
+
+    it('never starts a counter for an account that has none', async () => {
+      await service.peek('ana@resto.cl');
+
+      await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+      await expect(service.reserve('ana@resto.cl')).rejects.toBeInstanceOf(
+        HttpException,
+      );
+    });
+
+    it('ignores e-mail case and spaces like reserve does', async () => {
+      await failTimes('ana@resto.cl', LOGIN_MAX_FAILED_ATTEMPTS);
+
+      await expect(service.peek(' ANA@resto.cl ')).resolves.toBeGreaterThan(0);
+    });
+  });
 });

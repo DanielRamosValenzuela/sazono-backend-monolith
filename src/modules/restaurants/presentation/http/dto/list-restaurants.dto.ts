@@ -14,7 +14,8 @@ import {
 export class ListRestaurantsQueryDto {
   @ApiPropertyOptional({
     example: 'sazono',
-    description: 'Busca por nombre, razon social o slug.',
+    description:
+      'Busca por nombre, razon social, slug, RUT (con o sin puntos), nombre de sucursal o el correo completo de una persona del equipo (solo coincidencia exacta).',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>

@@ -201,13 +201,23 @@ export class SupportSessionsService {
     return this.endAndRevoke(session, session.platformAdminId, meta);
   }
 
-  async list(query: {
-    restaurantId?: string;
-    limit?: number;
-  }): Promise<ListSupportSessionsResponseDto> {
+  listMine(
+    authUser: JwtPayload,
+    query: { restaurantId?: string; limit?: number },
+  ): Promise<ListSupportSessionsResponseDto> {
+    return this.list(query, authUser.profileId);
+  }
+
+  async list(
+    query: { restaurantId?: string; limit?: number },
+    platformAdminId?: string,
+  ): Promise<ListSupportSessionsResponseDto> {
     const now = new Date();
     const rows = await this.prisma.supportSession.findMany({
-      where: query.restaurantId ? { restaurantId: query.restaurantId } : {},
+      where: {
+        ...(platformAdminId === undefined ? {} : { platformAdminId }),
+        ...(query.restaurantId ? { restaurantId: query.restaurantId } : {}),
+      },
       orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
       take: query.limit ?? SUPPORT_SESSION_DEFAULT_LIST_LIMIT,
       include: {

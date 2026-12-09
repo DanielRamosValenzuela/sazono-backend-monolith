@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import type { App } from 'supertest/types';
@@ -5,6 +6,7 @@ import {
   BranchStatus,
   PlatformAdminStatus,
   PlatformRole,
+  Prisma,
   RestaurantStatus,
   Role,
 } from '@prisma/client';
@@ -375,6 +377,525 @@ describe('HTTP integration (sin base de datos real)', () => {
         .expect(200);
     });
 
+    describe('metricas de plataforma', () => {
+      const METRICS_URL = '/api/v1/restaurants/platform-metrics';
+      const mocked = () => {
+        const { prisma } = testApp;
+
+        return [
+          prisma.restaurant.count,
+          prisma.branch.count,
+          prisma.staffUser.count,
+          prisma.payment.aggregate,
+          prisma.refund.aggregate,
+          prisma.platformFeeStatement.aggregate,
+          prisma.platformFeeStatement.count,
+          prisma.lead.count,
+        ];
+      };
+
+      beforeEach(() => {
+        const { prisma } = testApp;
+
+        prisma.restaurant.count.mockResolvedValue(7);
+        prisma.branch.count.mockResolvedValue(9);
+        prisma.staffUser.count.mockResolvedValue(30);
+        prisma.payment.aggregate.mockResolvedValue({
+          _sum: { amount: null, tipAmount: null },
+          _count: { _all: 0 },
+        });
+        prisma.refund.aggregate.mockResolvedValue({
+          _sum: { amount: null, tipAmount: null },
+        });
+        prisma.platformFeeStatement.aggregate.mockResolvedValue({
+          _sum: { feeAmount: null },
+        });
+        prisma.platformFeeStatement.count.mockResolvedValue(2);
+        prisma.lead.count.mockResolvedValue(3);
+        prisma.platformFeeStatement.aggregate.mockClear();
+        prisma.platformFeeStatement.count.mockClear();
+      });
+
+      afterEach(() => {
+        for (const method of mocked()) {
+          method.mockResolvedValue(null);
+        }
+      });
+
+      it('SUPPORT recibe las metricas sin la comision propia de Sazono y sin leerla', async () => {
+        const response = await request(server)
+          .get(METRICS_URL)
+          .set('Authorization', supportToken())
+          .expect(200);
+        const totals = (response.body as { totals: Record<string, unknown> })
+          .totals;
+
+        expect(totals).toMatchObject({
+          restaurants: 7,
+          branches: 9,
+          staffUsers: 30,
+          newLeadsCount: 3,
+        });
+        expect(totals).not.toHaveProperty('lastClosedMonthFee');
+        expect(totals).not.toHaveProperty('pendingStatementsCount');
+        expect(
+          testApp.prisma.platformFeeStatement.aggregate,
+        ).not.toHaveBeenCalled();
+        expect(
+          testApp.prisma.platformFeeStatement.count,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('OWNER recibe las metricas completas, con la comision y los estados pendientes', async () => {
+        const response = await request(server)
+          .get(METRICS_URL)
+          .set('Authorization', ownerToken())
+          .expect(200);
+
+        expect((response.body as { totals: unknown }).totals).toMatchObject({
+          lastClosedMonthFee: '0.00',
+          pendingStatementsCount: 2,
+        });
+      });
+
+      it('un token OWNER de alguien degradado a SUPPORT tampoco recibe la comision (manda la base)', async () => {
+        const response = await request(server)
+          .get(METRICS_URL)
+          .set(
+            'Authorization',
+            `Bearer ${tokenOf('demoted-1', PlatformRole.OWNER)}`,
+          )
+          .expect(200);
+
+        expect(
+          (response.body as { totals: unknown }).totals,
+        ).not.toHaveProperty('lastClosedMonthFee');
+      });
+    });
+
+    describe('detalle de restaurante', () => {
+      const DETAIL_URL = `/api/v1/restaurants/${RESTAURANT_ID}`;
+
+      beforeEach(() => {
+        const { prisma } = testApp;
+
+        prisma.restaurant.findUnique.mockResolvedValue({
+          id: RESTAURANT_ID,
+          name: 'Casa Sur',
+          legalName: null,
+          taxId: '76.086.428-5',
+          businessActivity: null,
+          legalAddress: null,
+          legalCommune: null,
+          legalCity: null,
+          economicActivityCode: null,
+          slug: 'casa-sur',
+          branchQuota: 1,
+          platformFeeBps: 100,
+          status: RestaurantStatus.ACTIVE,
+          currency: 'CLP',
+          timezone: 'America/Santiago',
+          defaultLanguage: 'es',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          branches: [
+            {
+              id: BRANCH_ID,
+              name: 'Centro',
+              address: null,
+              status: BranchStatus.ACTIVE,
+            },
+          ],
+          staffUsers: [
+            {
+              id: 'staff-9',
+              authUserId: 'auth-9',
+              firstName: 'Ana',
+              lastName: 'Diaz',
+              status: 'ACTIVE',
+              pinHash: 'hash',
+              pinLockedUntil: new Date(Date.now() + 10 * 60_000),
+              approvalPinLockedUntil: null,
+              branchRoles: [
+                {
+                  branchId: BRANCH_ID,
+                  role: Role.ADMIN,
+                  branch: { id: BRANCH_ID, name: 'Centro' },
+                },
+              ],
+            },
+          ],
+        });
+        prisma.authRefreshToken.groupBy.mockResolvedValue([]);
+        prisma.passwordResetToken.groupBy.mockResolvedValue([]);
+        prisma.emailOutbox.findMany.mockResolvedValue([]);
+        prisma.staffDeviceToken.findMany.mockResolvedValue([]);
+        prisma.auditLog.create.mockClear();
+      });
+
+      afterEach(() => {
+        const { prisma } = testApp;
+
+        for (const method of [
+          prisma.restaurant.findUnique,
+          prisma.authRefreshToken.groupBy,
+          prisma.passwordResetToken.groupBy,
+          prisma.emailOutbox.findMany,
+          prisma.staffDeviceToken.findMany,
+        ]) {
+          method.mockResolvedValue(null);
+        }
+      });
+
+      it('SUPPORT ve el diagnostico de acceso de cada persona y la lectura no escribe nada', async () => {
+        const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+        const response = await request(server)
+          .get(DETAIL_URL)
+          .set('Authorization', supportToken())
+          .expect(200);
+        const staff = (response.body as { staff: Record<string, unknown>[] })
+          .staff[0];
+
+        expect(logSpy).toHaveBeenCalledWith({
+          event: 'platform.restaurant.read',
+          platformAdminId: 'support-1',
+          restaurantId: RESTAURANT_ID,
+          route: 'GET /restaurants/:restaurantId',
+        });
+        logSpy.mockRestore();
+
+        expect(staff).toMatchObject({
+          staffUserId: 'staff-9',
+          isRestaurantOwner: true,
+          hasPin: true,
+          approvalPinLockedUntil: null,
+          emailLoginLockedSeconds: 0,
+          lastActiveAt: null,
+          lastResetEmail: null,
+          resetRequestsLastHour: 0,
+          pushDevices: [],
+        });
+        expect(typeof staff.pinLockedUntil).toBe('string');
+        expect(testApp.prisma.auditLog.create).not.toHaveBeenCalled();
+        expect(JSON.stringify(response.body)).not.toMatch(
+          /fcmToken|payload|lastError|tokenHash|pinHash/,
+        );
+      });
+
+      it('un restaurante inexistente sigue dando 404 RESTAURANT_NOT_FOUND', async () => {
+        testApp.prisma.restaurant.findUnique.mockResolvedValue(null);
+
+        const response = await request(server)
+          .get(DETAIL_URL)
+          .set('Authorization', supportToken())
+          .expect(404);
+
+        expect(response.body).toMatchObject({ code: 'RESTAURANT_NOT_FOUND' });
+      });
+    });
+
+    describe('lecturas por restaurante (estado operativo, actividad y comision)', () => {
+      const ATTENTION_BRANCH_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const ATTENTION_URL = `/api/v1/restaurants/${RESTAURANT_ID}/attention`;
+      const ACTIVITY_URL = `/api/v1/restaurants/${RESTAURANT_ID}/activity`;
+      const FEE_SUMMARY_URL = `/api/v1/restaurants/${RESTAURANT_ID}/fee-summary`;
+      const MINE_URL = '/api/v1/platform/support-sessions/mine';
+      const PLATFORM_READ_URLS = [
+        ATTENTION_URL,
+        ACTIVITY_URL,
+        FEE_SUMMARY_URL,
+        MINE_URL,
+      ];
+
+      beforeEach(() => {
+        const { prisma } = testApp;
+
+        prisma.restaurant.findUnique.mockResolvedValue({
+          id: RESTAURANT_ID,
+          branches: [{ id: ATTENTION_BRANCH_ID, name: 'Centro' }],
+          feeStatements: [
+            {
+              periodMonth: new Date('2026-11-01T00:00:00.000Z'),
+              netSales: new Prisma.Decimal('1011624'),
+              carryOverIn: new Prisma.Decimal('0'),
+              feeBps: 100,
+              feeAmount: new Prisma.Decimal('10116'),
+              status: 'ISSUED',
+              notes: 'nota interna',
+              breakdown: { branches: [] },
+            },
+          ],
+        });
+        for (const delegate of [
+          prisma.taxDocument,
+          prisma.printer,
+          prisma.terminalCharge,
+          prisma.tableSession,
+          prisma.menuItem,
+        ]) {
+          delegate.count.mockResolvedValue(0);
+          delegate.findMany.mockResolvedValue([]);
+        }
+        prisma.printer.count.mockResolvedValue(2);
+        prisma.printer.findMany.mockResolvedValue([{ name: 'Cocina' }]);
+        prisma.restaurantPaymentAccount.findMany.mockResolvedValue([]);
+        prisma.order.findFirst.mockResolvedValue({
+          createdAt: new Date('2026-12-09T01:30:00.000Z'),
+        });
+        prisma.payment.findFirst.mockResolvedValue({
+          paidAt: new Date('2026-12-08T21:15:00.000Z'),
+        });
+        prisma.auditLog.findMany.mockResolvedValue([
+          {
+            id: 'audit-1',
+            createdAt: new Date('2026-12-08T15:00:00.000Z'),
+            actorPlatformAdminId: 'admin-1',
+            before: { status: 'ACTIVE' },
+            after: { status: 'INACTIVE' },
+            ip: '10.0.0.1',
+            reason: 'interno',
+          },
+        ]);
+        prisma.platformAdmin.findMany.mockResolvedValue([
+          { id: 'admin-1', firstName: 'Camila', lastName: 'Rojas' },
+        ]);
+        prisma.supportSession.findMany.mockResolvedValue([]);
+      });
+
+      afterEach(() => {
+        const { prisma } = testApp;
+
+        for (const method of [
+          prisma.restaurant.findUnique,
+          prisma.taxDocument.count,
+          prisma.taxDocument.findMany,
+          prisma.printer.count,
+          prisma.printer.findMany,
+          prisma.terminalCharge.count,
+          prisma.terminalCharge.findMany,
+          prisma.tableSession.count,
+          prisma.tableSession.findMany,
+          prisma.menuItem.count,
+          prisma.menuItem.findMany,
+          prisma.restaurantPaymentAccount.findMany,
+          prisma.order.findFirst,
+          prisma.payment.findFirst,
+          prisma.auditLog.findMany,
+          prisma.platformAdmin.findMany,
+          prisma.supportSession.findMany,
+        ]) {
+          method.mockResolvedValue(null);
+        }
+      });
+
+      it('SUPPORT y OWNER leen el estado operativo por sucursal y el ultimo pedido y pago (200)', async () => {
+        for (const auth of [supportToken(), ownerToken()]) {
+          const response = await request(server)
+            .get(ATTENTION_URL)
+            .set('Authorization', auth)
+            .expect(200);
+
+          expect(response.body).toEqual({
+            branches: [
+              {
+                branchId: ATTENTION_BRANCH_ID,
+                name: 'Centro',
+                items: [
+                  { kind: 'PRINTERS_OFFLINE', count: 2, samples: ['Cocina'] },
+                ],
+              },
+            ],
+            lastOrderAt: '2026-12-09T01:30:00.000Z',
+            lastPaidAt: '2026-12-08T21:15:00.000Z',
+          });
+        }
+      });
+
+      it('SUPPORT y OWNER leen la actividad de la plataforma sobre el restaurante: solo nombre de pila, sin id ni apellido (200)', async () => {
+        for (const auth of [supportToken(), ownerToken()]) {
+          const response = await request(server)
+            .get(`${ACTIVITY_URL}?limit=5`)
+            .set('Authorization', auth)
+            .expect(200);
+
+          expect(response.body).toEqual({
+            items: [
+              {
+                id: 'audit-1',
+                createdAt: '2026-12-08T15:00:00.000Z',
+                operatorFirstName: 'Camila',
+                changes: [
+                  { field: 'status', before: 'ACTIVE', after: 'INACTIVE' },
+                ],
+              },
+            ],
+          });
+          expect(JSON.stringify(response.body)).not.toMatch(
+            /Rojas|admin-1|10\.0\.0\.1|interno|actorPlatformAdminId/,
+          );
+        }
+
+        expect(testApp.prisma.auditLog.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              restaurantId: RESTAURANT_ID,
+              entityType: 'Restaurant',
+              action: 'RESTAURANT_UPDATED',
+            },
+            take: 5,
+          }),
+        );
+      });
+
+      it('SUPPORT y OWNER leen el resumen de comision sin notas ni desgloses (200) mientras los estados de cuenta siguen solo OWNER', async () => {
+        for (const auth of [supportToken(), ownerToken()]) {
+          const response = await request(server)
+            .get(FEE_SUMMARY_URL)
+            .set('Authorization', auth)
+            .expect(200);
+
+          expect(response.body).toEqual({
+            items: [
+              {
+                period: '2026-11',
+                netSales: '1011624.00',
+                carryOver: '0.00',
+                feeBps: 100,
+                feeAmount: '10116.00',
+                status: 'ISSUED',
+              },
+            ],
+          });
+        }
+
+        const statements = await request(server)
+          .get(STATEMENTS_URL)
+          .set('Authorization', supportToken())
+          .expect(403);
+
+        expect(statements.body).toMatchObject({
+          code: 'PLATFORM_OWNER_REQUIRED',
+        });
+      });
+
+      it('un restaurante inexistente da 404 RESTAURANT_NOT_FOUND en las tres lecturas', async () => {
+        testApp.prisma.restaurant.findUnique.mockResolvedValue(null);
+
+        for (const url of [ATTENTION_URL, ACTIVITY_URL, FEE_SUMMARY_URL]) {
+          const response = await request(server)
+            .get(url)
+            .set('Authorization', supportToken())
+            .expect(404);
+
+          expect(response.body).toMatchObject({
+            code: 'RESTAURANT_NOT_FOUND',
+          });
+        }
+      });
+
+      it('valida el id del restaurante y el limite de la actividad (400)', async () => {
+        const auth = supportToken();
+
+        await request(server)
+          .get('/api/v1/restaurants/no-es-uuid/attention')
+          .set('Authorization', auth)
+          .expect(400);
+        await request(server)
+          .get('/api/v1/restaurants/no-es-uuid/fee-summary')
+          .set('Authorization', auth)
+          .expect(400);
+
+        for (const limit of ['0', '51', 'abc']) {
+          await request(server)
+            .get(`${ACTIVITY_URL}?limit=${limit}`)
+            .set('Authorization', auth)
+            .expect(400);
+        }
+      });
+
+      it('SUPPORT y OWNER ven solo sus propias sesiones Ver como: el operador sale del token (200)', async () => {
+        const row = (sessionId: string) => ({
+          id: sessionId,
+          restaurant: { id: RESTAURANT_ID, name: 'Casa Sur', slug: 'casa-sur' },
+          platformAdmin: {
+            id: 'support-1',
+            firstName: 'Camila',
+            lastName: 'Rojas',
+          },
+          reason: 'Cliente reporta caja descuadrada',
+          startedAt: new Date('2026-12-09T12:00:00.000Z'),
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+          endedAt: null,
+        });
+        const sessionId = '30000000-0000-4000-8000-000000000001';
+
+        testApp.prisma.supportSession.findMany.mockResolvedValue([
+          row(sessionId),
+        ]);
+
+        const response = await request(server)
+          .get(`${MINE_URL}?restaurantId=${RESTAURANT_ID}`)
+          .set('Authorization', supportToken())
+          .expect(200);
+
+        expect(response.body).toMatchObject({
+          items: [
+            {
+              sessionId,
+              restaurant: { id: RESTAURANT_ID },
+              reason: 'Cliente reporta caja descuadrada',
+              endedAt: null,
+              status: 'ACTIVE',
+            },
+          ],
+        });
+        expect(testApp.prisma.supportSession.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              platformAdminId: 'support-1',
+              restaurantId: RESTAURANT_ID,
+            },
+          }),
+        );
+
+        await request(server)
+          .get(MINE_URL)
+          .set('Authorization', ownerToken())
+          .expect(200);
+        expect(testApp.prisma.supportSession.findMany).toHaveBeenLastCalledWith(
+          expect.objectContaining({ where: { platformAdminId: 'admin-1' } }),
+        );
+      });
+
+      it('no se puede elegir otro operador en mis sesiones (400) y el historial de todos sigue solo OWNER', async () => {
+        await request(server)
+          .get(`${MINE_URL}?platformAdminId=admin-1`)
+          .set('Authorization', supportToken())
+          .expect(400);
+
+        const all = await request(server)
+          .get('/api/v1/platform/support-sessions')
+          .set('Authorization', supportToken())
+          .expect(403);
+
+        expect(all.body).toMatchObject({ code: 'PLATFORM_OWNER_REQUIRED' });
+      });
+
+      it('sin token da 401 y con token de staff 403 en las cuatro lecturas', async () => {
+        for (const url of PLATFORM_READ_URLS) {
+          await request(server).get(url).expect(401);
+
+          const staff = await request(server)
+            .get(url)
+            .set('Authorization', `Bearer ${testApp.tokenFor({})}`)
+            .expect(403);
+
+          expect(staff.body).not.toMatchObject({
+            code: 'PLATFORM_OWNER_REQUIRED',
+          });
+        }
+      });
+    });
+
     it('SUPPORT recibe 403 PLATFORM_OWNER_REQUIRED al cambiar el estado de un lead y no se escribe nada', async () => {
       const response = await request(server)
         .patch(`/api/v1/leads/${LEAD_ID}`)
@@ -581,7 +1102,6 @@ describe('HTTP integration (sin base de datos real)', () => {
     const START_URL = '/api/v1/platform/support-sessions';
     const END_CURRENT_URL = '/api/v1/support-sessions/current/end';
     const ME_URL = '/api/v1/auth/me';
-    const CURRENT_BILL_URL = `/api/v1/billing/table-sessions/${BILL_ID}/current-bill`;
     const DISCOUNTS_URL = `/api/v1/reports/branches/${BRANCH_ID}/discounts`;
     const FOREIGN_BRANCH_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     let counter = 0;
@@ -812,12 +1332,11 @@ describe('HTTP integration (sin base de datos real)', () => {
       expect(prisma.bill.findFirst).not.toHaveBeenCalled();
     });
 
-    it('las lecturas riesgosas responden 403 IMPERSONATION_FORBIDDEN: cuenta, sonido de notificacion y CSV', async () => {
+    it('las lecturas riesgosas responden 403 IMPERSONATION_FORBIDDEN: sonido de notificacion y CSV', async () => {
       const { prisma } = testApp;
       const auth = `Bearer ${supportToken(newSessionId())}`;
 
       for (const url of [
-        CURRENT_BILL_URL,
         '/api/v1/notifications/device-tokens/me',
         `${DISCOUNTS_URL}?format=csv`,
         `${DISCOUNTS_URL}?format=CSV`,

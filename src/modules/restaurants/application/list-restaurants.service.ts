@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
+import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
+import { normalizeRut } from '../../billing/domain/chilean-rut';
 import type {
   ListRestaurantsQueryDto,
   PaginatedRestaurantsResponseDto,
@@ -9,10 +12,15 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Injectable()
 export class ListRestaurantsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(AUTH_PROVIDER)
+    private readonly authProvider: AuthProvider,
+  ) {}
 
   async execute(
     query: ListRestaurantsQueryDto = {},
@@ -26,7 +34,7 @@ export class ListRestaurantsService {
       ? (query.limit ?? DEFAULT_PAGE_SIZE)
       : MAX_PAGE_SIZE;
     const offset = query.offset ?? 0;
-    const where = this.buildWhere(query);
+    const where = await this.buildWhere(query);
 
     const [restaurants, total] = await Promise.all([
       this.prisma.restaurant.findMany({
@@ -64,9 +72,9 @@ export class ListRestaurantsService {
     return isPaginated ? { items, total, limit, offset } : items;
   }
 
-  private buildWhere(
+  private async buildWhere(
     query: ListRestaurantsQueryDto,
-  ): Prisma.RestaurantWhereInput {
+  ): Promise<Prisma.RestaurantWhereInput> {
     const where: Prisma.RestaurantWhereInput = {};
 
     if (query.status) {
@@ -78,9 +86,39 @@ export class ListRestaurantsService {
         { name: { contains: query.q, mode: 'insensitive' } },
         { legalName: { contains: query.q, mode: 'insensitive' } },
         { slug: { contains: query.q, mode: 'insensitive' } },
+        { taxId: { contains: query.q, mode: 'insensitive' } },
+        {
+          branches: {
+            some: { name: { contains: query.q, mode: 'insensitive' } },
+          },
+        },
       ];
+
+      const rut = normalizeRut(query.q);
+
+      if (rut) {
+        where.OR.push({ taxId: rut });
+      }
+
+      const authUserId = await this.findAuthUserId(query.q);
+
+      if (authUserId) {
+        where.OR.push({ staffUsers: { some: { authUserId } } });
+      }
     }
 
     return where;
+  }
+
+  private async findAuthUserId(q: string): Promise<string | null> {
+    if (!EMAIL_SHAPE.test(q)) {
+      return null;
+    }
+
+    try {
+      return (await this.authProvider.findUserByEmail(q))?.authUserId ?? null;
+    } catch {
+      return null;
+    }
   }
 }

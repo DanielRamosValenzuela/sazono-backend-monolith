@@ -222,6 +222,21 @@ describe('buildOrderDetail', () => {
     });
   });
 
+  it('exposes the stored bill subtotal and tax in the totals', () => {
+    const detail = buildOrderDetail(
+      header({ subtotal_amount: '10000.00', tax_amount: '1597.00' }),
+      [item()],
+      [payment()],
+      'America/Santiago',
+    );
+
+    expect(detail.totals).toMatchObject({
+      subtotal: '10000',
+      tax: '1597',
+      billTotal: '10000',
+    });
+  });
+
   it('flags cancelled lines and leaves them out of the sold total', () => {
     const detail = buildOrderDetail(
       header(),

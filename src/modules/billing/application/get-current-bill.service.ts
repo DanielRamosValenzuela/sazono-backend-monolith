@@ -50,7 +50,8 @@ export class GetCurrentBillService {
 
     const bill =
       tableSession.bill ??
-      (tableSession.status === TableSessionStatus.CLOSED ||
+      (authUser.imp ||
+      tableSession.status === TableSessionStatus.CLOSED ||
       tableSession.status === TableSessionStatus.ABANDONED
         ? null
         : await this.prisma.$transaction(async (tx) =>
@@ -65,9 +66,10 @@ export class GetCurrentBillService {
           ));
 
     if (!bill) {
-      throw new BadRequestException(
-        'La sesion indicada no tiene una cuenta operativa disponible.',
-      );
+      throw new BadRequestException({
+        message: 'La sesion indicada no tiene una cuenta operativa disponible.',
+        code: 'BILL_NOT_AVAILABLE',
+      });
     }
 
     return {

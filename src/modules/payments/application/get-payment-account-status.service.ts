@@ -39,6 +39,7 @@ export class GetPaymentAccountStatusService {
     return mapPaymentAccountToStatusResponse(account, {
       redactIdentifiers:
         !context.roles.has(Role.ADMIN) || authUser.imp !== undefined,
+      showError: context.roles.has(Role.ADMIN),
     });
   }
 }

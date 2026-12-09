@@ -4,10 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { TableStatus } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   QR_ORDER_CANCELLED_BY_DINER_REASON,
+  QR_ORDER_CANCEL_SELECT,
   cancelUnpaidQrOrder,
+  recordQrOrderCancelled,
 } from './cancel-unpaid-qr-order';
 import { QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
 import type { QrOrderResponseDto } from '../presentation/http/dto/orders.dto';
@@ -17,7 +20,10 @@ export const QR_ORDER_PAYMENT_IN_PROGRESS_CODE = 'PAYMENT_IN_PROGRESS';
 
 @Injectable()
 export class CancelQrOrderService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditService: AuditService,
+  ) {}
 
   async execute(qrToken: string, orderId: string): Promise<QrOrderResponseDto> {
     const order = await this.prisma.order.findFirst({
@@ -31,7 +37,7 @@ export class CancelQrOrderService {
           },
         },
       },
-      select: { id: true, billId: true, tableSessionId: true },
+      select: QR_ORDER_CANCEL_SELECT,
     });
 
     if (!order) {
@@ -40,9 +46,19 @@ export class CancelQrOrderService {
       );
     }
 
-    const result = await this.prisma.$transaction((tx) =>
-      cancelUnpaidQrOrder(tx, order, QR_ORDER_CANCELLED_BY_DINER_REASON),
-    );
+    const result = await this.prisma.$transaction(async (tx) => {
+      const outcome = await cancelUnpaidQrOrder(
+        tx,
+        order,
+        QR_ORDER_CANCELLED_BY_DINER_REASON,
+      );
+
+      if (outcome === 'CANCELLED') {
+        await recordQrOrderCancelled(this.auditService, tx, order, 'DINER');
+      }
+
+      return outcome;
+    });
 
     if (result === 'NOT_UNPAID') {
       throw new ConflictException({

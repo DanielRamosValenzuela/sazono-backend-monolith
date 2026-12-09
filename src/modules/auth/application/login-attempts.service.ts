@@ -11,6 +11,9 @@ type LoginFailures = { attempts: number; lockedUntil: number };
 const loginAttemptsKey = (email: string) =>
   `login-fail:${email.trim().toLowerCase()}`;
 
+const lockedSeconds = (failures: LoginFailures) =>
+  Math.max(1, Math.ceil((failures.lockedUntil - Date.now()) / 1000));
+
 @Injectable()
 export class LoginAttemptsService {
   constructor(@Inject(CACHE_STORE) private readonly cache: CacheStore) {}
@@ -26,16 +29,23 @@ export class LoginAttemptsService {
           message:
             'Demasiados intentos fallidos. Intenta de nuevo en unos minutos.',
           code: LOGIN_LOCKED_CODE,
-          retryAfterSeconds: Math.max(
-            1,
-            Math.ceil((failures.lockedUntil - Date.now()) / 1000),
-          ),
+          retryAfterSeconds: lockedSeconds(failures),
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
     await this.storeAttempts(key, attempts + 1);
+  }
+
+  async peek(email: string): Promise<number> {
+    const failures = await this.cache.get<LoginFailures>(
+      loginAttemptsKey(email),
+    );
+
+    return failures && failures.attempts >= LOGIN_MAX_FAILED_ATTEMPTS
+      ? lockedSeconds(failures)
+      : 0;
   }
 
   async release(email: string): Promise<void> {
