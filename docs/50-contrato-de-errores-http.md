@@ -45,8 +45,22 @@ Todos responden 401. La UI cierra la sesión con un mensaje propio; ninguno trae
 | `SESSION_REVOKED`       | la sesión (familia de refresh tokens) fue cerrada por logout, logout-all, desactivación, cambio o reinicio de contraseña o reuso detectado; en rutas con Bearer, en `/auth/me` y en `/auth/refresh` |
 | `REFRESH_TOKEN_INVALID` | `POST /auth/refresh` con un token de firma inválida, vencido, sin `type: refresh` o cuya fila no existe o venció                                                                         |
 | `REFRESH_TOKEN_REUSED`  | `POST /auth/refresh` con un token ya usado hace más de 120 s: se cierra toda la sesión y queda `AUTH_SESSION_REUSE_DETECTED` en Actividad                                                |
+| `SUPPORT_SESSION_ENDED` | el token de una sesión de soporte ("Ver como") en cualquier ruta con Bearer: la sesión se terminó, venció, el operador fue desactivado o su `sid` fue revocado; también al repetir `POST /support-sessions/current/end` con el mismo token. Ese token no se renueva: la UI vuelve a la plataforma (ver doc 60) |
 
 `POST /auth/logout` y `POST /auth/logout-all` responden 204; `POST /auth/refresh` y `POST /auth/logout` limitan 30 por minuto por perfil cuando el cuerpo trae un refresh token válido (si no, por IP) y `logout-all` 5 por minuto.
+
+## Códigos de soporte ("Ver como")
+
+Sesiones de solo lectura que abre un administrador de plataforma sobre un restaurante (doc 60). Todos traen `statusCode`, `error`, `code` y `message` en español, sin campos extra.
+
+| Código                      | Estado | Dónde                                                                                                                                                                              |
+| --------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IMPERSONATION_READ_ONLY`   | 403    | cualquier método que no sea `GET` o `HEAD` con un token de soporte, antes de llegar al controlador (la única excepción es `POST /support-sessions/current/end`)                      |
+| `IMPERSONATION_FORBIDDEN`   | 403    | lecturas que una sesión de soporte no puede hacer: cuenta en vivo, sonido de notificación, exportar carta, PDF de boleta, cobro de terminal y los reportes con `format=csv`         |
+| `SUPPORT_SESSION_NOT_FOUND` | 404    | `POST /platform/support-sessions/:sessionId/end` con una sesión inexistente o que no abrió quien llama (salvo un OWNER); `POST /support-sessions/current/end` con un token que no es de soporte |
+| `SUPPORT_SESSION_LIMIT`     | 409    | `POST /platform/support-sessions` cuando el operador ya tiene 3 sesiones abiertas                                                                                                  |
+
+`SUPPORT_SESSION_ENDED` (401) está en la tabla de códigos de sesión. `POST /platform/support-sessions` también puede responder 403 `PLATFORM_ADMIN_INACTIVE` (operador desactivado o invitado, revisado en base), 404 `RESTAURANT_NOT_FOUND`, 400 `VALIDATION_FAILED` (motivo de menos de 10 o más de 500 caracteres) y 429 por el límite de 10 por minuto; `GET /platform/support-sessions` responde 403 `PLATFORM_OWNER_REQUIRED` a SUPPORT.
 
 ## Códigos de dominio (sala, leads, caja, propina, pedidos)
 
@@ -249,3 +263,17 @@ Todo "no existe" responde `{ statusCode, error, code, message }` con un código 
 | `BRANCH_SCOPE_INVALID` | 400 | alta o edición de staff: una o más sucursales no existen o no pertenecen al restaurante (a propósito sin distinguir, para no revelar sucursales de otros restaurantes) |
 
 Los mensajes públicos del QR ("El QR indicado no está disponible", "La sucursal no tiene una carta publicada disponible") no dicen "no existe" y conservan 404 sin código; la UI los trata por estado.
+
+## Equipo de plataforma (ronda 7)
+
+Rutas `/platform/admins` (solo propietarios, doc 61). Forma estándar `{ statusCode, error, code, message }`; la UI traduce por código con `ApiErrors.codes.<CODE>`.
+
+| Código | Estado | Cuándo |
+| --- | --- | --- |
+| `PLATFORM_OWNER_REQUIRED` | 403 | quien llama no es propietario activo (también en la revalidación dentro de la operación) |
+| `PLATFORM_ADMIN_NOT_FOUND` | 404 | `PATCH /platform/admins/:adminId` sobre un id que no existe |
+| `PLATFORM_ADMIN_SELF_CHANGE` | 400 | `PATCH` sobre la propia cuenta |
+| `PLATFORM_LAST_OWNER` | 409 | desactivar o degradar al único propietario activo |
+| `PLATFORM_ADMIN_EMAIL_IN_USE` | 409 | alta con un correo que ya tiene una identidad (administrador o staff); nunca se vincula en silencio |
+| `PASSWORD_REJECTED` | 400 | alta: el proveedor de identidad rechazó la contraseña por débil |
+| `AUTH_IDENTITY_REJECTED` | 400 | alta: el proveedor rechazó la cuenta por otra razón de cliente |

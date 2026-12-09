@@ -20,6 +20,7 @@ import {
   type CashSessionsResponse,
 } from '../../application/get-cash-sessions-report.service';
 import { InsightsQueryDto } from './dto/reports-insights.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('reports')
 @ApiBearerAuth()
@@ -30,6 +31,7 @@ export class ReportsCashController {
   ) {}
 
   @Get('branches/:branchId/cash-sessions')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({

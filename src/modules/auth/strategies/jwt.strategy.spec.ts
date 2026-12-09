@@ -64,6 +64,58 @@ describe('JwtStrategy', () => {
     expect(strategy.validate(payload)).toBe(payload);
   });
 
+  describe('support session tokens', () => {
+    const SESSION_ID = '33333333-3333-4333-8333-333333333333';
+    const ADMIN_ID = '44444444-4444-4444-8444-444444444444';
+    const support: JwtPayload = {
+      sub: 'auth-9',
+      profileType: LoginProfileType.STAFF,
+      profileId: SESSION_ID,
+      restaurantId: 'restaurant-1',
+      sid: SESSION_ID,
+      imp: { sessionId: SESSION_ID, platformAdminId: ADMIN_ID },
+    };
+
+    it('accepts a well formed token', () => {
+      expect(strategy.validate(support)).toBe(support);
+      expect(sessions.isDenied).toHaveBeenCalledWith(SESSION_ID);
+    });
+
+    it('rejects an ended session with 401 SUPPORT_SESSION_ENDED', () => {
+      denied.add(SESSION_ID);
+
+      try {
+        let caught: unknown;
+
+        try {
+          strategy.validate(support);
+        } catch (error) {
+          caught = error;
+        }
+
+        expect(caught).toBeInstanceOf(UnauthorizedException);
+        expect((caught as UnauthorizedException).getResponse()).toMatchObject({
+          statusCode: 401,
+          code: 'SUPPORT_SESSION_ENDED',
+        });
+      } finally {
+        denied.delete(SESSION_ID);
+      }
+    });
+
+    it.each([
+      ['a non object imp', { imp: 'x' }],
+      ['an imp without platformAdminId', { imp: { sessionId: SESSION_ID } }],
+      ['a sid that is not the session id', { sid: OTHER_SID }],
+      ['a profileId that is not the session id', { profileId: 'staff-1' }],
+      ['no restaurantId', { restaurantId: undefined }],
+    ])('rejects %s', (_label, override) => {
+      expect(() =>
+        strategy.validate({ ...support, ...override } as unknown as JwtPayload),
+      ).toThrow(UnauthorizedException);
+    });
+  });
+
   it('never accepts a refresh token presented as a bearer', () => {
     expect(() => strategy.validate({ ...payload, type: 'refresh' })).toThrow(
       UnauthorizedException,

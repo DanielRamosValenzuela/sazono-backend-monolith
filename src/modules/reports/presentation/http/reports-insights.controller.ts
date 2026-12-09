@@ -52,6 +52,7 @@ import {
   SalesByTimeQueryDto,
   SummaryKpisQueryDto,
 } from './dto/reports-insights.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 function toCsvFile(download: CsvDownload): StreamableFile {
   return new StreamableFile(download.stream, {
@@ -75,6 +76,7 @@ export class ReportsInsightsController {
   ) {}
 
   @Get('branches/:branchId/sales-by-method')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -100,6 +102,7 @@ export class ReportsInsightsController {
   }
 
   @Get('branches/:branchId/sales-by-staff')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -121,6 +124,7 @@ export class ReportsInsightsController {
   }
 
   @Get('branches/:branchId/sales-by-time')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -142,6 +146,7 @@ export class ReportsInsightsController {
   }
 
   @Get('branches/:branchId/tips')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -163,6 +168,7 @@ export class ReportsInsightsController {
   }
 
   @Get('branches/:branchId/open-tabs')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -184,6 +190,7 @@ export class ReportsInsightsController {
   }
 
   @Get('branches/:branchId/summary-kpis')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({

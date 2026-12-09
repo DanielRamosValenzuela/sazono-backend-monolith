@@ -115,7 +115,12 @@ export class AuditLogEntryResponseDto {
   @ApiProperty({ format: 'uuid', nullable: true })
   actorStaffUserId!: string | null;
 
-  @ApiProperty({ nullable: true, example: 'Ana Diaz' })
+  @ApiProperty({
+    nullable: true,
+    example: 'Ana Diaz',
+    description:
+      'Nombre del staff (filas STAFF). En las filas PLATFORM con action SUPPORT_SESSION_* es solo el nombre de pila del operador de soporte; en las demás filas PLATFORM es null.',
+  })
   actorName!: string | null;
 
   @ApiProperty({ enum: Role, enumName: 'Role', nullable: true })

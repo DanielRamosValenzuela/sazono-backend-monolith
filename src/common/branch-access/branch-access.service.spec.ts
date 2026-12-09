@@ -15,6 +15,7 @@ import {
   BranchAccessService,
   STAFF_ACCESS_CACHE_TTL_MS,
 } from './branch-access.service';
+import { SupportSessionViewService } from './support-session-view.service';
 
 describe('BranchAccessService', () => {
   const findFirstMock = jest.fn();
@@ -78,7 +79,13 @@ describe('BranchAccessService', () => {
     findFirstMock.mockReset();
     findUniqueMock.mockReset();
     findUniqueMock.mockResolvedValue(null);
-    service = new BranchAccessService(prisma, new InMemoryCacheStore());
+    const cache = new InMemoryCacheStore();
+
+    service = new BranchAccessService(
+      prisma,
+      cache,
+      new SupportSessionViewService(prisma, cache),
+    );
   });
 
   afterEach(() => {
@@ -390,7 +397,11 @@ describe('BranchAccessService', () => {
           restaurantActiveBranchCount: 2,
         }),
       );
-      const legacyService = new BranchAccessService(prisma, cache);
+      const legacyService = new BranchAccessService(
+        prisma,
+        cache,
+        new SupportSessionViewService(prisma, cache),
+      );
 
       const context = await legacyService.getStaffContext(authUser);
 
@@ -536,7 +547,11 @@ describe('BranchAccessService', () => {
         },
         STAFF_ACCESS_CACHE_TTL_MS,
       );
-      const legacyService = new BranchAccessService(prisma, cache);
+      const legacyService = new BranchAccessService(
+        prisma,
+        cache,
+        new SupportSessionViewService(prisma, cache),
+      );
 
       await expect(
         legacyService.ensureAccess(authUser, 'branch-1', [Role.ADMIN]),

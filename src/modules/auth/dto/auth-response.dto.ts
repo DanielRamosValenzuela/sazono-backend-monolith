@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BranchStatus } from '@prisma/client';
+import { BranchStatus, PlatformRole } from '@prisma/client';
 import { LoginProfileType } from './login.dto';
 
 export class StaffBranchRoleDto {
@@ -14,6 +14,23 @@ export class StaffBranchRoleDto {
 
   @ApiProperty({ enum: BranchStatus, enumName: 'BranchStatus' })
   branchStatus!: BranchStatus;
+}
+
+export class ViewAsDto {
+  @ApiProperty({ format: 'uuid' })
+  sessionId!: string;
+
+  @ApiProperty()
+  restaurantName!: string;
+
+  @ApiProperty()
+  operatorFirstName!: string;
+
+  @ApiProperty({ example: '2026-12-09T18:30:00.000Z' })
+  expiresAt!: string;
+
+  @ApiProperty({ example: true })
+  readOnly!: true;
 }
 
 export class AuthenticatedProfileDto {
@@ -50,6 +67,14 @@ export class AuthenticatedProfileDto {
   restaurantSlug?: string | null;
 
   @ApiPropertyOptional({
+    enum: PlatformRole,
+    enumName: 'PlatformRole',
+    description:
+      'Solo administradores de plataforma: OWNER (todo) o SUPPORT (solo lectura de soporte).',
+  })
+  platformRole?: PlatformRole;
+
+  @ApiPropertyOptional({
     description: 'Solo perfiles staff: indica si ya configuró un PIN.',
   })
   hasPin?: boolean;
@@ -59,6 +84,13 @@ export class AuthenticatedProfileDto {
       'Solo perfiles staff: true cuando es ADMIN de todas las sucursales del restaurante (puede gestionar pasarelas de pago y crear sucursales).',
   })
   isRestaurantOwner?: boolean;
+
+  @ApiPropertyOptional({
+    type: ViewAsDto,
+    description:
+      'Solo en una sesión de soporte ("Ver como"): el restaurante que se está viendo en solo lectura. El perfil es un staff sintético ADMIN de todas las sucursales.',
+  })
+  viewAs?: ViewAsDto;
 }
 
 export class AuthResponseDto {

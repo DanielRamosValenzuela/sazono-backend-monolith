@@ -15,12 +15,14 @@ describe('ListAuditLogsService', () => {
   const auditLogFindManyMock = jest.fn();
   const staffUserFindManyMock = jest.fn();
   const billFindManyMock = jest.fn();
+  const platformAdminFindManyMock = jest.fn();
   const findTimezoneMock = jest.fn();
   const service = new ListAuditLogsService(
     {
       auditLog: { findMany: auditLogFindManyMock },
       staffUser: { findMany: staffUserFindManyMock },
       bill: { findMany: billFindManyMock },
+      platformAdmin: { findMany: platformAdminFindManyMock },
     } as unknown as PrismaService,
     {
       ensureAccess: ensureAccessMock,
@@ -436,6 +438,90 @@ describe('ListAuditLogsService', () => {
       expect(JSON.stringify(item)).not.toContain('privado');
       expect(JSON.stringify(item)).not.toContain('platform-1');
       expect(staffUserFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it('shows support session rows to the owner with the operator first name and the reason, as PLATFORM', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        { id: 'platform-1', firstName: 'Camila' },
+      ]);
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-1',
+          actorRole: null,
+          branchId: null,
+          action: 'SUPPORT_SESSION_STARTED',
+          entityType: 'SupportSession',
+          entityId: 'session-1',
+          reason: 'Cliente reporta caja descuadrada',
+          before: null,
+          after: { sessionId: 'session-1', notes: 'privado' },
+        }),
+        customRow({
+          id: '00000000-0000-4000-8000-000000000002',
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-1',
+          actorRole: null,
+          action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+          reason: 'Nota interna',
+        }),
+      ]);
+
+      const [support, other] = (await service.execute(authUser, branchId, {}))
+        .items;
+
+      expect(support).toMatchObject({
+        actorKind: 'PLATFORM',
+        actorStaffUserId: null,
+        actorName: 'Camila',
+        actorRole: null,
+        reason: 'Cliente reporta caja descuadrada',
+        entityType: 'SupportSession',
+        after: { sessionId: 'session-1' },
+      });
+      expect(JSON.stringify(support)).not.toContain('platform-1');
+      expect(JSON.stringify(support)).not.toContain('privado');
+      expect(other).toMatchObject({
+        actorKind: 'PLATFORM',
+        actorName: null,
+        reason: null,
+      });
+      expect(platformAdminFindManyMock).toHaveBeenCalledTimes(1);
+      expect(platformAdminFindManyMock).toHaveBeenCalledWith({
+        where: { id: { in: ['platform-1'] } },
+        select: { id: true, firstName: true },
+      });
+    });
+
+    it('never queries platform admins when the page has no support session rows', async () => {
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-1',
+          action: 'PLATFORM_STATEMENT_STATUS_CHANGED',
+        }),
+      ]);
+
+      await service.execute(authUser, branchId, {});
+
+      expect(platformAdminFindManyMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps the operator name null when the platform admin no longer exists', async () => {
+      platformAdminFindManyMock.mockResolvedValue([]);
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-9',
+          action: 'SUPPORT_SESSION_ENDED',
+          reason: 'Cliente reporta caja descuadrada',
+        }),
+      ]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item.actorName).toBeNull();
+      expect(item.reason).toBe('Cliente reporta caja descuadrada');
     });
 
     it('marks rows without actors as SYSTEM and unknown staff actors with a null name', async () => {

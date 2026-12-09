@@ -91,6 +91,22 @@ describe('GetPaymentAccountStatusService', () => {
     });
   });
 
+  it('hides every identifier from a support session even though it acts as ADMIN', async () => {
+    getStaffContextMock.mockResolvedValue(contextWith(['ADMIN']));
+    findUniqueMock.mockResolvedValue(account);
+
+    const result = await service.execute({
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload);
+
+    expect(result).toMatchObject({
+      status: PaymentAccountStatus.CONNECTED,
+      externalAccountId: null,
+      publicKey: null,
+      lastErrorMessage: null,
+    });
+  });
+
   it('returns null when the restaurant has no Mercado Pago account', async () => {
     getStaffContextMock.mockResolvedValue(contextWith(['CASHIER']));
     findUniqueMock.mockResolvedValue(null);

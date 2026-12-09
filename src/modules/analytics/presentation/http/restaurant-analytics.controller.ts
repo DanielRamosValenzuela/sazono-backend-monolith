@@ -26,6 +26,7 @@ import {
   RestaurantStatusQueryDto,
   RestaurantSummaryQueryDto,
 } from './dto/restaurant-analytics.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('analytics')
 @ApiBearerAuth()
@@ -37,6 +38,7 @@ export class RestaurantAnalyticsController {
   ) {}
 
   @Get('restaurant/summary')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @Header('Cache-Control', 'private, no-store')

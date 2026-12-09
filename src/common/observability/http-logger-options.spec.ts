@@ -4,6 +4,7 @@ import {
   buildHttpLoggerOptions,
   resolveHttpLogLevel,
   resolveRequestId,
+  resolveSupportSessionProps,
   serializeLoggedRequest,
 } from './http-logger-options';
 
@@ -45,6 +46,53 @@ describe('resolveHttpLogLevel', () => {
     expect(resolveHttpLogLevel(request('POST'), response(201))).toBe('info');
     expect(resolveHttpLogLevel(request('PATCH'), response(200))).toBe('info');
     expect(resolveHttpLogLevel(request('DELETE'), response(204))).toBe('info');
+  });
+});
+
+describe('support session requests', () => {
+  const supportRequest = (method: string) =>
+    ({
+      method,
+      headers: {},
+      user: { imp: { sessionId: 'session-1', platformAdminId: 'admin-1' } },
+    }) as unknown as IncomingMessage;
+
+  it('logs successful reads of a support token at info so every request leaves a line', () => {
+    expect(resolveHttpLogLevel(supportRequest('GET'), response(200))).toBe(
+      'info',
+    );
+    expect(resolveHttpLogLevel(supportRequest('GET'), response(304))).toBe(
+      'info',
+    );
+  });
+
+  it('keeps errors and warnings of a support token at their level', () => {
+    expect(resolveHttpLogLevel(supportRequest('GET'), response(403))).toBe(
+      'warn',
+    );
+    expect(resolveHttpLogLevel(supportRequest('GET'), response(500))).toBe(
+      'error',
+    );
+  });
+
+  it('adds the session and operator ids only to support requests', () => {
+    expect(resolveSupportSessionProps(supportRequest('GET'))).toEqual({
+      supportSessionId: 'session-1',
+      supportPlatformAdminId: 'admin-1',
+    });
+    expect(resolveSupportSessionProps(request('GET'))).toEqual({});
+    expect(
+      resolveSupportSessionProps({
+        headers: {},
+        user: { profileId: 'staff-1' },
+      } as unknown as IncomingMessage),
+    ).toEqual({});
+  });
+
+  it('wires the props into the logger options', () => {
+    expect(buildHttpLoggerOptions('info').customProps).toBe(
+      resolveSupportSessionProps,
+    );
   });
 });
 

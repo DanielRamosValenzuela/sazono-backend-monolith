@@ -23,6 +23,11 @@ enum PlatformAdminStatus {
   DISABLED
 }
 
+enum PlatformRole {
+  OWNER
+  SUPPORT
+}
+
 enum StaffUserStatus {
   INVITED
   ACTIVE
@@ -249,6 +254,7 @@ model Restaurant {
   refunds              Refund[]
   cashSessions         CashSession[]
   billDiscounts        BillDiscount[]
+  supportSessions      SupportSession[]
   createdAt            DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -379,13 +385,15 @@ model StaffDeviceToken {
 }
 
 model PlatformAdmin {
-  id         String              @id @default(uuid()) @db.Uuid
-  authUserId String              @map("auth_user_id") @db.Uuid
-  firstName  String              @map("first_name")
-  lastName   String              @map("last_name")
-  status     PlatformAdminStatus @default(INVITED)
-  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id              String              @id @default(uuid()) @db.Uuid
+  authUserId      String              @map("auth_user_id") @db.Uuid
+  firstName       String              @map("first_name")
+  lastName        String              @map("last_name")
+  status          PlatformAdminStatus @default(INVITED)
+  role            PlatformRole        @default(OWNER) @map("role")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  supportSessions SupportSession[]
 
   @@unique([authUserId])
   @@map("platform_admins")
@@ -1778,4 +1786,23 @@ model AuthRefreshToken {
   @@index([profileId])
   @@index([authUserId])
   @@map("auth_refresh_tokens")
+}
+
+model SupportSession {
+  id              String        @id @default(uuid()) @db.Uuid
+  platformAdminId String        @map("platform_admin_id") @db.Uuid
+  restaurantId    String        @map("restaurant_id") @db.Uuid
+  reason          String
+  startedAt       DateTime      @default(now()) @map("started_at") @db.Timestamptz(3)
+  expiresAt       DateTime      @map("expires_at") @db.Timestamptz(3)
+  endedAt         DateTime?     @map("ended_at") @db.Timestamptz(3)
+  endReason       String?       @map("end_reason")
+  ip              String?
+  userAgent       String?       @map("user_agent")
+  platformAdmin   PlatformAdmin @relation(fields: [platformAdminId], references: [id], onDelete: Cascade)
+  restaurant      Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId, startedAt])
+  @@index([platformAdminId, endedAt, expiresAt])
+  @@map("support_sessions")
 }

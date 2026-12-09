@@ -23,6 +23,8 @@ import type {
 const DEFAULT_LIMIT = 50;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+const SUPPORT_SESSION_ACTION_PREFIX = 'SUPPORT_SESSION_';
+
 type CursorPosition = { createdAt: Date; id: string };
 
 function encodeCursor(entry: CursorPosition): string {
@@ -89,6 +91,10 @@ function billIdsOf(row: {
   }
 
   return ids.filter((id): id is string => id !== null);
+}
+
+function isSupportSessionRow(row: { action: string }): boolean {
+  return row.action.startsWith(SUPPORT_SESSION_ACTION_PREFIX);
 }
 
 function omitInternalNotes(
@@ -178,8 +184,17 @@ export class ListAuditLogsService {
         ),
       ),
     ];
+    const operatorIds = [
+      ...new Set(
+        page.flatMap((row) =>
+          isSupportSessionRow(row) && row.actorPlatformAdminId
+            ? [row.actorPlatformAdminId]
+            : [],
+        ),
+      ),
+    ];
     const billIds = [...new Set(page.flatMap((row) => billIdsOf(row)))];
-    const [actors, bills] = await Promise.all([
+    const [actors, bills, operators] = await Promise.all([
       actorIds.length
         ? this.prisma.staffUser.findMany({
             where: { id: { in: actorIds }, restaurantId: context.restaurantId },
@@ -203,7 +218,16 @@ export class ListAuditLogsService {
             relationLoadStrategy: 'join',
           })
         : [],
+      operatorIds.length
+        ? this.prisma.platformAdmin.findMany({
+            where: { id: { in: operatorIds } },
+            select: { id: true, firstName: true },
+          })
+        : [],
     ]);
+    const operatorNames = new Map(
+      operators.map((operator) => [operator.id, operator.firstName]),
+    );
     const actorNames = new Map(
       actors.map((actor) => [
         actor.id,
@@ -233,6 +257,7 @@ export class ListAuditLogsService {
         const after = redactAuditPayload(row.after);
         const reason = redactAuditPayload(row.reason);
         const billId = billIdsOf(row).find((id) => billLabels.has(id));
+        const isSupportSession = isPlatform && isSupportSessionRow(row);
 
         return {
           auditLogId: row.id,
@@ -244,10 +269,15 @@ export class ListAuditLogsService {
           actorName:
             isStaff && row.actorStaffUserId
               ? (actorNames.get(row.actorStaffUserId) ?? null)
-              : null,
+              : isSupportSession && row.actorPlatformAdminId
+                ? (operatorNames.get(row.actorPlatformAdminId) ?? null)
+                : null,
           actorRole: isStaff ? row.actorRole : null,
           actorKind,
-          reason: !isPlatform && typeof reason === 'string' ? reason : null,
+          reason:
+            (!isPlatform || isSupportSession) && typeof reason === 'string'
+              ? reason
+              : null,
           before: isPlatform ? omitInternalNotes(before) : (before ?? null),
           after: isPlatform ? omitInternalNotes(after) : (after ?? null),
           bill: billId ? (billLabels.get(billId) ?? null) : null,

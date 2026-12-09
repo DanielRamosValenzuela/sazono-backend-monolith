@@ -33,6 +33,7 @@ import {
   type TaxDocumentResponseDto,
   type TaxProviderStateDto,
 } from './dto/tax-documents.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 const MAX_IP_LENGTH = 200;
 
@@ -177,6 +178,7 @@ export class TaxDocumentsController {
   }
 
   @Get('tax-documents/:id/pdf')
+  @NoImpersonation()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Header('Content-Type', 'application/pdf')
   @Header('Cache-Control', 'private, no-store')

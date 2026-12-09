@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { isMissingTableError } from '../../../common/prisma/is-missing-table-error';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { RequestMeta } from '../interfaces/request-meta.interface';
 import {
@@ -218,10 +219,19 @@ export class RefreshSessionService implements OnModuleInit {
     authUserId: string,
     reason: SessionRevokeReason,
   ): Promise<number> {
-    if (!(await this.isAvailable())) {
-      return 0;
-    }
+    const families = (await this.isAvailable())
+      ? await this.revokeFamiliesOfAuthUser(authUserId, reason)
+      : [];
 
+    await this.endSupportSessionsOfAuthUser(authUserId);
+
+    return families.length;
+  }
+
+  private async revokeFamiliesOfAuthUser(
+    authUserId: string,
+    reason: SessionRevokeReason,
+  ): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<FamilyRow[]>(Prisma.sql`
       UPDATE auth_refresh_tokens SET revoked_at = now(), revoked_reason = ${reason}::text
       WHERE auth_user_id = ${authUserId}::uuid AND revoked_at IS NULL
@@ -231,7 +241,26 @@ export class RefreshSessionService implements OnModuleInit {
 
     this.deny(families);
 
-    return families.length;
+    return families;
+  }
+
+  private async endSupportSessionsOfAuthUser(
+    authUserId: string,
+  ): Promise<void> {
+    try {
+      const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        UPDATE support_sessions SET ended_at = now(), end_reason = 'REVOKED'
+        WHERE ended_at IS NULL AND expires_at > now()
+          AND platform_admin_id IN (SELECT id FROM platform_admins WHERE auth_user_id = ${authUserId}::uuid)
+        RETURNING id::text AS id
+      `);
+
+      this.deny(rows.map((row) => row.id));
+    } catch (error) {
+      if (!isMissingTableError(error)) {
+        throw error;
+      }
+    }
   }
 
   async revokeForProfile(

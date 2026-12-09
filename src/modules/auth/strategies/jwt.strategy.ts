@@ -2,9 +2,24 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { supportSessionEndedError } from '../application/impersonation.errors';
 import { RefreshSessionService } from '../application/refresh-session.service';
 import { sessionRevokedError } from '../application/refresh-session.errors';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
+
+function isWellFormedSupportToken(payload: JwtPayload): boolean {
+  const { imp } = payload;
+
+  return (
+    typeof imp === 'object' &&
+    imp !== null &&
+    typeof imp.sessionId === 'string' &&
+    typeof imp.platformAdminId === 'string' &&
+    typeof payload.restaurantId === 'string' &&
+    payload.sid === imp.sessionId &&
+    payload.profileId === imp.sessionId
+  );
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -25,8 +40,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException();
     }
 
+    if (payload.imp !== undefined && !isWellFormedSupportToken(payload)) {
+      throw new UnauthorizedException();
+    }
+
     if (payload.sid && this.sessions.isDenied(payload.sid)) {
-      throw sessionRevokedError();
+      throw payload.imp ? supportSessionEndedError() : sessionRevokedError();
     }
 
     return payload;

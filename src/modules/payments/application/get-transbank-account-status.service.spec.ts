@@ -124,6 +124,22 @@ describe('GetTransbankAccountStatusService', () => {
     });
   });
 
+  it('hides every identifier from a support session even though it acts as ADMIN', async () => {
+    findByRestaurantAndProviderMock.mockResolvedValue(connectedAccount);
+
+    const result = await service.execute({
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload);
+
+    expect(result).toMatchObject({
+      status: PaymentAccountStatus.CONNECTED,
+      externalAccountId: null,
+      publicKey: null,
+      childCommerceCode: null,
+      lastErrorMessage: null,
+    });
+  });
+
   it('returns every identifier to an ADMIN', async () => {
     findByRestaurantAndProviderMock.mockResolvedValue(connectedAccount);
 

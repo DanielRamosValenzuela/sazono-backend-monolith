@@ -2,7 +2,11 @@
 import { BillSplitStatus, BillStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
-import { BILL_SPLIT_INCLUDE, mapBillSplit } from './bill-split-mapper';
+import {
+  BILL_SPLIT_INCLUDE,
+  hideParticipantTokens,
+  mapBillSplit,
+} from './bill-split-mapper';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import type { BillSplitResponseDto } from '../presentation/http/dto/payments.dto';
 
@@ -41,7 +45,9 @@ export class GetCurrentBillSplitService {
       Role.CASHIER,
     ]);
 
-    return this.findActiveSplit(bill.id);
+    const split = await this.findActiveSplit(bill.id);
+
+    return split && authUser.imp ? hideParticipantTokens(split) : split;
   }
 
   private async findActiveSplit(

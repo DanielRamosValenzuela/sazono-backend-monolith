@@ -27,6 +27,10 @@ export function resolveRequestId(
   return requestId;
 }
 
+type SupportAwareRequest = IncomingMessage & {
+  user?: { imp?: { sessionId?: unknown; platformAdminId?: unknown } };
+};
+
 export function resolveHttpLogLevel(
   req: IncomingMessage,
   res: ServerResponse,
@@ -40,7 +44,24 @@ export function resolveHttpLogLevel(
     return 'warn';
   }
 
+  if ((req as SupportAwareRequest).user?.imp) {
+    return 'info';
+  }
+
   return req.method === 'GET' || req.method === 'HEAD' ? 'debug' : 'info';
+}
+
+export function resolveSupportSessionProps(
+  req: IncomingMessage,
+): Record<string, unknown> {
+  const imp = (req as SupportAwareRequest).user?.imp;
+
+  return imp
+    ? {
+        supportSessionId: imp.sessionId,
+        supportPlatformAdminId: imp.platformAdminId,
+      }
+    : {};
 }
 
 export function serializeLoggedRequest(req: SerializedRequest) {
@@ -57,6 +78,7 @@ export function buildHttpLoggerOptions(level: string): Options {
     level,
     genReqId: resolveRequestId,
     customLogLevel: resolveHttpLogLevel,
+    customProps: resolveSupportSessionProps,
     autoLogging: { ignore: (req) => req.url === '/' },
     serializers: { req: serializeLoggedRequest },
     redact: {

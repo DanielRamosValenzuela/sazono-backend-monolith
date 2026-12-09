@@ -5,6 +5,7 @@ import type { StringValue } from 'ms';
 import { JwtService } from '@nestjs/jwt';
 import {
   PlatformAdminStatus,
+  PlatformRole,
   RestaurantStatus,
   StaffUserStatus,
 } from '@prisma/client';
@@ -124,6 +125,7 @@ describe('AuthService sessions', () => {
     firstName: 'Pia',
     lastName: 'Admin',
     status: PlatformAdminStatus.ACTIVE,
+    role: PlatformRole.OWNER,
     ...overrides,
   });
 
@@ -716,6 +718,114 @@ describe('AuthService sessions', () => {
       );
       expect(decode(response.accessToken).sid).toBeDefined();
       expect(decode(response.accessToken).sid).not.toBe('family-1');
+    });
+  });
+
+  describe('platform role', () => {
+    const loginDto = {
+      email: 'pia@sazono.cl',
+      password: 'Password123!',
+      profileType: LoginProfileType.PLATFORM_ADMIN,
+    };
+    const platformUser = {
+      sub: 'auth-1',
+      profileType: LoginProfileType.PLATFORM_ADMIN,
+      profileId: 'platform-1',
+    };
+
+    beforeEach(() => {
+      staffUserFindManyMock.mockResolvedValue([]);
+    });
+
+    it.each([PlatformRole.OWNER, PlatformRole.SUPPORT])(
+      'login puts %s in both tokens and in the profile',
+      async (role) => {
+        platformAdminFindManyMock.mockResolvedValue([platformRecord({ role })]);
+
+        const response = await service.login(loginDto, META);
+
+        expect(response.user.platformRole).toBe(role);
+        expect(decode(response.accessToken).platformRole).toBe(role);
+        expect(decode(response.refreshToken).platformRole).toBe(role);
+      },
+    );
+
+    it('does not add the claim or the profile field to staff sessions', async () => {
+      staffUserFindManyMock.mockResolvedValue([staffRecord()]);
+
+      const response = await service.login(
+        { ...loginDto, profileType: LoginProfileType.STAFF },
+        META,
+      );
+
+      expect(decode(response.accessToken)).not.toHaveProperty('platformRole');
+      expect(response.user).not.toHaveProperty('platformRole');
+    });
+
+    it('refresh takes the role from the database, not from the old token', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        platformRecord({ role: PlatformRole.SUPPORT }),
+      ]);
+      const presented = await refreshTokenFor(
+        {
+          ...platformUser,
+          restaurantId: undefined,
+          platformRole: PlatformRole.OWNER,
+          sid: 'family-1',
+        },
+        { jwtid: 'jti-old' },
+      );
+
+      const response = await service.refresh(presented, META);
+
+      expect(response.user.platformRole).toBe(PlatformRole.SUPPORT);
+      expect(decode(response.accessToken).platformRole).toBe(
+        PlatformRole.SUPPORT,
+      );
+    });
+
+    it('refresh upgrades a legacy token that had no role claim', async () => {
+      platformAdminFindManyMock.mockResolvedValue([platformRecord()]);
+      const presented = await refreshTokenFor(
+        { ...platformUser, restaurantId: undefined, sid: 'family-1' },
+        { jwtid: 'jti-old' },
+      );
+
+      const response = await service.refresh(presented, META);
+
+      expect(decode(response.accessToken).platformRole).toBe(
+        PlatformRole.OWNER,
+      );
+    });
+
+    it('changePassword keeps the role in the new tokens', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        platformRecord({ role: PlatformRole.SUPPORT }),
+      ]);
+
+      const response = await service.changePassword(
+        platformUser,
+        { currentPassword: 'Password123!', newPassword: 'Nueva12345!' },
+        META,
+      );
+
+      expect(decode(response.accessToken).platformRole).toBe(
+        PlatformRole.SUPPORT,
+      );
+      expect(response.user.platformRole).toBe(PlatformRole.SUPPORT);
+    });
+
+    it('getCurrentUser (GET /auth/me) returns the role of the platform profile', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        platformRecord({ role: PlatformRole.SUPPORT }),
+      ]);
+
+      await expect(service.getCurrentUser(platformUser)).resolves.toMatchObject(
+        {
+          profileType: LoginProfileType.PLATFORM_ADMIN,
+          platformRole: 'SUPPORT',
+        },
+      );
     });
   });
 

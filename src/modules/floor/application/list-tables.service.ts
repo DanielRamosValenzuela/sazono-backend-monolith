@@ -5,6 +5,7 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../domain/active-table-session-statuses';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { BranchFloorSettingsService } from '../../../common/branch-access/branch-floor-settings.service';
+import { hiddenInSupportSession } from '../../auth/application/impersonation';
 import { loadAssignedStaffNames } from './assigned-staff-names';
 import type {
   ListTablesQueryDto,
@@ -71,7 +72,7 @@ export class ListTablesService {
       name: table.name,
       capacity: table.capacity,
       status: table.status,
-      qrToken: table.qrToken,
+      qrToken: hiddenInSupportSession(authUser, table.qrToken),
       zoneId: table.zoneId,
       currentSession: table.tableSessions[0]
         ? {

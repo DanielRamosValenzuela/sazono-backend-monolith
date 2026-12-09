@@ -5,7 +5,11 @@ import {
   THROTTLER_TTL,
 } from '@nestjs/throttler/dist/throttler.constants';
 import { ipOnlyThrottleTracker } from '../../common/http/ip-throttle-tracker';
+import type { SupportSessionViewService } from '../../common/branch-access/support-session-view.service';
+import type { PasswordRecoveryService } from './application/password-recovery.service';
 import { AuthController } from './auth.controller';
+import type { AuthService } from './auth.service';
+import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 const handlerOf = (handlerName: string) =>
@@ -81,4 +85,40 @@ describe('AuthController password recovery routes', () => {
       ]);
     },
   );
+});
+
+describe('AuthController me', () => {
+  const getCurrentUser = jest.fn();
+  const profile = jest.fn();
+  const controller = new AuthController(
+    { getCurrentUser } as unknown as AuthService,
+    {} as unknown as PasswordRecoveryService,
+    { profile } as unknown as SupportSessionViewService,
+  );
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('resolves the profile from the database for regular tokens', async () => {
+    const user = { sub: 'auth-1', profileId: 'staff-1' } as JwtPayload;
+
+    getCurrentUser.mockResolvedValue('db-profile');
+
+    await expect(controller.me(user)).resolves.toBe('db-profile');
+    expect(getCurrentUser).toHaveBeenCalledWith(user, { verifyFamily: true });
+    expect(profile).not.toHaveBeenCalled();
+  });
+
+  it('returns the synthetic support profile with viewAs for a support token and never reads profiles by sub', async () => {
+    const user = {
+      sub: 'auth-1',
+      profileId: 'session-1',
+      imp: { sessionId: 'session-1', platformAdminId: 'admin-1' },
+    } as JwtPayload;
+
+    profile.mockResolvedValue('support-profile');
+
+    await expect(controller.me(user)).resolves.toBe('support-profile');
+    expect(profile).toHaveBeenCalledWith(user);
+    expect(getCurrentUser).not.toHaveBeenCalled();
+  });
 });

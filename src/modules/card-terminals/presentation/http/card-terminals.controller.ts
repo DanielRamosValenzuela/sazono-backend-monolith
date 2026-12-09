@@ -34,6 +34,7 @@ import {
   ResolveTerminalChargeDto,
   UpdateCardTerminalDto,
 } from './dto/card-terminals.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
 const MAX_IP_LENGTH = 200;
@@ -161,6 +162,7 @@ export class TerminalChargesController {
   }
 
   @Get(':chargeId')
+  @NoImpersonation()
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Estado de un cobro. Consulta al terminal si sigue en curso.',

@@ -40,6 +40,7 @@ import {
   ImportReportDto,
 } from './dto/menu-transfer.dto';
 import { MenuImportUpload } from './menu-import-upload.decorator';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 const PREVIEW_THROTTLE = { default: { limit: 20, ttl: 60_000 } };
 const APPLY_THROTTLE = { default: { limit: 6, ttl: 60_000 } };
@@ -55,6 +56,7 @@ export class MenuTransferController {
   ) {}
 
   @Get(':menuId/export')
+  @NoImpersonation()
   @Throttle(PREVIEW_THROTTLE)
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)

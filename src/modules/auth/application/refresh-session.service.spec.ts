@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Prisma as PrismaNamespace, type Prisma } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import {
@@ -18,6 +18,14 @@ const AUTH_USER = '33333333-3333-4333-8333-333333333333';
 const PROFILE = '44444444-4444-4444-8444-444444444444';
 const RESTAURANT = '55555555-5555-4555-8555-555555555555';
 const META = { ip: '203.0.113.9', userAgent: 'jest-agent' };
+const SUPPORT_SESSION = '66666666-6666-4666-8666-666666666666';
+const OTHER_SUPPORT_SESSION = '77777777-7777-4777-8777-777777777777';
+
+const missingTable = () =>
+  new PrismaNamespace.PrismaClientKnownRequestError('missing', {
+    code: 'P2021',
+    clientVersion: 'test',
+  });
 
 type SqlMock = jest.Mock<Promise<unknown>, [Prisma.Sql]>;
 
@@ -127,7 +135,8 @@ describe('RefreshSessionService', () => {
       await service.purgeExpired();
 
       expect(executeRaw).not.toHaveBeenCalled();
-      expect(queryRaw).toHaveBeenCalledTimes(1);
+      expect(queryRaw).toHaveBeenCalledTimes(2);
+      expect(sqlOf(queryRaw, 1).sql).toContain('support_sessions');
     });
 
     it('onModuleInit does not hydrate and never throws', async () => {
@@ -386,11 +395,14 @@ describe('RefreshSessionService', () => {
     });
 
     it('revokeAllForAuthUser returns the number of distinct families, denies each sid and filters live rows', async () => {
-      probeThen([
-        { family_id: FAMILY },
-        { family_id: FAMILY },
-        { family_id: OTHER_FAMILY },
-      ]);
+      probeThen(
+        [
+          { family_id: FAMILY },
+          { family_id: FAMILY },
+          { family_id: OTHER_FAMILY },
+        ],
+        [],
+      );
 
       const revoked = await service.revokeAllForAuthUser(
         AUTH_USER,
@@ -405,6 +417,61 @@ describe('RefreshSessionService', () => {
       expect(statement.values).toEqual(['LOGOUT_ALL', AUTH_USER]);
       expect(service.isDenied(FAMILY)).toBe(true);
       expect(service.isDenied(OTHER_FAMILY)).toBe(true);
+    });
+
+    it('revokeAllForAuthUser also ends the open support sessions of the operator, denies their ids and keeps the family count', async () => {
+      probeThen(
+        [{ family_id: FAMILY }],
+        [{ id: SUPPORT_SESSION }, { id: OTHER_SUPPORT_SESSION }],
+      );
+
+      const revoked = await service.revokeAllForAuthUser(
+        AUTH_USER,
+        SessionRevokeReason.PASSWORD_CHANGED,
+      );
+      const statement = sqlOf(queryRaw, 2);
+
+      expect(revoked).toBe(1);
+      expect(statement.sql).toContain('UPDATE support_sessions');
+      expect(statement.sql).toContain("end_reason = 'REVOKED'");
+      expect(statement.sql).toContain('ended_at IS NULL');
+      expect(statement.sql).toContain('expires_at > now()');
+      expect(statement.sql).toContain('platform_admins');
+      expect(statement.values).toEqual([AUTH_USER]);
+      expect(service.isDenied(SUPPORT_SESSION)).toBe(true);
+      expect(service.isDenied(OTHER_SUPPORT_SESSION)).toBe(true);
+    });
+
+    it('revokeAllForAuthUser ends the support sessions even when the refresh table does not exist yet', async () => {
+      queryRaw
+        .mockResolvedValueOnce([{ available: false }])
+        .mockResolvedValueOnce([{ id: SUPPORT_SESSION }]);
+
+      await expect(
+        service.revokeAllForAuthUser(AUTH_USER, SessionRevokeReason.LOGOUT_ALL),
+      ).resolves.toBe(0);
+
+      expect(sqlOf(queryRaw, 1).sql).toContain('UPDATE support_sessions');
+      expect(service.isDenied(SUPPORT_SESSION)).toBe(true);
+    });
+
+    it('revokeAllForAuthUser tolerates a database without the support_sessions table', async () => {
+      probeThen([{ family_id: FAMILY }]);
+      queryRaw.mockRejectedValueOnce(missingTable());
+
+      await expect(
+        service.revokeAllForAuthUser(AUTH_USER, SessionRevokeReason.LOGOUT_ALL),
+      ).resolves.toBe(1);
+      expect(service.isDenied(FAMILY)).toBe(true);
+    });
+
+    it('revokeAllForAuthUser propagates any other failure while ending support sessions', async () => {
+      probeThen([{ family_id: FAMILY }]);
+      queryRaw.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.revokeAllForAuthUser(AUTH_USER, SessionRevokeReason.LOGOUT_ALL),
+      ).rejects.toThrow('db down');
     });
 
     it('revokeForProfile uses the given client, returns distinct families and does not deny', async () => {

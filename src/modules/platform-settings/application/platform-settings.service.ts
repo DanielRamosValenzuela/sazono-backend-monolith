@@ -8,8 +8,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PlatformAdminStatus, type Prisma } from '@prisma/client';
+import { PlatformAdminStatus, PlatformRole, type Prisma } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { platformOwnerRequiredError } from '../../../common/platform-access/platform-access.service';
 import { isMissingTableError } from '../../../common/prisma/is-missing-table-error';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { IntervalGate } from '../../../common/scheduling/interval-gate';
@@ -411,19 +412,19 @@ export class PlatformSettingsService implements OnModuleInit {
 
   private async assertActiveAdmin(actor: SettingActor): Promise<void> {
     const admin = await this.prisma.platformAdmin.findFirst({
-      where: {
-        id: actor.profileId,
-        authUserId: actor.authUserId,
-        status: PlatformAdminStatus.ACTIVE,
-      },
-      select: { id: true },
+      where: { id: actor.profileId, authUserId: actor.authUserId },
+      select: { status: true, role: true },
     });
 
-    if (!admin) {
+    if (admin?.status !== PlatformAdminStatus.ACTIVE) {
       throw new ForbiddenException({
         message: 'Tu cuenta de plataforma no está activa.',
         code: 'PLATFORM_ADMIN_INACTIVE',
       });
+    }
+
+    if (admin.role !== PlatformRole.OWNER) {
+      throw platformOwnerRequiredError();
     }
   }
 

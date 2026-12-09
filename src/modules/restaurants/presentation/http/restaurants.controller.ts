@@ -14,6 +14,7 @@ import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
+import { RequirePlatformOwner } from '../../../auth/decorators/require-platform-owner.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
@@ -117,6 +118,7 @@ export class RestaurantsController {
   }
 
   @Patch(':restaurantId')
+  @RequirePlatformOwner()
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiOperation({
@@ -135,6 +137,7 @@ export class RestaurantsController {
   }
 
   @Post('bootstrap')
+  @RequirePlatformOwner()
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiOperation({

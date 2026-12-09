@@ -13,6 +13,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
+import { RequirePlatformOwner } from '../../../auth/decorators/require-platform-owner.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -33,6 +34,7 @@ import {
 
 @ApiTags('platform-billing')
 @ApiBearerAuth()
+@RequirePlatformOwner()
 @UseGuards(JwtAuthGuard, ProfileTypeGuard)
 @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
 @Controller(buildVersionedControllerPath('platform/statements'))

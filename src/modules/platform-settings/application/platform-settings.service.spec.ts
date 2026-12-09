@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { Prisma } from '@prisma/client';
+import { PlatformAdminStatus, PlatformRole, Prisma } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import {
@@ -40,6 +40,7 @@ function build(
     rows?: Row[];
     env?: Record<string, unknown>;
     adminActive?: boolean;
+    adminRole?: PlatformRole;
     findManyError?: Error;
   } = {},
 ) {
@@ -131,11 +132,15 @@ function build(
   const prisma = {
     platformSetting,
     platformAdmin: {
-      findFirst: jest
-        .fn()
-        .mockResolvedValue(
-          options.adminActive === false ? null : { id: ACTOR.profileId },
-        ),
+      findFirst: jest.fn().mockResolvedValue(
+        options.adminActive === false
+          ? null
+          : {
+              id: ACTOR.profileId,
+              status: PlatformAdminStatus.ACTIVE,
+              role: options.adminRole ?? PlatformRole.OWNER,
+            },
+      ),
       findMany: jest
         .fn()
         .mockResolvedValue([
@@ -614,6 +619,54 @@ describe('PlatformSettingsService updates', () => {
         META,
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a disabled platform admin even if the row still exists', async () => {
+    const { service, prisma } = build();
+
+    prisma.platformAdmin.findFirst.mockResolvedValue({
+      id: ACTOR.profileId,
+      status: PlatformAdminStatus.DISABLED,
+      role: PlatformRole.OWNER,
+    });
+
+    await expect(
+      service.update(
+        ACTOR,
+        {
+          changes: [
+            { key: 'mail.replyTo', expectedVersion: 0, value: 'a@x.cl' },
+          ],
+        },
+        META,
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'PLATFORM_ADMIN_INACTIVE' },
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a SUPPORT platform admin with PLATFORM_OWNER_REQUIRED', async () => {
+    const { service, prisma } = build({ adminRole: PlatformRole.SUPPORT });
+
+    await expect(
+      service.update(
+        ACTOR,
+        {
+          changes: [
+            { key: 'mail.replyTo', expectedVersion: 0, value: 'a@x.cl' },
+          ],
+        },
+        META,
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'PLATFORM_OWNER_REQUIRED' },
+    });
+    expect(prisma.platformAdmin.findFirst).toHaveBeenCalledWith({
+      where: { id: ACTOR.profileId, authUserId: ACTOR.authUserId },
+      select: { status: true, role: true },
+    });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 

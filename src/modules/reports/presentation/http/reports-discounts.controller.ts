@@ -21,6 +21,7 @@ import {
 } from '../../application/get-discounts-report.service';
 import { DiscountsReportQueryDto } from './dto/reports-discounts.dto';
 import { toCsvFile } from './to-csv-file';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('reports')
 @ApiBearerAuth()
@@ -31,6 +32,7 @@ export class ReportsDiscountsController {
   ) {}
 
   @Get('branches/:branchId/discounts')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({

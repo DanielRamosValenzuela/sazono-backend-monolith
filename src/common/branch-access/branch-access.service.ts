@@ -15,6 +15,8 @@ import { CACHE_STORE } from '../cache/cache-store';
 import type { CacheStore } from '../cache/cache-store';
 import { PrismaService } from '../prisma/prisma.service';
 import { isOwnerOfAllBranches } from './restaurant-owner';
+import { SupportSessionViewService } from './support-session-view.service';
+import { SUPPORT_SESSION_STAFF_ID } from '../../modules/auth/application/impersonation';
 import { LoginProfileType } from '../../modules/auth/dto/login.dto';
 import type { JwtPayload } from '../../modules/auth/interfaces/jwt-payload.interface';
 
@@ -61,7 +63,12 @@ export class BranchAccessService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CACHE_STORE) private readonly cache: CacheStore,
+    private readonly supportView: SupportSessionViewService,
   ) {}
+
+  invalidateSupportSession(sessionId: string): Promise<void> {
+    return this.supportView.invalidate(sessionId);
+  }
 
   invalidateStaff(staffUserId: string): Promise<void> {
     return this.cache.delete(staffAccessCacheKey(staffUserId));
@@ -194,6 +201,10 @@ export class BranchAccessService {
     allowedRoles: Role[],
     options?: { fresh?: boolean },
   ): Promise<BranchAccessContext> {
+    if (authUser.imp) {
+      return this.ensureSupportAccess(authUser, branchId, allowedRoles);
+    }
+
     if (
       authUser.profileType !== LoginProfileType.STAFF ||
       !authUser.restaurantId
@@ -263,6 +274,10 @@ export class BranchAccessService {
   }
 
   async getStaffContext(authUser: JwtPayload): Promise<StaffContext> {
+    if (authUser.imp) {
+      return this.getSupportStaffContext(authUser);
+    }
+
     if (
       authUser.profileType !== LoginProfileType.STAFF ||
       !authUser.restaurantId
@@ -321,6 +336,46 @@ export class BranchAccessService {
         activeBranches:
           access.restaurantActiveBranchCount ?? Number.POSITIVE_INFINITY,
       }),
+    };
+  }
+
+  private async ensureSupportAccess(
+    authUser: JwtPayload,
+    branchId: string,
+    allowedRoles: Role[],
+  ): Promise<BranchAccessContext> {
+    const view = await this.supportView.resolve(authUser);
+
+    if (
+      !allowedRoles.includes(Role.ADMIN) ||
+      !view.branches.some((branch) => branch.id === branchId)
+    ) {
+      throw new ForbiddenException(
+        'No tienes permisos suficientes sobre esta sucursal.',
+      );
+    }
+
+    return {
+      staffUserId: SUPPORT_SESSION_STAFF_ID,
+      restaurantId: view.restaurantId,
+      branchId,
+      roles: [Role.ADMIN],
+    };
+  }
+
+  private async getSupportStaffContext(
+    authUser: JwtPayload,
+  ): Promise<StaffContext> {
+    const view = await this.supportView.resolve(authUser);
+    const branchIds = view.branches.map((branch) => branch.id);
+
+    return {
+      staffUserId: SUPPORT_SESSION_STAFF_ID,
+      restaurantId: view.restaurantId,
+      memberBranchIds: new Set(branchIds),
+      adminBranchIds: new Set(branchIds),
+      roles: new Set([Role.ADMIN]),
+      isRestaurantOwner: true,
     };
   }
 }

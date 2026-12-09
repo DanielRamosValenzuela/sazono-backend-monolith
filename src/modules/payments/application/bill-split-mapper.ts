@@ -4,6 +4,7 @@ import type {
   BillSplitStatus,
   Prisma,
 } from '@prisma/client';
+import { IMPERSONATION_REDACTED } from '../../auth/application/impersonation';
 import type { BillSplitResponseDto } from '../presentation/http/dto/payments.dto';
 
 export type BillSplitWithParticipants = {
@@ -27,6 +28,16 @@ export const BILL_SPLIT_INCLUDE = {
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
   },
 } satisfies Prisma.BillSplitInclude;
+
+export const hideParticipantTokens = (
+  split: BillSplitResponseDto,
+): BillSplitResponseDto => ({
+  ...split,
+  participants: split.participants.map((participant) => ({
+    ...participant,
+    participantToken: IMPERSONATION_REDACTED,
+  })),
+});
 
 export const mapBillSplit = (
   split: BillSplitWithParticipants,

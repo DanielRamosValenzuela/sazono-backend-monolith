@@ -15,6 +15,7 @@ import { BranchAccessModule } from './common/branch-access/branch-access.module'
 import { CryptoModule } from './common/crypto/crypto.module';
 import { FirebaseModule } from './common/firebase/firebase.module';
 import { buildHttpLoggerOptions } from './common/observability/http-logger-options';
+import { PlatformAccessModule } from './common/platform-access/platform-access.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { SupabaseModule } from './common/supabase/supabase.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -33,12 +34,14 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { TaxDocumentsModule } from './modules/tax-documents/tax-documents.module';
 import { CardTerminalsModule } from './modules/card-terminals/card-terminals.module';
 import { PrintingModule } from './modules/printing/printing.module';
+import { PlatformAdminsModule } from './modules/platform-admins/platform-admins.module';
 import { PlatformBillingModule } from './modules/platform-billing/platform-billing.module';
 import { PlatformSettingsCoreModule } from './modules/platform-settings/platform-settings-core.module';
 import { PlatformSettingsModule } from './modules/platform-settings/platform-settings.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { RestaurantsModule } from './modules/restaurants/restaurants.module';
 import { StaffModule } from './modules/staff/staff.module';
+import { SupportSessionsModule } from './modules/support-sessions/support-sessions.module';
 
 @Module({
   imports: [
@@ -77,6 +80,7 @@ import { StaffModule } from './modules/staff/staff.module';
     PrismaModule,
     PlatformSettingsCoreModule,
     BranchAccessModule,
+    PlatformAccessModule,
     CryptoModule,
     SupabaseModule,
     FirebaseModule,
@@ -95,7 +99,9 @@ import { StaffModule } from './modules/staff/staff.module';
     PaymentsModule,
     CashModule,
     PlatformBillingModule,
+    PlatformAdminsModule,
     PlatformSettingsModule,
+    SupportSessionsModule,
     AnalyticsModule,
     ReportsModule,
     LeadsModule,

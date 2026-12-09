@@ -46,6 +46,7 @@ import {
   SalesByHierarchyQueryDto,
   SalesByOrderQueryDto,
 } from './dto/reports.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 function toCsvFile(download: CsvDownload): StreamableFile {
   return new StreamableFile(download.stream, {
@@ -68,6 +69,7 @@ export class ReportsController {
   ) {}
 
   @Get('branches/:branchId/sales-by-order')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -89,6 +91,7 @@ export class ReportsController {
   }
 
   @Get('branches/:branchId/sales-by-hierarchy')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -114,6 +117,7 @@ export class ReportsController {
   }
 
   @Get('branches/:branchId/payments')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
@@ -139,6 +143,7 @@ export class ReportsController {
   }
 
   @Get('branches/:branchId/refunds')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({

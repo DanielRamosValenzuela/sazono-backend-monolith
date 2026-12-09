@@ -13,6 +13,7 @@ import type { Request } from 'express';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { readRequestMeta } from '../../../../common/http/request-meta';
 import { CurrentAuthUser } from '../../../auth/decorators/current-auth-user.decorator';
+import { RequirePlatformOwner } from '../../../auth/decorators/require-platform-owner.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -56,6 +57,7 @@ export class PlatformSettingsController {
   }
 
   @Patch('settings')
+  @RequirePlatformOwner()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary:

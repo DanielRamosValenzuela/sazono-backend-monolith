@@ -25,6 +25,7 @@ import {
   UnregisterDeviceTokenDto,
   UpdateDeviceTokenSoundDto,
 } from './dto/device-token.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('notifications')
 @Controller(buildVersionedControllerPath('notifications/device-tokens'))
@@ -62,6 +63,7 @@ export class DeviceTokensController {
   }
 
   @Get('me')
+  @NoImpersonation()
   @ApiOperation({
     summary: 'Preferencia de sonido de avisos de este dispositivo.',
   })

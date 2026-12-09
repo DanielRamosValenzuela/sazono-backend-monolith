@@ -201,6 +201,7 @@ export class AuthService {
       profileType: profile.profileType,
       profileId: profile.profileId,
       ...(profile.restaurantId ? { restaurantId: profile.restaurantId } : {}),
+      ...(profile.platformRole ? { platformRole: profile.platformRole } : {}),
       pwdAt: Math.floor(Date.now() / 1000),
     };
 
@@ -234,6 +235,7 @@ export class AuthService {
       ...(decodedPayload.restaurantId
         ? { restaurantId: decodedPayload.restaurantId }
         : {}),
+      ...(profile.platformRole ? { platformRole: profile.platformRole } : {}),
     };
 
     const {
@@ -374,6 +376,7 @@ export class AuthService {
       profileType: user.profileType,
       profileId: user.profileId,
       ...(user.restaurantId ? { restaurantId: user.restaurantId } : {}),
+      ...(profile.platformRole ? { platformRole: profile.platformRole } : {}),
     };
     const { accessToken, refreshToken, expiresIn, expiresAt } =
       await this.issueSession(payload, meta);
@@ -1110,6 +1113,7 @@ export class AuthService {
       lastName: platformAdmin.lastName,
       restaurantId: null,
       branchRoles: [],
+      platformRole: platformAdmin.role,
     };
   }
 

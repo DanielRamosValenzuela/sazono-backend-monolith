@@ -21,6 +21,7 @@ import {
 } from '../../application/get-waste-report.service';
 import { WasteReportQueryDto } from './dto/reports-csv.dto';
 import { toCsvFile } from './to-csv-file';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('reports')
 @ApiBearerAuth()
@@ -29,6 +30,7 @@ export class ReportsWasteController {
   constructor(private readonly wasteReportService: GetWasteReportService) {}
 
   @Get('branches/:branchId/waste')
+  @NoImpersonation('csv')
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({

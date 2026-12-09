@@ -11,6 +11,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
+import { SupportSessionViewService } from '../../common/branch-access/support-session-view.service';
 import { buildVersionedControllerPath } from '../../common/http/api-version';
 import { ipOnlyThrottleTracker } from '../../common/http/ip-throttle-tracker';
 import { CurrentAuthUser } from './decorators/current-auth-user.decorator';
@@ -60,6 +61,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly passwordRecoveryService: PasswordRecoveryService,
+    private readonly supportView: SupportSessionViewService,
   ) {}
 
   @Post('login')
@@ -123,6 +125,10 @@ export class AuthController {
     summary: 'Retorna el perfil autenticado actual.',
   })
   me(@CurrentAuthUser() user: JwtPayload): Promise<AuthenticatedProfileDto> {
+    if (user.imp) {
+      return this.supportView.profile(user);
+    }
+
     return this.authService.getCurrentUser(user, { verifyFamily: true });
   }
 

@@ -16,6 +16,7 @@ import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface'
 import { GetCurrentBillService } from '../../application/get-current-bill.service';
 import { ListBranchOpenBillsService } from '../../application/list-branch-open-bills.service';
 import { BillResponseDto, BranchOpenBillResponseDto } from './dto/billing.dto';
+import { NoImpersonation } from '../../../auth/decorators/impersonation.decorators';
 
 @ApiTags('billing')
 @ApiBearerAuth()
@@ -27,6 +28,7 @@ export class BillingController {
   ) {}
 
   @Get('table-sessions/:tableSessionId/current-bill')
+  @NoImpersonation()
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.STAFF)
   @ApiOperation({
