@@ -160,6 +160,7 @@ describe('controller contracts', () => {
 
   describe('platform roles', () => {
     const OWNER_ONLY = [
+      'LeadsController.updateStatus',
       'PlatformAdminsController.create',
       'PlatformAdminsController.list',
       'PlatformAdminsController.update',
@@ -177,7 +178,6 @@ describe('controller contracts', () => {
     const SUPPORT_CAN_USE = [
       'LeadsController.list',
       'LeadsController.summary',
-      'LeadsController.updateStatus',
       'PlatformSettingsController.history',
       'PlatformSettingsController.list',
       'PlatformSettingsController.systemStatus',

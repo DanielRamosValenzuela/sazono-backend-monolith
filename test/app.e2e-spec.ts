@@ -375,7 +375,32 @@ describe('HTTP integration (sin base de datos real)', () => {
         .expect(200);
     });
 
-    it('SUPPORT puede hacer triage de leads (200)', async () => {
+    it('SUPPORT recibe 403 PLATFORM_OWNER_REQUIRED al cambiar el estado de un lead y no se escribe nada', async () => {
+      const response = await request(server)
+        .patch(`/api/v1/leads/${LEAD_ID}`)
+        .set('Authorization', supportToken())
+        .send({ status: 'CONTACTED' })
+        .expect(403);
+
+      expect(response.body).toMatchObject({ code: 'PLATFORM_OWNER_REQUIRED' });
+      expect(testApp.prisma.lead.update).not.toHaveBeenCalled();
+    });
+
+    it('SUPPORT lee los leads y su resumen (200)', async () => {
+      testApp.prisma.lead.findMany.mockResolvedValue([]);
+      testApp.prisma.lead.groupBy.mockResolvedValue([]);
+
+      await request(server)
+        .get('/api/v1/leads')
+        .set('Authorization', supportToken())
+        .expect(200);
+      await request(server)
+        .get('/api/v1/leads/summary')
+        .set('Authorization', supportToken())
+        .expect(200);
+    });
+
+    it('OWNER cambia el estado de un lead (200)', async () => {
       testApp.prisma.lead.update.mockResolvedValue({
         id: LEAD_ID,
         name: 'Ana',
@@ -390,7 +415,7 @@ describe('HTTP integration (sin base de datos real)', () => {
 
       await request(server)
         .patch(`/api/v1/leads/${LEAD_ID}`)
-        .set('Authorization', supportToken())
+        .set('Authorization', ownerToken())
         .send({ status: 'CONTACTED' })
         .expect(200);
     });

@@ -13,6 +13,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
 import { ipOnlyThrottleTracker } from '../../../../common/http/ip-throttle-tracker';
+import { RequirePlatformOwner } from '../../../auth/decorators/require-platform-owner.decorator';
 import { RequireProfileType } from '../../../auth/decorators/require-profile-type.decorator';
 import { LoginProfileType } from '../../../auth/dto/login.dto';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -74,10 +75,14 @@ export class LeadsController {
   }
 
   @Patch(':leadId')
+  @RequirePlatformOwner()
   @UseGuards(JwtAuthGuard, ProfileTypeGuard)
   @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Cambia el estado de seguimiento de un lead.' })
+  @ApiOperation({
+    summary:
+      'Cambia el estado de seguimiento de un lead. Solo el propietario de la plataforma; SUPPORT recibe 403 PLATFORM_OWNER_REQUIRED.',
+  })
   updateStatus(
     @Param('leadId', ParseUUIDPipe) leadId: string,
     @Body() dto: UpdateLeadStatusDto,

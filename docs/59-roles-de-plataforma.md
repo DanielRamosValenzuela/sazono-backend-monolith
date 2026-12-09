@@ -3,7 +3,7 @@
 Hasta la ronda 6 todo `platform_admin` activo podía hacerlo todo. Desde la ronda 7 cada administrador de plataforma tiene un rol:
 
 - **OWNER**: el dueño de Sazono. Puede todo lo que podía antes.
-- **SUPPORT**: mesa de ayuda de solo lectura. Ve restaurantes, leads, ajustes y estado del sistema, y puede hacer el triage de leads. No cambia restaurantes, no cambia ajustes y no ve ni toca dinero.
+- **SUPPORT**: mesa de ayuda de solo lectura. Ve restaurantes, leads, ajustes y estado del sistema. No cambia restaurantes, no cambia el estado de los leads, no cambia ajustes y no ve ni toca dinero.
 
 Estado: **código y migración listos, sin aplicar en QA** (la migración `20261209120000_platform_admin_role` pide el OK del dueño antes de aplicarse).
 
@@ -13,7 +13,7 @@ Estado: **código y migración listos, sin aplicar en QA** (la migración `20261
 2. **El default es OWNER.** Todas las filas existentes pasan a OWNER al migrar, así que nadie pierde acceso. SUPPORT se asigna a mano.
 3. **La base manda, no el token.** El access token puede vivir hasta 8 h, así que el claim `platformRole` es solo informativo (la interfaz lo usa para mostrar u ocultar botones). Cada ruta restringida a OWNER vuelve a leer `platform_admins` (estado `ACTIVE` y rol `OWNER`); un token con `platformRole: OWNER` de alguien ya degradado o desactivado recibe 403.
 4. **Los estados de cuenta son solo OWNER, también las lecturas.** Son información comercial y financiera (comisión, montos por sucursal, medios de pago). SUPPORT no los ve.
-5. **El triage de leads (`PATCH /leads/:leadId`) queda abierto a SUPPORT.** Solo cambia el estado de seguimiento, sin dinero.
+5. **El cambio de estado de un lead (`PATCH /leads/:leadId`) es solo OWNER.** SUPPORT ve los leads y su resumen, pero no los modifica (decisión del dueño, 2026-12-09; antes estaba abierto).
 6. **Los tokens anteriores a la función siguen sirviendo.** Un token sin `platformRole` lee igual que antes; en las rutas OWNER no importa el claim porque se mira la base. Al renovar (`/auth/refresh`) o iniciar sesión, el token nuevo ya trae el rol actual de la base.
 
 ## Modelo y migración
@@ -69,7 +69,7 @@ Aplicarla en QA exige el OK del dueño (`prisma migrate deploy`, previa copia o 
 | `PATCH /restaurants/:restaurantId` | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `POST /restaurants/bootstrap` | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `GET /leads`, `GET /leads/summary` | sí | sí |
-| `PATCH /leads/:leadId` (triage) | sí | sí |
+| `PATCH /leads/:leadId` (cambiar estado) | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `GET /platform/settings`, `GET /platform/settings/history` | sí | sí |
 | `PATCH /platform/settings` | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `GET /platform/system-status` | sí | sí |
@@ -101,7 +101,7 @@ Crear la cuenta de un SUPPORT ya no es manual: `POST /platform/admins` crea la i
 - `modules/auth/auth.service.sessions.spec.ts` (bloque `platform role`): login con OWNER y SUPPORT en ambos tokens y en el perfil, sin claim en staff, refresh con el rol de la base (también desde un token antiguo sin claim), cambio de contraseña y `getCurrentUser`.
 - `modules/platform-settings/application/platform-settings.service.spec.ts`: `assertActiveAdmin` con administrador desactivado y con SUPPORT.
 - `common/http/controller-contracts.spec.ts` (bloque `platform roles`): la lista exacta de rutas solo OWNER y el orden de las guardas.
-- `test/app.e2e-spec.ts` (bloque `roles de plataforma`): SUPPORT lee restaurantes, ajustes, estado y hace triage (200); SUPPORT recibe 403 `PLATFORM_OWNER_REQUIRED` al cambiar ajustes, en los cinco tipos de ruta de estados de cuenta, al editar y al crear restaurantes sin escribir nada; OWNER pasa las guardas; un token antiguo sin claim lee; la base manda en ambos sentidos (degradado y ascendido); desactivado o inexistente da 403; sin token da 401 antes de llegar a la guarda.
+- `test/app.e2e-spec.ts` (bloque `roles de plataforma`): SUPPORT lee restaurantes, ajustes, estado y leads (200); SUPPORT recibe 403 `PLATFORM_OWNER_REQUIRED` al cambiar el estado de un lead, al cambiar ajustes, en los cinco tipos de ruta de estados de cuenta, al editar y al crear restaurantes sin escribir nada; OWNER pasa las guardas; un token antiguo sin claim lee; la base manda en ambos sentidos (degradado y ascendido); desactivado o inexistente da 403; sin token da 401 antes de llegar a la guarda.
 
 ## Fuera de alcance
 
