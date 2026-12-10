@@ -1,7 +1,9 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
-import { PaymentAttemptStatus, Prisma } from '@prisma/client';
+import { PaymentAttemptStatus, Prisma, Role } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { PushNotificationService } from '../../notifications/application/push-notification.service';
+import { paymentNeedsReconciliation } from '../../notifications/domain/push-text';
 import type { ChargePaymentResult } from './charge-payment.service';
 import { FailPaymentService } from './fail-payment.service';
 import {
@@ -22,6 +24,9 @@ export type ApprovedGatewayCharge = Extract<
   ChargePaymentResult,
   { kind: 'SETTLED' }
 >;
+
+export type CompensationOutcome =
+  'REFUNDED' | 'MANUAL_RECONCILIATION' | 'UNCHANGED';
 
 export type CompensateApprovedChargeInput = {
   attemptId: string;
@@ -56,11 +61,14 @@ export class ApprovedChargeCompensationService {
     private readonly failPaymentService: FailPaymentService,
     @Inject(PAYMENT_GATEWAY_RESOLVER)
     private readonly paymentGatewayResolver: PaymentGatewayResolverPort,
+    private readonly pushNotificationService: PushNotificationService,
   ) {}
 
-  async execute(input: CompensateApprovedChargeInput): Promise<void> {
+  async execute(
+    input: CompensateApprovedChargeInput,
+  ): Promise<CompensationOutcome> {
     try {
-      await this.compensate(input);
+      return await this.compensate(input);
     } catch (compensationError) {
       this.logger.error(
         `No se pudo compensar el cobro aprobado del intento ${input.attemptId} (${input.charge.providerName} ${input.charge.providerReference ?? 'sin referencia'}). Requiere revision manual.`,
@@ -68,10 +76,14 @@ export class ApprovedChargeCompensationService {
           ? compensationError.stack
           : String(compensationError),
       );
+
+      return 'UNCHANGED';
     }
   }
 
-  private async compensate(input: CompensateApprovedChargeInput) {
+  private async compensate(
+    input: CompensateApprovedChargeInput,
+  ): Promise<CompensationOutcome> {
     const { attemptId, charge, error } = input;
 
     await this.prisma.paymentAttempt.updateMany({
@@ -87,16 +99,24 @@ export class ApprovedChargeCompensationService {
         `El cobro aprobado del intento ${attemptId} no se registro por un error transitorio (${describeError(error)}). Queda PENDING con su referencia para que el webhook o la conciliacion lo registren.`,
       );
 
-      return;
+      return 'UNCHANGED';
     }
 
     const current = await this.prisma.paymentAttempt.findUnique({
       where: { id: attemptId },
-      select: { status: true, payment: { select: { id: true } } },
+      select: {
+        status: true,
+        failureReason: true,
+        payment: { select: { id: true } },
+      },
     });
 
     if (!current || current.payment) {
-      return;
+      return 'UNCHANGED';
+    }
+
+    if (current.failureReason === MANUAL_RECONCILIATION_FAILURE_REASON) {
+      return 'MANUAL_RECONCILIATION';
     }
 
     if (current.status !== PaymentAttemptStatus.PENDING) {
@@ -104,7 +124,7 @@ export class ApprovedChargeCompensationService {
         `El intento ${attemptId} esta ${current.status} sin pago registrado pero la pasarela aprobo el cobro ${charge.providerReference ?? 'sin referencia'}. Requiere revision manual.`,
       );
 
-      return;
+      return 'UNCHANGED';
     }
 
     const outcome = await this.requestRefund(input);
@@ -112,10 +132,12 @@ export class ApprovedChargeCompensationService {
     if (outcome?.kind === 'REFUNDED') {
       await this.markRefunded(input, outcome);
 
-      return;
+      return 'REFUNDED';
     }
 
     await this.flagForManualReconciliation(input, outcome);
+
+    return 'MANUAL_RECONCILIATION';
   }
 
   private async requestRefund(
@@ -181,12 +203,13 @@ export class ApprovedChargeCompensationService {
   ): Promise<void> {
     const { attemptId } = input;
 
-    await this.prisma.$transaction(async (tx) => {
+    const branchId = await this.prisma.$transaction(async (tx) => {
       await tx.paymentAttempt.updateMany({
         where: { id: attemptId, status: PaymentAttemptStatus.PENDING },
         data: { failureReason: MANUAL_RECONCILIATION_FAILURE_REASON },
       });
-      await this.audit(tx, input, 'PAYMENT_CHARGE_ORPHANED', {
+
+      return this.audit(tx, input, 'PAYMENT_CHARGE_ORPHANED', {
         refundOutcome: outcome?.kind ?? 'NOT_ATTEMPTED',
         refundFailureReason:
           outcome?.kind === 'REJECTED' ? outcome.failureReason : null,
@@ -196,6 +219,36 @@ export class ApprovedChargeCompensationService {
     this.logger.error(
       `El cobro aprobado del intento ${attemptId} (${input.charge.providerName} ${input.charge.providerReference ?? 'sin referencia'}) no se pudo registrar ni devolver automaticamente (${outcome?.kind ?? 'sin intento de devolucion'}). Requiere conciliacion manual.`,
     );
+
+    await this.alertStaff(input, branchId);
+  }
+
+  private async alertStaff(
+    input: CompensateApprovedChargeInput,
+    branchId: string | null,
+  ): Promise<void> {
+    if (!branchId) {
+      return;
+    }
+
+    try {
+      await this.pushNotificationService.notifyBranchRoles(
+        branchId,
+        [Role.ADMIN, Role.SUPERVISOR],
+        (locale) => ({
+          ...paymentNeedsReconciliation(locale),
+          data: {
+            type: 'PAYMENT_CHARGE_ORPHANED',
+            attemptId: input.attemptId,
+            billId: input.billId,
+          },
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        `No se pudo avisar al personal del cobro por conciliar del intento ${input.attemptId}: ${describeError(error)}`,
+      );
+    }
   }
 
   private async audit(
@@ -203,7 +256,7 @@ export class ApprovedChargeCompensationService {
     input: CompensateApprovedChargeInput,
     action: string,
     extra: Record<string, string | null>,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const bill = await tx.bill.findUnique({
       where: { id: input.billId },
       select: { branchId: true },
@@ -227,5 +280,7 @@ export class ApprovedChargeCompensationService {
         ...extra,
       },
     });
+
+    return bill?.branchId ?? null;
   }
 }

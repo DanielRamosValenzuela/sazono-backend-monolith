@@ -73,7 +73,7 @@ export class TaxDocumentsController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Guarda la API key cifrada y el ambiente, la verifica con el proveedor y devuelve el estado enmascarado. Requiere ADMIN.',
+      'Guarda la API key cifrada y el ambiente, la verifica con el proveedor y devuelve el estado enmascarado. Requiere ser ADMIN de todas las sucursales del restaurante (si no, 403 RESTAURANT_OWNER_REQUIRED).',
   })
   putProvider(
     @CurrentAuthUser() authUser: JwtPayload,
@@ -88,7 +88,7 @@ export class TaxDocumentsController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Desactiva el proveedor tributario del restaurante. Requiere ADMIN.',
+      'Desactiva el proveedor tributario del restaurante. Requiere ser ADMIN de todas las sucursales del restaurante (si no, 403 RESTAURANT_OWNER_REQUIRED).',
   })
   disconnectProvider(
     @CurrentAuthUser() authUser: JwtPayload,

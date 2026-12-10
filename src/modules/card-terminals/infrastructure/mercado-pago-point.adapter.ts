@@ -170,6 +170,12 @@ export class MercadoPagoPointAdapter implements CardTerminalPort {
 
   private async tokenFor(request: TerminalChargeRequest): Promise<string> {
     if (request.terminal.config.testMode === true) {
+      if (!this.terminalsConfig.testModeAllowed) {
+        throw new TerminalNotDeliveredError(
+          'El modo de prueba de los terminales no está permitido en producción.',
+        );
+      }
+
       const testToken = this.config.get<string>(
         'MERCADOPAGO_POINT_TEST_ACCESS_TOKEN',
       );

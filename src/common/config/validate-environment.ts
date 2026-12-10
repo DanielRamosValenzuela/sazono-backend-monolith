@@ -637,6 +637,35 @@ const TRANSBANK_REQUIRED_VARIABLE_NAMES: Array<keyof EnvironmentVariables> = [
 ];
 
 const PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES = 32;
+const MIN_DISTINCT_ENCRYPTION_KEY_BYTES = 16;
+const ENCRYPTION_KEY_GENERATION_COMMAND = 'openssl rand -base64 32';
+
+function encryptionKeyLengthProblem(rawKey: string): string | null {
+  const length = Buffer.from(rawKey, 'base64').length;
+
+  if (length === PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES) {
+    return null;
+  }
+
+  return `PAYMENTS_ENCRYPTION_KEY debe decodificar a ${PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES} bytes en base64 (se obtuvieron ${length}). Genera una con: ${ENCRYPTION_KEY_GENERATION_COMMAND}`;
+}
+
+function encryptionKeyProductionProblem(rawKey: string): string | null {
+  const lengthProblem = encryptionKeyLengthProblem(rawKey);
+
+  if (lengthProblem) {
+    return lengthProblem;
+  }
+
+  if (
+    new Set(Buffer.from(rawKey, 'base64')).size <
+    MIN_DISTINCT_ENCRYPTION_KEY_BYTES
+  ) {
+    return `PAYMENTS_ENCRYPTION_KEY parece un valor de ejemplo (casi todos sus bytes se repiten). Genera una con: ${ENCRYPTION_KEY_GENERATION_COMMAND}`;
+  }
+
+  return null;
+}
 
 function validateMercadoPagoCrossFields(
   validatedConfig: EnvironmentVariables,
@@ -655,15 +684,12 @@ function validateMercadoPagoCrossFields(
     );
   }
 
-  const encryptionKeyBytes = Buffer.from(
+  const encryptionKeyProblem = encryptionKeyLengthProblem(
     validatedConfig.PAYMENTS_ENCRYPTION_KEY as string,
-    'base64',
   );
 
-  if (encryptionKeyBytes.length !== PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES) {
-    throw new Error(
-      `PAYMENTS_ENCRYPTION_KEY debe decodificar a ${PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES} bytes en base64 (se obtuvieron ${encryptionKeyBytes.length}). Genera una con: openssl rand -base64 32`,
-    );
+  if (encryptionKeyProblem) {
+    throw new Error(encryptionKeyProblem);
   }
 }
 
@@ -681,18 +707,6 @@ function validateTransbankCrossFields(
   if (missingVariableNames.length > 0) {
     throw new Error(
       `TRANSBANK_ENABLED=true requiere las siguientes variables: ${missingVariableNames.join(', ')}`,
-    );
-  }
-}
-
-function validatePairingSecret(validatedConfig: EnvironmentVariables): void {
-  if (
-    validatedConfig.NODE_ENV === 'production' &&
-    !validatedConfig.PRINTING_PAIRING_SECRET &&
-    !validatedConfig.PAYMENTS_ENCRYPTION_KEY
-  ) {
-    throw new Error(
-      'En produccion se requiere PRINTING_PAIRING_SECRET (minimo 32 caracteres) o PAYMENTS_ENCRYPTION_KEY para firmar los codigos de emparejamiento de impresion.',
     );
   }
 }
@@ -801,6 +815,56 @@ function validateProductionSafety(validatedConfig: EnvironmentVariables): void {
     }
   }
 
+  const encryptionKey = validatedConfig.PAYMENTS_ENCRYPTION_KEY;
+
+  if (!encryptionKey) {
+    problems.push(
+      `PAYMENTS_ENCRYPTION_KEY es obligatoria (clave de ${PAYMENTS_ENCRYPTION_KEY_LENGTH_BYTES} bytes en base64, se genera con: ${ENCRYPTION_KEY_GENERATION_COMMAND})`,
+    );
+  } else {
+    const encryptionKeyProblem = encryptionKeyProductionProblem(encryptionKey);
+
+    if (encryptionKeyProblem) {
+      problems.push(encryptionKeyProblem);
+    }
+  }
+
+  if (!validatedConfig.PRINTING_PAIRING_SECRET) {
+    problems.push(
+      `PRINTING_PAIRING_SECRET es obligatoria (mínimo ${MIN_JWT_SECRET_LENGTH} caracteres, propia y distinta de PAYMENTS_ENCRYPTION_KEY)`,
+    );
+  } else if (validatedConfig.PRINTING_PAIRING_SECRET === encryptionKey) {
+    problems.push(
+      'PRINTING_PAIRING_SECRET debe ser distinta de PAYMENTS_ENCRYPTION_KEY',
+    );
+  }
+
+  if (!validatedConfig.PROXY_SHARED_SECRET) {
+    problems.push(
+      `PROXY_SHARED_SECRET es obligatoria (mínimo ${MIN_JWT_SECRET_LENGTH} caracteres, igual a BACKEND_PROXY_SECRET de la UI)`,
+    );
+  }
+
+  if (!validatedConfig.PAYMENTS_QR_GATEWAY_REQUIRED) {
+    problems.push(
+      'PAYMENTS_QR_GATEWAY_REQUIRED no puede ser false (un restaurante sin pasarela registraría pagos QR sin cobrarlos)',
+    );
+  }
+
+  if (validatedConfig.CARD_TERMINALS_ALLOW_SIMULATED) {
+    problems.push('CARD_TERMINALS_ALLOW_SIMULATED no puede ser true');
+  }
+
+  if (validatedConfig.SWAGGER_ENABLED) {
+    problems.push('SWAGGER_ENABLED no puede ser true');
+  }
+
+  if (validatedConfig.MERCADOPAGO_POINT_TEST_ACCESS_TOKEN) {
+    problems.push(
+      'MERCADOPAGO_POINT_TEST_ACCESS_TOKEN no debe estar definida (es solo para pruebas)',
+    );
+  }
+
   if (problems.length > 0) {
     throw new Error(
       `Configuración insegura para producción: ${problems.join('; ')}.`,
@@ -859,7 +923,6 @@ export function validateEnvironment(rawConfig: Record<string, unknown>) {
 
   validateMercadoPagoCrossFields(validatedConfig);
   validateTransbankCrossFields(validatedConfig);
-  validatePairingSecret(validatedConfig);
   validateMailCrossFields(validatedConfig);
   validateProductionSafety(validatedConfig);
 

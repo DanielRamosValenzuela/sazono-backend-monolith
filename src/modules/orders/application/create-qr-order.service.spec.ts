@@ -14,7 +14,10 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import type { CreateQrOrderDto } from '../presentation/http/dto/orders.dto';
-import { CreateQrOrderService } from './create-qr-order.service';
+import {
+  CreateQrOrderService,
+  MAX_UNPAID_QR_ORDERS_PER_SESSION,
+} from './create-qr-order.service';
 import type { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 
 jest.mock('../../billing/application/allocate-bill-number', () => ({
@@ -48,6 +51,7 @@ describe('CreateQrOrderService', () => {
   const billCreateMock = jest.fn<Promise<unknown>, [unknown]>();
   const tableUpdateMock = jest.fn<Promise<unknown>, [unknown]>();
   const orderCreateMock = jest.fn<Promise<unknown>, [unknown]>();
+  const orderCountMock = jest.fn<Promise<unknown>, [unknown]>();
   const orderItemCreateManyMock = jest.fn<Promise<unknown>, [unknown]>();
   const queryRawMock = jest.fn<Promise<unknown>, [unknown]>();
 
@@ -59,7 +63,7 @@ describe('CreateQrOrderService', () => {
     },
     bill: { create: billCreateMock },
     table: { update: tableUpdateMock },
-    order: { create: orderCreateMock },
+    order: { create: orderCreateMock, count: orderCountMock },
     orderItem: { createMany: orderItemCreateManyMock },
     $queryRaw: queryRawMock,
   };
@@ -114,6 +118,7 @@ describe('CreateQrOrderService', () => {
     billCreateMock.mockResolvedValue({ id: 'bill-1' });
     tableUpdateMock.mockResolvedValue({});
     orderCreateMock.mockResolvedValue({ id: 'order-1' });
+    orderCountMock.mockResolvedValue(0);
     orderItemCreateManyMock.mockResolvedValue({ count: 1 });
     queryRawMock.mockResolvedValue([]);
     transactionMock.mockImplementation(
@@ -173,6 +178,80 @@ describe('CreateQrOrderService', () => {
     expect(billCreateMock).not.toHaveBeenCalled();
     expect(orderCreateMock.mock.calls[0][0]).toMatchObject({
       data: { tableSessionId: 'session-9', billId: 'bill-9' },
+    });
+  });
+
+  describe('cap of unpaid orders per table session', () => {
+    const existingSession = { id: 'session-9', bill: { id: 'bill-9' } };
+
+    beforeEach(() => {
+      sessionFindFirstMock.mockResolvedValue(existingSession);
+      sessionCountMock.mockResolvedValue(1);
+    });
+
+    it('counts only the unpaid QR orders of that session', async () => {
+      await placeOrder(service);
+
+      expect(orderCountMock).toHaveBeenCalledWith({
+        where: {
+          tableSessionId: 'session-9',
+          source: 'QR',
+          status: {
+            in: [OrderStatus.AWAITING_PAYMENT, OrderStatus.PAYMENT_FAILED],
+          },
+        },
+      });
+    });
+
+    it('still lets a diner order while the table is below the cap', async () => {
+      orderCountMock.mockResolvedValue(MAX_UNPAID_QR_ORDERS_PER_SESSION - 1);
+
+      const result = await placeOrder(service);
+
+      expect(result.orderId).toBe('order-1');
+      expect(orderCreateMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses the next order with a stable code and a Spanish message once the cap is reached', async () => {
+      orderCountMock.mockResolvedValue(MAX_UNPAID_QR_ORDERS_PER_SESSION);
+
+      await expect(placeOrder(service)).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: 'QR_PENDING_ORDERS_LIMIT',
+          message: expect.stringContaining('sin pagar') as unknown,
+          maxPendingOrders: MAX_UNPAID_QR_ORDERS_PER_SESSION,
+        },
+      });
+      expect(orderCreateMock).not.toHaveBeenCalled();
+      expect(orderItemCreateManyMock).not.toHaveBeenCalled();
+    });
+
+    it('counts after locking the bill so two simultaneous orders cannot both take the last slot', async () => {
+      orderCountMock.mockResolvedValue(MAX_UNPAID_QR_ORDERS_PER_SESSION - 1);
+
+      await placeOrder(service);
+
+      expect(queryRawMock.mock.invocationCallOrder[0]).toBeLessThan(
+        orderCountMock.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('does not retry nor swallow the cap error', async () => {
+      orderCountMock.mockResolvedValue(MAX_UNPAID_QR_ORDERS_PER_SESSION);
+
+      await expect(placeOrder(service)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(transactionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not count anything when the table has no session yet', async () => {
+      sessionFindFirstMock.mockResolvedValue(null);
+
+      await placeOrder(service);
+
+      expect(orderCountMock).not.toHaveBeenCalled();
     });
   });
 

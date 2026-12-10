@@ -209,6 +209,12 @@ function envString(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
 }
 
+function envHttpsUrl(raw: unknown): string | null {
+  const parsed = parseHttpsUrl(raw);
+
+  return parsed.ok ? (parsed.value as string) : null;
+}
+
 function envEmailList(raw: unknown): string[] | null {
   const text = envString(raw);
 
@@ -341,11 +347,11 @@ export const SETTING_DEFINITIONS: Record<SettingKey, SettingDefinition> = {
       'Dirección https adonde la pantalla de actualización envía al personal (tienda de apps o archivo APK).',
     descriptionEn:
       'https address the update screen sends the staff to (app store or APK file).',
-    sensitivity: 'normal',
+    sensitivity: 'high',
     public: true,
     constraints: { maxLength: DOWNLOAD_URL_MAX_LENGTH, httpsOnly: true },
     parse: parseHttpsUrl,
-    fromEnv: envString,
+    fromEnv: envHttpsUrl,
   },
   'realtime.branchPulseEnabled': {
     key: 'realtime.branchPulseEnabled',

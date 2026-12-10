@@ -19,9 +19,14 @@ import { routeOrderToStations } from '../../orders/application/route-order-to-st
 import { enqueueStationTicketPrintsAfterCommit } from '../../printing/application/enqueue-station-ticket-print';
 import { applyPaymentToBill } from './apply-payment-to-bill';
 import type { BillAfterPayment } from './apply-payment-to-bill';
+import {
+  ApprovedChargeCompensationService,
+  MANUAL_RECONCILIATION_FAILURE_REASON,
+} from './approved-charge-compensation.service';
 import { assertNever } from '../domain/assert-never';
 import {
   ABORTED_FAILURE_REASON,
+  AUTO_REFUNDED_FAILURE_REASON,
   failureCodeFor,
   GENERIC_REJECTED_FAILURE_REASON,
   MISSING_ADAPTER_FAILURE_REASON,
@@ -53,6 +58,7 @@ import type {
   GatewayPaymentSnapshot,
 } from './ports/payment-gateway.port';
 import { reconcileBillSplit } from './reconcile-bill-split';
+import { PARTICIPANT_NOT_PAYABLE_BODY } from './reserve-payment-attempt';
 import { updateBillSplitStatus } from './update-bill-split-status';
 import type { PaymentResultResponseDto } from '../presentation/http/dto/payments.dto';
 
@@ -125,6 +131,7 @@ export class ConfirmRedirectPaymentService {
     private readonly finalizePaymentService: FinalizePaymentService,
     private readonly failPaymentService: FailPaymentService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly approvedChargeCompensation: ApprovedChargeCompensationService,
   ) {}
 
   async execute(
@@ -160,6 +167,13 @@ export class ConfirmRedirectPaymentService {
     attempt: PaymentAttempt,
     options: { rejectWhenMissingAtProvider?: boolean } = {},
   ): Promise<ReconcileAttemptOutcome> {
+    if (this.isFlaggedForManualReconciliation(attempt)) {
+      return {
+        kind: 'REJECTED',
+        failureReason: UNRECONCILED_APPROVAL_FAILURE_REASON,
+      };
+    }
+
     const gateway = this.paymentGatewayRegistry.get(
       attempt.provider as PaymentGatewayProvider,
     );
@@ -417,9 +431,24 @@ export class ConfirmRedirectPaymentService {
     });
   }
 
+  private isFlaggedForManualReconciliation(attempt: PaymentAttempt): boolean {
+    return (
+      attempt.status === PaymentAttemptStatus.PENDING &&
+      attempt.failureReason === MANUAL_RECONCILIATION_FAILURE_REASON
+    );
+  }
+
   private async reuseResolvedAttempt(
     attempt: AttemptWithBill,
   ): Promise<ConfirmRedirectPaymentResult | null> {
+    if (this.isFlaggedForManualReconciliation(attempt)) {
+      return {
+        status: 'REJECTED',
+        payment: null,
+        failureReason: UNRECONCILED_APPROVAL_FAILURE_REASON,
+      };
+    }
+
     if (attempt.status === PaymentAttemptStatus.PENDING) {
       return null;
     }
@@ -648,9 +677,17 @@ export class ConfirmRedirectPaymentService {
       };
     }
 
-    const { payment, routedOrder, ticketIds } = await this.prisma.$transaction(
-      (tx) => this.finalizeApproved(tx, attempt, context, outcome),
-    );
+    let approved: ApprovedPayment;
+
+    try {
+      approved = await this.prisma.$transaction((tx) =>
+        this.finalizeApproved(tx, attempt, context, outcome),
+      );
+    } catch (error) {
+      return this.resolveUnbookableApproval(attempt, context, outcome, error);
+    }
+
+    const { payment, routedOrder, ticketIds } = approved;
 
     if (ticketIds) {
       await enqueueStationTicketPrintsAfterCommit(this.prisma, ticketIds);
@@ -668,6 +705,50 @@ export class ConfirmRedirectPaymentService {
     }
 
     return { status: 'APPROVED', payment };
+  }
+
+  private async resolveUnbookableApproval(
+    attempt: PaymentAttempt,
+    context: AttemptContext,
+    outcome: Extract<GatewayChargeOutcome, { kind: 'SETTLED' }>,
+    error: unknown,
+  ): Promise<ConfirmRedirectPaymentResult> {
+    const compensation = await this.approvedChargeCompensation.execute({
+      attemptId: attempt.id,
+      billId: attempt.billId as string,
+      restaurantId: context.restaurantId,
+      amount: attempt.amount as Prisma.Decimal,
+      currency: context.currency,
+      charge: {
+        kind: 'SETTLED',
+        approved: true,
+        providerName: attempt.provider,
+        providerReference:
+          outcome.providerReference ?? attempt.providerReference ?? undefined,
+        paymentMethod: outcome.paymentMethod,
+        gatewayMeta: outcome.gatewayMeta,
+      },
+      error,
+    });
+
+    switch (compensation) {
+      case 'REFUNDED':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: AUTO_REFUNDED_FAILURE_REASON,
+        };
+      case 'MANUAL_RECONCILIATION':
+        return {
+          status: 'REJECTED',
+          payment: null,
+          failureReason: UNRECONCILED_APPROVAL_FAILURE_REASON,
+        };
+      case 'UNCHANGED':
+        throw error;
+      default:
+        return assertNever(compensation);
+    }
   }
 
   private async finalizeApproved(
@@ -740,6 +821,24 @@ export class ConfirmRedirectPaymentService {
       where: { id: orderId },
       include: { orderItems: true },
     });
+
+    if (order && !PAYABLE_ORDER_STATUSES.includes(order.status)) {
+      const paidByAnotherAttempt = await tx.paymentAttempt.findFirst({
+        where: {
+          orderId,
+          status: PaymentAttemptStatus.SUCCEEDED,
+          id: { not: attempt.id },
+        },
+        select: { id: true },
+      });
+
+      if (paidByAnotherAttempt) {
+        throw new ConflictException({
+          message: 'La orden ya fue pagada con otro intento de pago.',
+          code: 'ORDER_ALREADY_PAID',
+        });
+      }
+    }
 
     const payment = await this.finalizePaymentService.execute(tx, {
       attemptId: attempt.id,
@@ -827,6 +926,13 @@ export class ConfirmRedirectPaymentService {
     const participant = await tx.billSplitParticipant.findUnique({
       where: { id: participantId },
     });
+
+    if (
+      participant &&
+      participant.paidAmount.gte(participant.allocatedAmount)
+    ) {
+      throw new ConflictException(PARTICIPANT_NOT_PAYABLE_BODY);
+    }
 
     const payment = await this.finalizePaymentService.execute(tx, {
       attemptId: attempt.id,

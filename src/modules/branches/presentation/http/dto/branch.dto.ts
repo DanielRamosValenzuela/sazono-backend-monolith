@@ -107,7 +107,7 @@ class UpdateBranchSettingsDto {
     nullable: true,
     example: 20000,
     description:
-      'Tope diario en pesos por cajero para reembolsos en efectivo sin aprobacion de un administrador. Null desactiva el tope.',
+      'Tope diario en pesos por cajero para reembolsos en efectivo sin aprobacion de un administrador. Null (vacio) equivale a 0: todo reembolso de un cajero exige el PIN de un administrador. El ADMIN nunca tiene tope.',
   })
   @IsOptional()
   @Type(() => Number)

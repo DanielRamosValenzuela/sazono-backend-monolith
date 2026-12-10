@@ -10,9 +10,11 @@ import {
 } from '@nestjs/common/constants';
 import {
   THROTTLER_LIMIT,
+  THROTTLER_TRACKER,
   THROTTLER_TTL,
 } from '@nestjs/throttler/dist/throttler.constants';
 import type { Request } from 'express';
+import { qrTokenThrottleTracker } from '../../../../common/http/qr-token-throttle-tracker';
 import { validationExceptionFactory } from '../../../../common/http/validation-exception.factory';
 import type { CancelBillSplitService } from '../../application/cancel-bill-split.service';
 import type { CreateDinerBillSplitService } from '../../application/create-diner-bill-split.service';
@@ -333,4 +335,45 @@ describe('QrPaymentsController diner payment routes', () => {
       expect(payParticipant).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('QrPaymentsController pay routes throttling', () => {
+  const payRoutes = [
+    'payQrOrder',
+    'startQrOrderRedirectPayment',
+    'payQrBill',
+    'startQrBillRedirectPayment',
+    'payBillSplitParticipant',
+    'startSplitParticipantRedirectPayment',
+  ] as const;
+
+  it.each(payRoutes)('limits %s to 10 requests per minute', (name) => {
+    expect(
+      Reflect.getMetadata(THROTTLER_LIMIT + 'default', handler(name)),
+    ).toBe(10);
+    expect(Reflect.getMetadata(THROTTLER_TTL + 'default', handler(name))).toBe(
+      60_000,
+    );
+  });
+
+  it.each(payRoutes)(
+    'counts %s per client and per QR or participant token, not per client only',
+    (name) => {
+      const tracker = Reflect.getMetadata(
+        THROTTLER_TRACKER + 'default',
+        handler(name),
+      ) as (req: unknown) => string;
+
+      expect(tracker).toBe(qrTokenThrottleTracker);
+      expect(
+        tracker({ ip: '203.0.113.7', params: { qrToken: 'table-a' } }),
+      ).not.toBe(
+        tracker({ ip: '203.0.113.7', params: { qrToken: 'table-b' } }),
+      );
+    },
+  );
+
+  it.each(payRoutes)('keeps %s public without any guard', (name) => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler(name))).toBeUndefined();
+  });
 });

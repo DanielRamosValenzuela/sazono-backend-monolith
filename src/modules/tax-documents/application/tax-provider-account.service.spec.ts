@@ -38,6 +38,8 @@ function build(
     verify?: VerifyOutcome;
     restaurant?: Record<string, unknown>;
     forbidden?: boolean;
+    owner?: boolean;
+    adminBranchIds?: string[];
     encryptThrows?: boolean;
     stored?: Record<string, unknown> | null;
     pendingOld?: number;
@@ -91,6 +93,14 @@ function build(
       options.forbidden
         ? Promise.reject(new ForbiddenException('no'))
         : Promise.resolve({ staffUserId: 'staff-1', restaurantId: 'rest-1' }),
+    ),
+    getStaffContext: jest.fn(() =>
+      Promise.resolve({
+        staffUserId: 'staff-1',
+        restaurantId: 'rest-1',
+        adminBranchIds: new Set(options.adminBranchIds ?? ['br-1']),
+        isRestaurantOwner: options.owner ?? true,
+      }),
     ),
   };
   const cipher = {
@@ -377,6 +387,65 @@ describe('TaxProviderAccountService.put', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(ctx.provider.verifyCredentials).not.toHaveBeenCalled();
   });
+
+  it('rejects an ADMIN of only some branches with RESTAURANT_OWNER_REQUIRED before touching anything', async () => {
+    const ctx = build({ owner: false });
+
+    await expect(
+      ctx.service.put(
+        authUser,
+        'br-1',
+        { apiKey: API_KEY, environment: TaxProviderEnvironment.SANDBOX },
+        meta,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({
+        code: 'RESTAURANT_OWNER_REQUIRED',
+        message: expect.stringContaining(
+          'conectar el proveedor de documentos tributarios',
+        ) as string,
+      }),
+    });
+    expect(ctx.branchAccess.ensureAccess).toHaveBeenCalledWith(
+      authUser,
+      'br-1',
+      [Role.ADMIN],
+    );
+    expect(ctx.prisma.restaurant.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(ctx.provider.verifyCredentials).not.toHaveBeenCalled();
+    expect(ctx.cipher.encrypt).not.toHaveBeenCalled();
+    expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+    expect(ctx.audit.record).not.toHaveBeenCalled();
+  });
+
+  it('rejects a user without any ADMIN role', async () => {
+    const ctx = build({ owner: false, adminBranchIds: [] });
+
+    await expect(
+      ctx.service.put(
+        authUser,
+        'br-1',
+        { apiKey: API_KEY, environment: TaxProviderEnvironment.SANDBOX },
+        meta,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ctx.provider.verifyCredentials).not.toHaveBeenCalled();
+  });
+
+  it('lets the restaurant owner connect', async () => {
+    const ctx = build({ owner: true });
+
+    await expect(
+      ctx.service.put(
+        authUser,
+        'br-1',
+        { apiKey: API_KEY, environment: TaxProviderEnvironment.SANDBOX },
+        meta,
+      ),
+    ).resolves.toMatchObject({ configured: true });
+    expect(ctx.branchAccess.getStaffContext).toHaveBeenCalledWith(authUser);
+  });
 });
 
 describe('TaxProviderAccountService.getState and disconnect', () => {
@@ -417,6 +486,43 @@ describe('TaxProviderAccountService.getState and disconnect', () => {
       ctx.tx,
       expect.objectContaining({ action: 'TAX_PROVIDER_DISCONNECTED' }),
     );
+  });
+
+  it('keeps the status read open to any ADMIN of the branch, owner or not', async () => {
+    const ctx = build({ owner: false });
+
+    await expect(ctx.service.getState(authUser, 'br-1')).resolves.toMatchObject(
+      { configured: true },
+    );
+    expect(ctx.branchAccess.getStaffContext).not.toHaveBeenCalled();
+  });
+
+  it('refuses to disconnect for an ADMIN of only some branches and writes nothing', async () => {
+    const ctx = build({ owner: false });
+
+    await expect(
+      ctx.service.disconnect(authUser, 'br-1', meta),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({
+        code: 'RESTAURANT_OWNER_REQUIRED',
+        message: expect.stringContaining(
+          'desconectar el proveedor de documentos tributarios',
+        ) as string,
+      }),
+    });
+    expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+    expect(ctx.audit.record).not.toHaveBeenCalled();
+  });
+
+  it('refuses to disconnect for a non admin before checking ownership', async () => {
+    const ctx = build({ forbidden: true });
+
+    await expect(
+      ctx.service.disconnect(authUser, 'br-1', meta),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ctx.branchAccess.getStaffContext).not.toHaveBeenCalled();
+    expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('does not audit a disconnect that changed nothing', async () => {

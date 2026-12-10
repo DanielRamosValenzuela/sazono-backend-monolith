@@ -79,8 +79,9 @@ export class SystemStatusService {
           id: 'printing.pairingSecret',
           group: 'printing',
           level: level(
-            this.has('PRINTING_PAIRING_SECRET') ||
-              this.has('PAYMENTS_ENCRYPTION_KEY'),
+            this.has('PRINTING_PAIRING_SECRET') &&
+              this.config.get<string>('PRINTING_PAIRING_SECRET') !==
+                this.config.get<string>('PAYMENTS_ENCRYPTION_KEY'),
             'warning',
           ),
         },
@@ -241,6 +242,29 @@ export class SystemStatusService {
           this.config.get<boolean>('SWAGGER_ENABLED') === true
             ? 'warning'
             : 'ok',
+      },
+      {
+        id: 'security.qrGateway',
+        group: 'security',
+        level:
+          this.config.get<boolean>('PAYMENTS_QR_GATEWAY_REQUIRED') === false
+            ? 'warning'
+            : 'ok',
+      },
+      {
+        id: 'security.simulatedTerminals',
+        group: 'security',
+        level:
+          this.config.get<boolean>('CARD_TERMINALS_ALLOW_SIMULATED') === true
+            ? 'warning'
+            : 'ok',
+      },
+      {
+        id: 'security.pointTestToken',
+        group: 'security',
+        level: this.has('MERCADOPAGO_POINT_TEST_ACCESS_TOKEN')
+          ? 'warning'
+          : 'ok',
       },
     ];
   }

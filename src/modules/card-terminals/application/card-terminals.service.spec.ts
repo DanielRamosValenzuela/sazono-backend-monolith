@@ -31,6 +31,7 @@ describe('CardTerminalsService live terminal verification', () => {
     { record: recordMock } as unknown as AuditService,
     {
       assertAdapterAllowed: jest.fn(),
+      assertTestModeAllowed: jest.fn(),
     } as unknown as CardTerminalsConfigService,
     {
       terminalExists: terminalExistsMock,

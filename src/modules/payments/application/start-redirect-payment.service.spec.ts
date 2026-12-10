@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+} from '@nestjs/common';
 import {
   BillStatus,
   BillSplitParticipantStatus,
@@ -8,19 +12,38 @@ import {
   Prisma,
   TableSessionStatus,
   TableStatus,
+  TerminalChargeStatus,
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
-import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
+import { lockAndReadBill } from '../../billing/application/lock-bill';
+import { assertNoRejectedAttemptBurst } from './assert-no-rejected-attempt-burst';
 import { FailPaymentService } from './fail-payment.service';
+import { type PaymentGuards, readPaymentGuards } from './read-payment-guards';
 import { StartRedirectPaymentService } from './start-redirect-payment.service';
 import type {
   PaymentGatewayResolverPort,
   ResolvedPaymentGateway,
 } from './ports/payment-gateway-resolver.port';
 
-jest.mock('./assert-no-active-terminal-charge', () => ({
-  assertNoActiveTerminalCharge: jest.fn().mockResolvedValue(undefined),
+jest.mock('../../billing/application/lock-bill', () => ({
+  lockBill: jest.fn().mockResolvedValue(undefined),
+  lockAndReadBill: jest.fn(),
 }));
+jest.mock('./read-payment-guards', () => ({
+  ...jest.requireActual<object>('./read-payment-guards'),
+  readPaymentGuards: jest.fn(),
+}));
+jest.mock('./assert-no-rejected-attempt-burst', () => ({
+  assertNoRejectedAttemptBurst: jest.fn().mockResolvedValue(undefined),
+}));
+
+const CLEAR_GUARDS: PaymentGuards = {
+  activeChargeStatus: null,
+  paymentInReview: false,
+  idempotentPaymentExists: false,
+  participant: null,
+  inFlightAttempt: false,
+};
 
 describe('StartRedirectPaymentService', () => {
   const tableFindUniqueMock = jest.fn();
@@ -31,6 +54,8 @@ describe('StartRedirectPaymentService', () => {
   const attemptCreateMock = jest.fn();
   const attemptUpdateMock = jest.fn();
   const attemptUpdateManyMock = jest.fn().mockResolvedValue({ count: 1 });
+  const tx = { paymentAttempt: { create: attemptCreateMock } };
+  let transactionQueue: Promise<unknown> = Promise.resolve();
   const prisma = {
     table: { findUnique: tableFindUniqueMock },
     order: { findUnique: orderFindUniqueMock },
@@ -43,7 +68,22 @@ describe('StartRedirectPaymentService', () => {
       update: attemptUpdateMock,
       updateMany: attemptUpdateManyMock,
     },
+    $transaction: jest.fn((callback: (client: unknown) => Promise<unknown>) => {
+      const run = transactionQueue.then(() => callback(tx));
+      transactionQueue = run.catch(() => undefined);
+
+      return run;
+    }),
   } as unknown as PrismaService;
+
+  const lockedBill = (
+    remaining: number,
+    status: BillStatus = BillStatus.OPEN,
+  ) => ({
+    id: 'bill-1',
+    status,
+    remainingAmount: new Prisma.Decimal(remaining),
+  });
 
   const resolveAvailableMock = jest.fn();
   const paymentGatewayResolver: PaymentGatewayResolverPort = {
@@ -75,6 +115,10 @@ describe('StartRedirectPaymentService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    transactionQueue = Promise.resolve();
+    jest.mocked(readPaymentGuards).mockResolvedValue({ ...CLEAR_GUARDS });
+    jest.mocked(lockAndReadBill).mockResolvedValue(lockedBill(23600) as never);
+    jest.mocked(assertNoRejectedAttemptBurst).mockResolvedValue(undefined);
     resolveAvailableMock.mockResolvedValue([transbankGateway]);
     service = new StartRedirectPaymentService(
       prisma,
@@ -322,12 +366,10 @@ describe('StartRedirectPaymentService', () => {
     it('does not start a redirect while a terminal charge is active on the bill', async () => {
       tableFindUniqueMock.mockResolvedValue(table);
       tableSessionFindFirstMock.mockResolvedValue(activeSession);
-      jest.mocked(assertNoActiveTerminalCharge).mockRejectedValueOnce(
-        new ConflictException({
-          message: 'La cuenta tiene un cobro con terminal en curso.',
-          code: 'BILL_HAS_ACTIVE_CHARGE',
-        }),
-      );
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        activeChargeStatus: TerminalChargeStatus.SENT,
+      });
 
       await expect(
         service.startForQrBill('qr-token-1', {
@@ -413,6 +455,20 @@ describe('StartRedirectPaymentService', () => {
         },
       },
     };
+
+    beforeEach(() => {
+      jest
+        .mocked(lockAndReadBill)
+        .mockResolvedValue(lockedBill(11800) as never);
+      jest.mocked(readPaymentGuards).mockResolvedValue({
+        ...CLEAR_GUARDS,
+        participant: {
+          status: BillSplitParticipantStatus.PENDING,
+          allocatedAmount: new Prisma.Decimal(11800),
+          paidAmount: new Prisma.Decimal(0),
+        },
+      });
+    });
 
     it('rejects a split whose bill is no longer payable with BILL_NOT_PAYABLE', async () => {
       billSplitParticipantFindUniqueMock.mockResolvedValue({
@@ -526,6 +582,266 @@ describe('StartRedirectPaymentService', () => {
         }),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('atomic reservation shared with Mercado Pago', () => {
+    const redirect = (token: string) => ({
+      kind: 'REDIRECT',
+      providerReference: token,
+      redirectUrl: 'https://webpay3gint.transbank.cl/init',
+      method: 'POST',
+      fields: { token_ws: token },
+      expiresAt: new Date('2026-07-27T12:10:00.000Z'),
+    });
+    const order = {
+      id: 'order-1',
+      billId: 'bill-1',
+      branchId: 'branch-1',
+      status: OrderStatus.AWAITING_PAYMENT,
+      tableSession: { tableId: 'table-1', status: TableSessionStatus.OPEN },
+      branch: {
+        restaurantId: 'restaurant-1',
+        restaurant: { currency: 'CLP' },
+      },
+      orderItems: [
+        {
+          id: 'order-item-1',
+          nameSnapshot: 'Pisco Sour',
+          priceSnapshot: new Prisma.Decimal(5900),
+          quantity: 2,
+          preparationStationId: 'station-bar',
+        },
+      ],
+    };
+    const billSession = {
+      bill: {
+        id: 'bill-1',
+        status: BillStatus.OPEN,
+        remainingAmount: new Prisma.Decimal(23600),
+      },
+      branch: {
+        restaurantId: 'restaurant-1',
+        restaurant: { currency: 'CLP' },
+      },
+    };
+
+    const trackCreatedAttempts = () => {
+      let counter = 0;
+      attemptCreateMock.mockImplementation(() => {
+        counter += 1;
+
+        return Promise.resolve({ id: `attempt-${counter}` });
+      });
+      jest.mocked(readPaymentGuards).mockImplementation(() =>
+        Promise.resolve({
+          ...CLEAR_GUARDS,
+          inFlightAttempt: attemptCreateMock.mock.calls.length > 0,
+        }),
+      );
+    };
+
+    it('lets only one of two simultaneous starts for the same order reach Transbank', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      orderFindUniqueMock.mockResolvedValue(order);
+      trackCreatedAttempts();
+      chargeMock.mockResolvedValue(redirect('tbk-token-a'));
+
+      const results = await Promise.allSettled([
+        service.startForQrOrder('qr-token-1', 'order-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+        service.startForQrOrder('qr-token-1', 'order-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+      ]);
+
+      expect(results.map((result) => result.status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      const rejected = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      );
+      expect(rejected?.reason).toMatchObject({
+        status: 409,
+        response: { code: 'PAYMENT_IN_PROGRESS' },
+      });
+      expect(attemptCreateMock).toHaveBeenCalledTimes(1);
+      expect(chargeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets only one of two simultaneous starts for the same split participant reach Transbank', async () => {
+      billSplitParticipantFindUniqueMock.mockResolvedValue({
+        id: 'participant-1',
+        billSplitId: 'split-1',
+        status: BillSplitParticipantStatus.PENDING,
+        allocatedAmount: new Prisma.Decimal(11800),
+        paidAmount: new Prisma.Decimal(0),
+        billSplit: {
+          bill: {
+            id: 'bill-1',
+            status: BillStatus.OPEN,
+            remainingAmount: new Prisma.Decimal(11800),
+            branch: {
+              restaurantId: 'restaurant-1',
+              restaurant: { currency: 'CLP' },
+            },
+          },
+        },
+      });
+      jest
+        .mocked(lockAndReadBill)
+        .mockResolvedValue(lockedBill(11800) as never);
+      let created = 0;
+      attemptCreateMock.mockImplementation(() => {
+        created += 1;
+
+        return Promise.resolve({ id: `attempt-${created}` });
+      });
+      jest.mocked(readPaymentGuards).mockImplementation(() =>
+        Promise.resolve({
+          ...CLEAR_GUARDS,
+          participant: {
+            status: BillSplitParticipantStatus.PENDING,
+            allocatedAmount: new Prisma.Decimal(11800),
+            paidAmount: new Prisma.Decimal(0),
+          },
+          inFlightAttempt: created > 0,
+        }),
+      );
+      chargeMock.mockResolvedValue(redirect('tbk-token-b'));
+
+      const results = await Promise.allSettled([
+        service.startForSplitParticipant('participant-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+        service.startForSplitParticipant('participant-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+        }),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      );
+      expect(rejected?.reason).toMatchObject({
+        response: { code: 'PAYMENT_IN_PROGRESS' },
+      });
+      expect(chargeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a start that fit when the balance was read but no longer fits once the bill is locked', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(billSession);
+      jest.mocked(lockAndReadBill).mockResolvedValue(lockedBill(5000) as never);
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '23600',
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: 'PAYMENT_EXCEEDS_REMAINING',
+          remainingAmount: '5000',
+        },
+      });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(chargeMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a start when the bill was paid or abandoned between the read and the lock', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(billSession);
+      jest
+        .mocked(lockAndReadBill)
+        .mockResolvedValue(lockedBill(0, BillStatus.PAID) as never);
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'BILL_NOT_PAYABLE' } });
+      expect(chargeMock).not.toHaveBeenCalled();
+    });
+
+    it('does not block two diners paying different parts of the same bill at the same time', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(billSession);
+      trackCreatedAttempts();
+      jest.mocked(readPaymentGuards).mockResolvedValue({ ...CLEAR_GUARDS });
+      chargeMock.mockResolvedValue(redirect('tbk-token-c'));
+
+      const results = await Promise.allSettled([
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '5000',
+        }),
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '6000',
+        }),
+      ]);
+
+      expect(results.every((result) => result.status === 'fulfilled')).toBe(
+        true,
+      );
+      expect(attemptCreateMock).toHaveBeenCalledTimes(2);
+      expect(readPaymentGuards).toHaveBeenCalledWith(
+        expect.anything(),
+        'bill-1',
+        expect.objectContaining({ inFlight: undefined }),
+      );
+    });
+
+    it('refuses to start while a payment of the bill is in review', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(billSession);
+      jest
+        .mocked(readPaymentGuards)
+        .mockResolvedValue({ ...CLEAR_GUARDS, paymentInReview: true });
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'PAYMENT_IN_REVIEW' } });
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('stops with the 429 brake before locking anything when the bill has too many rejected attempts', async () => {
+      tableFindUniqueMock.mockResolvedValue(table);
+      tableSessionFindFirstMock.mockResolvedValue(billSession);
+      jest
+        .mocked(assertNoRejectedAttemptBurst)
+        .mockRejectedValueOnce(
+          new HttpException(
+            { statusCode: 429, code: 'PAYMENT_TEMPORARILY_BLOCKED' },
+            429,
+          ),
+        );
+
+      await expect(
+        service.startForQrBill('qr-token-1', {
+          provider: PaymentGatewayProvider.TRANSBANK,
+          amount: '1000',
+        }),
+      ).rejects.toMatchObject({
+        status: 429,
+        response: { code: 'PAYMENT_TEMPORARILY_BLOCKED' },
+      });
+      expect(assertNoRejectedAttemptBurst).toHaveBeenCalledWith(
+        expect.anything(),
+        'bill-1',
+      );
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+      expect(chargeMock).not.toHaveBeenCalled();
     });
   });
 });

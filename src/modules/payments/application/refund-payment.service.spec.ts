@@ -29,6 +29,8 @@ import { RefundPaymentService } from './refund-payment.service';
 
 const d = (value: number | string) => new Prisma.Decimal(value);
 
+const NO_CAP = d(9999999999);
+
 type Overrides = {
   roles?: Role[];
   payment?: Partial<{
@@ -234,7 +236,7 @@ function build(overrides: Overrides = {}) {
       findUnique: jest.fn().mockResolvedValue(
         overrides.settings === undefined
           ? {
-              cashierRefundLimit: null,
+              cashierRefundLimit: NO_CAP,
               refundTipDefault: false,
               businessDayStartHour: 0,
             }
@@ -606,7 +608,7 @@ describe('RefundPaymentService', () => {
     it('requires an open cash session for a cash refund when the branch demands it', async () => {
       const ctx = build({
         settings: {
-          cashierRefundLimit: null,
+          cashierRefundLimit: NO_CAP,
           refundTipDefault: false,
           requireOpenCashSession: true,
         },
@@ -673,7 +675,7 @@ describe('RefundPaymentService', () => {
 
     it('uses the branch default when refundTip is omitted', async () => {
       const ctx = build({
-        settings: { cashierRefundLimit: null, refundTipDefault: true },
+        settings: { cashierRefundLimit: NO_CAP, refundTipDefault: true },
       });
       const result = await run(ctx, dto({ amount: '3000' }));
 
@@ -685,7 +687,7 @@ describe('RefundPaymentService', () => {
 
     it('lets an explicit false override the branch default', async () => {
       const ctx = build({
-        settings: { cashierRefundLimit: null, refundTipDefault: true },
+        settings: { cashierRefundLimit: NO_CAP, refundTipDefault: true },
       });
       const result = await run(ctx, dto({ amount: '3000', refundTip: false }));
 
@@ -789,7 +791,7 @@ describe('RefundPaymentService', () => {
       const ctx = build();
       await run(ctx);
       ctx.prisma.branchSettings.findUnique.mockResolvedValue({
-        cashierRefundLimit: null,
+        cashierRefundLimit: NO_CAP,
         refundTipDefault: true,
       });
 
@@ -970,7 +972,7 @@ describe('RefundPaymentService', () => {
       const ctx = build({
         payment: { paidAt: new Date('2026-11-21T02:30:00.000Z') },
         settings: {
-          cashierRefundLimit: null,
+          cashierRefundLimit: NO_CAP,
           refundTipDefault: false,
           businessDayStartHour: 4,
         },
@@ -1056,11 +1058,151 @@ describe('RefundPaymentService', () => {
       businessDayStartHour,
     });
 
-    it('does not require approval without a limit', async () => {
-      const ctx = build({ settings: null });
-      await run(ctx, dto({ amount: '10000' }));
+    const emptyLimit = {
+      cashierRefundLimit: null,
+      refundTipDefault: false,
+      businessDayStartHour: 0,
+    };
+    const approverRow = {
+      staffUser: {
+        id: 'admin-1',
+        pinHash: 'hash',
+        pinFailedAttempts: 0,
+        pinLockedUntil: null,
+        approvalPinFailedAttempts: 0,
+        approvalPinLockedUntil: null,
+      },
+    };
 
-      expect(ctx.prisma.refund.aggregate).not.toHaveBeenCalled();
+    it('always asks a cashier for approval when the branch limit is empty', async () => {
+      const ctx = build({ settings: emptyLimit });
+
+      const { error, code } = await codeOf(run(ctx, dto({ amount: '1' })));
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect(code).toBe('REFUND_NEEDS_APPROVAL');
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        message:
+          'Los reembolsos del cajero requieren el PIN de un administrador.',
+        limit: '0',
+        dayRefunded: '0',
+        requiredTotal: '1',
+        approvers: [{ staffUserId: 'admin-1', name: 'Ada Admin' }],
+      });
+      expect(actions(ctx)).toEqual(['REFUND_DENIED']);
+      expect(ctx.auditCreates[0].data.after).toMatchObject({
+        code: 'REFUND_NEEDS_APPROVAL',
+        limit: '0',
+      });
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.refunds).toHaveLength(0);
+    });
+
+    it('treats a branch without a settings row as an empty limit for a cashier', async () => {
+      const ctx = build({ settings: null });
+
+      const { code } = await codeOf(run(ctx, dto({ amount: '10000' })));
+
+      expect(code).toBe('REFUND_NEEDS_APPROVAL');
+      expect(ctx.refunds).toHaveLength(0);
+    });
+
+    it('completes the refund of a cashier with an empty limit when a valid admin PIN comes along', async () => {
+      const ctx = build({ settings: emptyLimit });
+      ctx.prisma.staffUserBranchRole.findFirst.mockResolvedValue(approverRow);
+
+      const result = await run(
+        ctx,
+        dto({
+          amount: '3000',
+          approverStaffUserId: 'admin-1',
+          approverPin: '1234',
+        }),
+      );
+
+      expect(ctx.verifyStaffPin).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'admin-1' }),
+        '1234',
+        'APPROVAL',
+      );
+      expect(result.refund.approvedBy).toEqual({
+        staffUserId: 'admin-1',
+        name: 'Ada Admin',
+      });
+      expect(ctx.refunds).toHaveLength(1);
+      expect(actions(ctx)).toEqual(['REFUND_SUCCEEDED', 'REFUND_APPROVED']);
+      expect(ctx.auditCreates[1].data.after).toMatchObject({ limit: '0' });
+    });
+
+    it('does not accept the empty limit with a wrong approver PIN', async () => {
+      const ctx = build({ settings: emptyLimit });
+      ctx.prisma.staffUserBranchRole.findFirst.mockResolvedValue(approverRow);
+      ctx.verifyStaffPin.mockResolvedValue({
+        outcome: 'INVALID',
+        attemptsRemaining: 4,
+      });
+
+      const { code } = await codeOf(
+        run(
+          ctx,
+          dto({
+            amount: '3000',
+            approverStaffUserId: 'admin-1',
+            approverPin: '0000',
+          }),
+        ),
+      );
+
+      expect(code).toBe('REFUND_PIN_INVALID');
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+      expect(ctx.refunds).toHaveLength(0);
+    });
+
+    it('never asks an admin for approval, with an empty limit or without settings', async () => {
+      for (const settings of [emptyLimit, null]) {
+        const ctx = build({ roles: [Role.ADMIN], settings });
+
+        const result = await run(ctx, dto({ amount: '10000' }));
+
+        expect(result.refund.approvedBy).toBeNull();
+        expect(ctx.prisma.refund.aggregate).not.toHaveBeenCalled();
+        expect(ctx.verifyStaffPin).not.toHaveBeenCalled();
+        expect(actions(ctx)).toEqual(['REFUND_SUCCEEDED']);
+      }
+    });
+
+    it('lets a cashier with a limit of 5000 refund 3000 without approval', async () => {
+      const ctx = build({ settings: limited(5000), dayTotal: d(0) });
+
+      const result = await run(ctx, dto({ amount: '3000' }));
+
+      expect(result.refund.approvedBy).toBeNull();
+      expect(actions(ctx)).toEqual(['REFUND_SUCCEEDED']);
+      expect(ctx.verifyStaffPin).not.toHaveBeenCalled();
+    });
+
+    it('asks a cashier with a limit of 5000 for approval when the day total goes over', async () => {
+      const ctx = build({ settings: limited(5000), dayTotal: d(3000) });
+
+      const { error, code } = await codeOf(run(ctx, dto({ amount: '3000' })));
+
+      expect(code).toBe('REFUND_NEEDS_APPROVAL');
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        message:
+          'Este reembolso supera el limite diario del cajero. Requiere el PIN de un administrador.',
+        limit: '5000',
+        dayRefunded: '3000',
+        requiredTotal: '6000',
+      });
+      expect(ctx.refunds).toHaveLength(0);
+    });
+
+    it('treats an explicit limit of 0 like an empty one', async () => {
+      const ctx = build({ settings: limited(0) });
+
+      const { code } = await codeOf(run(ctx, dto({ amount: '1' })));
+
+      expect(code).toBe('REFUND_NEEDS_APPROVAL');
     });
 
     it('does not require approval under the limit and sums the day of the cashier', async () => {
@@ -1611,7 +1753,7 @@ describe('RefundPaymentService by item', () => {
     );
 
   it('refunds one unit net of the line discount and stores the snapshot', async () => {
-    const ctx = build({ billItems: [line()] });
+    const ctx = build({ roles: [Role.ADMIN], billItems: [line()] });
     const result = await runItems(ctx, [
       { billItemId: 'line-1', quantity: 1, kitchenWaste: true },
     ]);
@@ -1723,7 +1865,7 @@ describe('RefundPaymentService by item', () => {
   });
 
   it('locks the bill before touching the lines and guards on the planned discount', async () => {
-    const ctx = build({ billItems: [line()] });
+    const ctx = build({ roles: [Role.ADMIN], billItems: [line()] });
 
     await runItems(ctx, [{ billItemId: 'line-1', quantity: 1 }]);
 
@@ -1750,7 +1892,7 @@ describe('RefundPaymentService by item', () => {
   });
 
   it('replays the same key without touching the lines again', async () => {
-    const ctx = build({ billItems: [line()] });
+    const ctx = build({ roles: [Role.ADMIN], billItems: [line()] });
     const items = [{ billItemId: 'line-1', quantity: 1 }];
 
     await runItems(ctx, items);

@@ -113,7 +113,7 @@ const STAFF_PROFILE_INCLUDE = {
   branchRoles: { include: { branch: true } },
 } as const;
 
-const PIN_SALT_ROUNDS = 10;
+export const PIN_SALT_ROUNDS = 12;
 const PIN_FRESH_PASSWORD_WINDOW_SECONDS = 10 * 60;
 const PIN_MAX_FAILED_ATTEMPTS = 5;
 const PIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -621,7 +621,30 @@ export class AuthService {
           : { approvalPinFailedAttempts: 0, approvalPinLockedUntil: null },
     });
 
+    await this.upgradePinHashCost(staffUser.id, pin, staffUser.pinHash);
+
     return { outcome: 'OK' };
+  }
+
+  private async upgradePinHashCost(
+    staffUserId: string,
+    pin: string,
+    currentHash: string,
+  ): Promise<void> {
+    if (bcrypt.getRounds(currentHash) >= PIN_SALT_ROUNDS) {
+      return;
+    }
+
+    try {
+      await this.prisma.staffUser.updateMany({
+        where: { id: staffUserId, pinHash: currentHash },
+        data: { pinHash: await bcrypt.hash(pin, PIN_SALT_ROUNDS) },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo actualizar el costo del hash de PIN: ${error instanceof Error ? error.message : 'error desconocido'}`,
+      );
+    }
   }
 
   private async reservePinAttempt(

@@ -3,7 +3,9 @@ import type { PaymentAttempt } from '@prisma/client';
 import { PaymentAttemptStatus } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { assertNever } from '../domain/assert-never';
+import { UNRECONCILED_APPROVAL_FAILURE_REASON } from '../domain/redirect-failure-reasons';
 import { TRANSBANK_PROVIDER_NAME } from '../domain/transbank-status';
+import { MANUAL_RECONCILIATION_FAILURE_REASON } from './approved-charge-compensation.service';
 import { ConfirmRedirectPaymentService } from './confirm-redirect-payment.service';
 
 export type ReconcileTransbankPaymentsSummary = {
@@ -12,6 +14,7 @@ export type ReconcileTransbankPaymentsSummary = {
   rejected: number;
   stillPending: number;
   resolvedConcurrently: number;
+  needsManualReview: number;
 };
 
 const MAX_ATTEMPTS_PER_RUN = 200;
@@ -36,6 +39,7 @@ export class ReconcileTransbankPaymentsService {
       rejected: 0,
       stillPending: 0,
       resolvedConcurrently: 0,
+      needsManualReview: 0,
     };
 
     for (const attempt of attempts) {
@@ -44,7 +48,7 @@ export class ReconcileTransbankPaymentsService {
 
     if (summary.scanned > 0) {
       this.logger.log(
-        `Conciliacion Transbank: ${summary.scanned} intentos revisados, ${summary.approved} aprobados, ${summary.rejected} rechazados, ${summary.stillPending} aun pendientes, ${summary.resolvedConcurrently} resueltos por otro proceso mientras corria el job.`,
+        `Conciliacion Transbank: ${summary.scanned} intentos revisados, ${summary.approved} aprobados, ${summary.rejected} rechazados, ${summary.stillPending} aun pendientes, ${summary.resolvedConcurrently} resueltos por otro proceso mientras corria el job, ${summary.needsManualReview} por conciliar manualmente.`,
       );
     }
 
@@ -58,6 +62,10 @@ export class ReconcileTransbankPaymentsService {
         status: PaymentAttemptStatus.PENDING,
         providerReference: { not: null },
         createdAt: { lte: cutoff },
+        OR: [
+          { failureReason: null },
+          { failureReason: { not: MANUAL_RECONCILIATION_FAILURE_REASON } },
+        ],
       },
       orderBy: { createdAt: 'asc' },
       take: MAX_ATTEMPTS_PER_RUN,
@@ -79,6 +87,14 @@ export class ReconcileTransbankPaymentsService {
           summary.approved += 1;
           return;
         case 'REJECTED':
+          if (outcome.failureReason === UNRECONCILED_APPROVAL_FAILURE_REASON) {
+            summary.needsManualReview += 1;
+            this.logger.error(
+              `El intento de pago Transbank ${attempt.id} fue aprobado por la pasarela pero no se pudo registrar ni devolver. Requiere conciliacion manual.`,
+            );
+            return;
+          }
+
           summary.rejected += 1;
           this.logger.warn(
             `Intento de pago Transbank ${attempt.id} conciliado como rechazado: ${outcome.failureReason}`,
@@ -92,7 +108,7 @@ export class ReconcileTransbankPaymentsService {
       }
     } catch (error) {
       if (error instanceof ConflictException) {
-        summary.resolvedConcurrently += 1;
+        await this.tallyConflict(attempt, summary);
         return;
       }
 
@@ -102,5 +118,25 @@ export class ReconcileTransbankPaymentsService {
         }`,
       );
     }
+  }
+
+  private async tallyConflict(
+    attempt: PaymentAttempt,
+    summary: ReconcileTransbankPaymentsSummary,
+  ): Promise<void> {
+    const current = await this.prisma.paymentAttempt.findUnique({
+      where: { id: attempt.id },
+      select: { status: true },
+    });
+
+    if (current?.status === PaymentAttemptStatus.PENDING) {
+      summary.stillPending += 1;
+      this.logger.error(
+        `El intento de pago Transbank ${attempt.id} sigue PENDING tras un conflicto al registrarlo; se reintentara en la proxima conciliacion.`,
+      );
+      return;
+    }
+
+    summary.resolvedConcurrently += 1;
   }
 }

@@ -6,6 +6,7 @@ import {
   PaymentGatewayProvider,
   Prisma,
 } from '@prisma/client';
+import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ReconcileMercadoPagoRefundsService } from './reconcile-mercado-pago-refunds.service';
 import { applyPaymentToBill } from './apply-payment-to-bill';
@@ -41,7 +42,12 @@ export type HandleMercadoPagoWebhookInput = {
 };
 
 export type HandleMercadoPagoWebhookStatus =
-  'DUPLICATE' | 'IGNORED' | 'PROCESSED' | 'DEFERRED';
+  'DUPLICATE' | 'IGNORED' | 'PROCESSED' | 'DEFERRED' | 'MISMATCH';
+
+export type WebhookMismatch =
+  'RESTAURANT' | 'AMOUNT' | 'CURRENCY' | 'EXTERNAL_REFERENCE';
+
+export const PAYMENT_WEBHOOK_MISMATCH_ACTION = 'PAYMENT_WEBHOOK_MISMATCH';
 
 export type HandleMercadoPagoWebhookResult = {
   status: HandleMercadoPagoWebhookStatus;
@@ -63,8 +69,58 @@ type Correlation = {
   context: AttemptContext;
   gateway: PaymentGatewayPort;
   credentials: GatewayCredentials;
+  accountRestaurantId: string;
   snapshot?: GatewayPaymentSnapshot;
 };
+
+const AMOUNT_DECIMAL_PLACES = 2;
+
+function amountMatches(
+  expected: Prisma.Decimal | null,
+  received: string | undefined,
+): boolean {
+  if (expected === null) {
+    return true;
+  }
+
+  if (received === undefined || received.trim() === '') {
+    return false;
+  }
+
+  try {
+    return new Prisma.Decimal(received)
+      .toDecimalPlaces(AMOUNT_DECIMAL_PLACES)
+      .equals(expected.toDecimalPlaces(AMOUNT_DECIMAL_PLACES));
+  } catch {
+    return false;
+  }
+}
+
+export function findWebhookMismatches(
+  correlation: Pick<Correlation, 'context' | 'accountRestaurantId'>,
+  snapshot: GatewayPaymentSnapshot,
+): WebhookMismatch[] {
+  const { attempt, currency, restaurantId } = correlation.context;
+  const mismatches: WebhookMismatch[] = [];
+
+  if (correlation.accountRestaurantId !== restaurantId) {
+    mismatches.push('RESTAURANT');
+  }
+
+  if (!amountMatches(attempt.amount, snapshot.amount)) {
+    mismatches.push('AMOUNT');
+  }
+
+  if (snapshot.currency?.trim().toUpperCase() !== currency.toUpperCase()) {
+    mismatches.push('CURRENCY');
+  }
+
+  if (snapshot.externalReference !== attempt.id) {
+    mismatches.push('EXTERNAL_REFERENCE');
+  }
+
+  return mismatches;
+}
 
 @Injectable()
 export class HandleMercadoPagoWebhookService {
@@ -80,6 +136,7 @@ export class HandleMercadoPagoWebhookService {
     private readonly confirmRedirectPaymentService: ConfirmRedirectPaymentService,
     private readonly mercadoPagoConfig: MercadoPagoConfigService,
     private readonly reconcileMercadoPagoRefundsService: ReconcileMercadoPagoRefundsService,
+    private readonly auditService: AuditService,
   ) {}
 
   async execute(
@@ -145,6 +202,19 @@ export class HandleMercadoPagoWebhookService {
           'No fue posible reconsultar el pago en Mercado Pago.',
         );
         return { status: 'DEFERRED' };
+      }
+
+      const mismatches = findWebhookMismatches(correlation, snapshot);
+
+      if (mismatches.length > 0) {
+        await this.rejectMismatch(
+          event.id,
+          eventId,
+          correlation,
+          snapshot,
+          mismatches,
+        );
+        return { status: 'MISMATCH' };
       }
 
       await this.applySnapshot(correlation.context, snapshot);
@@ -246,10 +316,50 @@ export class HandleMercadoPagoWebhookService {
         context,
         gateway: resolvedGateway.gateway,
         credentials: resolvedGateway.credentials,
+        accountRestaurantId: context.restaurantId,
       };
     }
 
     return this.correlateByExternalAccount(resourceId, body);
+  }
+
+  private async rejectMismatch(
+    webhookEventRowId: string,
+    eventId: string,
+    correlation: Correlation,
+    snapshot: GatewayPaymentSnapshot,
+    mismatches: WebhookMismatch[],
+  ): Promise<void> {
+    const { attempt, currency, restaurantId } = correlation.context;
+    const reasons = mismatches.join(', ');
+
+    this.logger.warn(
+      `webhook_mismatch: la notificacion ${eventId} de Mercado Pago no coincide con el intento ${attempt.id} (${reasons}); cuenta del restaurante ${correlation.accountRestaurantId}, intento del restaurante ${restaurantId}. No se aplico.`,
+    );
+
+    await this.auditService.record(null, {
+      restaurantId,
+      branchId: null,
+      actorStaffUserId: null,
+      actorRole: null,
+      action: PAYMENT_WEBHOOK_MISMATCH_ACTION,
+      entityType: 'PaymentAttempt',
+      entityId: attempt.id,
+      after: {
+        provider: MERCADOPAGO_PROVIDER_NAME,
+        mismatches,
+        expectedAmount: attempt.amount?.toString() ?? null,
+        receivedAmount: snapshot.amount?.slice(0, 32) ?? null,
+        expectedCurrency: currency,
+        receivedCurrency: snapshot.currency?.slice(0, 8) ?? null,
+        outcome: snapshot.outcome,
+      },
+    });
+
+    await this.markProcessed(
+      webhookEventRowId,
+      `Discrepancia de seguridad (${reasons}): la notificacion no coincide con el intento; no se aplico.`,
+    );
   }
 
   private async resolveMercadoPagoGateway(restaurantId: string): Promise<{
@@ -324,6 +434,7 @@ export class HandleMercadoPagoWebhookService {
       context,
       gateway: resolvedGateway.gateway,
       credentials: resolvedGateway.credentials,
+      accountRestaurantId: account.restaurantId,
       snapshot,
     };
   }

@@ -40,6 +40,26 @@ describe('settings registry', () => {
     ]);
   });
 
+  it('asks for a reason on the settings that can break mail, lock tablets or redirect the staff', () => {
+    expect(
+      SETTING_KEYS.filter(
+        (key) => SETTING_DEFINITIONS[key].sensitivity === 'high',
+      ),
+    ).toEqual(['mail.from', 'staffApp.minVersionCode', 'staffApp.downloadUrl']);
+  });
+
+  it('only takes an https download link from the environment', () => {
+    const { fromEnv } = SETTING_DEFINITIONS['staffApp.downloadUrl'];
+
+    expect(fromEnv(' https://x.cl/app.apk ')).toBe('https://x.cl/app.apk');
+    expect(fromEnv('http://x.cl/app.apk')).toBeNull();
+    expect(fromEnv('javascript:alert(1)')).toBeNull();
+    expect(fromEnv('https://u:p@x.cl/app.apk')).toBeNull();
+    expect(fromEnv('')).toBeNull();
+    expect(fromEnv(undefined)).toBeNull();
+    expect(fromEnv(42)).toBeNull();
+  });
+
   it('ignores prototype keys when looking a definition up', () => {
     expect(findSettingDefinition('toString')).toBeUndefined();
     expect(findSettingDefinition('mail.from')).toBe(

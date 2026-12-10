@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import {
 } from '../../floor/domain/qr-branch-availability';
 import { evaluateQrOrdering } from '../../menus/domain/availability-schedule';
 import { ORDER_INCLUDE, QR_ORDER_SELECT, mapQrOrder } from './order-mapper';
+import { UNPAID_QR_ORDER_STATUSES } from './cancel-unpaid-qr-order';
 import { OrderableMenuItemResolverService } from './orderable-menu-item-resolver.service';
 import { insertOrderItems } from './insert-order-items';
 import type {
@@ -36,6 +38,8 @@ import {
 } from './order-idempotency';
 
 const MAX_SESSION_ATTEMPTS = 3;
+export const MAX_UNPAID_QR_ORDERS_PER_SESSION = 10;
+export const QR_PENDING_ORDERS_LIMIT_CODE = 'QR_PENDING_ORDERS_LIMIT';
 
 class QrSessionClosedError extends Error {}
 
@@ -260,6 +264,22 @@ export class CreateQrOrderService {
         if (stillActive === 0) {
           throw new QrSessionClosedError();
         }
+      }
+
+      const unpaidOrders = await tx.order.count({
+        where: {
+          tableSessionId: existingSession.id,
+          source: OrderSource.QR,
+          status: { in: UNPAID_QR_ORDER_STATUSES },
+        },
+      });
+
+      if (unpaidOrders >= MAX_UNPAID_QR_ORDERS_PER_SESSION) {
+        throw new ConflictException({
+          code: QR_PENDING_ORDERS_LIMIT_CODE,
+          message: `Esta mesa ya tiene ${MAX_UNPAID_QR_ORDERS_PER_SESSION} pedidos sin pagar. Paga o cancela alguno antes de pedir más.`,
+          maxPendingOrders: MAX_UNPAID_QR_ORDERS_PER_SESSION,
+        });
       }
 
       tableSessionId = existingSession.id;

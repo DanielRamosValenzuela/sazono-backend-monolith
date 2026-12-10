@@ -1,16 +1,24 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import {
   OrderStatus,
   PaymentAttemptStatus,
   PaymentGatewayProvider,
   Prisma,
+  type PaymentAttempt,
 } from '@prisma/client';
+import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { FailPaymentService } from './fail-payment.service';
 import { FinalizePaymentService } from './finalize-payment.service';
-import { HandleMercadoPagoWebhookService } from './handle-mercado-pago-webhook.service';
+import {
+  findWebhookMismatches,
+  HandleMercadoPagoWebhookService,
+} from './handle-mercado-pago-webhook.service';
 import type { PaymentGatewayResolverPort } from './ports/payment-gateway-resolver.port';
-import type { PaymentGatewayPort } from './ports/payment-gateway.port';
+import type {
+  GatewayPaymentSnapshot,
+  PaymentGatewayPort,
+} from './ports/payment-gateway.port';
 import type { ConfirmRedirectPaymentService } from './confirm-redirect-payment.service';
 import type { ReconcileMercadoPagoRefundsService } from './reconcile-mercado-pago-refunds.service';
 import type { MercadoPagoConfigService } from '../infrastructure/mercado-pago/mercado-pago-config.service';
@@ -108,11 +116,17 @@ describe('HandleMercadoPagoWebhookService', () => {
     execute: reconcileRefundsExecuteMock,
   } as unknown as ReconcileMercadoPagoRefundsService;
 
+  const auditRecordMock = jest.fn();
+  const auditService = {
+    record: auditRecordMock,
+  } as unknown as AuditService;
+
   let service: HandleMercadoPagoWebhookService;
 
   beforeEach(() => {
     jest.clearAllMocks();
     mercadoPagoConfig.apiMode = 'payments';
+    auditRecordMock.mockResolvedValue(undefined);
     paymentWebhookEventCreateMock.mockResolvedValue({ id: 'event-1' });
     paymentWebhookEventUpdateMock.mockResolvedValue({});
     resolveAvailableMock.mockResolvedValue([
@@ -136,6 +150,7 @@ describe('HandleMercadoPagoWebhookService', () => {
       confirmRedirectPaymentService,
       mercadoPagoConfig as unknown as MercadoPagoConfigService,
       reconcileMercadoPagoRefundsService,
+      auditService,
     );
   });
 
@@ -153,6 +168,12 @@ describe('HandleMercadoPagoWebhookService', () => {
     failureReason: null,
     createdAt: new Date('2026-07-27T12:00:00.000Z'),
     updatedAt: new Date('2026-07-27T12:00:00.000Z'),
+  };
+
+  const matching = {
+    amount: '11800',
+    currency: 'CLP',
+    externalReference: 'attempt-1',
   };
 
   const billWithBranch = {
@@ -252,6 +273,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     paymentAttemptUpdateMock.mockResolvedValue({});
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'APPROVED',
       rawStatus: 'approved',
@@ -363,6 +385,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     paymentAttemptFindFirstMock.mockResolvedValue(pendingAttempt);
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'APPROVED',
       rawStatus: 'approved',
@@ -435,6 +458,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     paymentAttemptFindFirstMock.mockResolvedValue(pendingAttempt);
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'APPROVED',
       rawStatus: 'approved',
@@ -516,6 +540,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     });
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: 'ORD01TEST',
       outcome: 'PENDING',
       rawStatus: 'processing',
@@ -542,6 +567,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     });
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'APPROVED',
       rawStatus: 'approved',
@@ -565,6 +591,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     paymentAttemptFindFirstMock.mockResolvedValue(pendingAttempt);
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'PENDING',
       rawStatus: 'in_process',
@@ -591,6 +618,7 @@ describe('HandleMercadoPagoWebhookService', () => {
     });
     billFindUniqueMock.mockResolvedValue(billWithBranch);
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'REJECTED',
       rawStatus: 'rejected',
@@ -643,6 +671,7 @@ describe('HandleMercadoPagoWebhookService', () => {
       billFindUniqueMock.mockResolvedValue(billWithBranch);
       paymentAttemptUpdateMock.mockResolvedValue({});
       getPaymentMock.mockResolvedValue({
+        ...matching,
         providerReference: 'ORD01TEST',
         ...snapshot,
       });
@@ -730,6 +759,7 @@ describe('HandleMercadoPagoWebhookService', () => {
       billFindUniqueMock.mockResolvedValue(billWithBranch);
       paymentAttemptUpdateMock.mockResolvedValue({});
       const snapshot = {
+        ...matching,
         providerReference: 'ORD01TEST',
         outcome: 'PENDING',
         rawStatus: 'refunded',
@@ -755,6 +785,7 @@ describe('HandleMercadoPagoWebhookService', () => {
       billFindUniqueMock.mockResolvedValue(billWithBranch);
       paymentAttemptUpdateMock.mockResolvedValue({});
       getPaymentMock.mockResolvedValue({
+        ...matching,
         providerReference: 'ORD01TEST',
         outcome: 'PENDING',
         rawStatus: 'refunded',
@@ -800,10 +831,10 @@ describe('HandleMercadoPagoWebhookService', () => {
       restaurantId: 'restaurant-1',
     });
     getPaymentMock.mockResolvedValue({
+      ...matching,
       providerReference: '999999999',
       outcome: 'PENDING',
       rawStatus: 'pending',
-      externalReference: 'attempt-1',
     });
     paymentAttemptFindUniqueMock.mockResolvedValue(pendingAttempt);
     billFindUniqueMock.mockResolvedValue(billWithBranch);
@@ -825,5 +856,369 @@ describe('HandleMercadoPagoWebhookService', () => {
       where: { id: 'attempt-1' },
       data: { providerStatus: 'pending', providerStatusDetail: null },
     });
+  });
+
+  describe('snapshot verification against the attempt', () => {
+    const PAYER_EMAIL = 'ana.payer@correo.cl';
+    const approved = (overrides: Record<string, unknown> = {}) => ({
+      ...matching,
+      providerReference: '999999999',
+      outcome: 'APPROVED',
+      rawStatus: 'approved',
+      gatewayMeta: { payerEmail: PAYER_EMAIL },
+      ...overrides,
+    });
+
+    const run = (
+      snapshot: Record<string, unknown>,
+      attempt: Record<string, unknown> = {},
+    ) => {
+      paymentWebhookEventFindUniqueMock.mockResolvedValue(null);
+      paymentAttemptFindFirstMock.mockResolvedValue({
+        ...pendingAttempt,
+        ...attempt,
+      });
+      billFindUniqueMock.mockResolvedValue(billWithBranch);
+      paymentAttemptUpdateMock.mockResolvedValue({});
+      getPaymentMock.mockResolvedValue(snapshot);
+
+      return service.execute({
+        body: { id: 700, type: 'payment', data: { id: '999999999' } },
+        dataId: '999999999',
+      });
+    };
+
+    const expectNothingApplied = () => {
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(applySnapshotOutcomeMock).not.toHaveBeenCalled();
+      expect(reconcileRefundsExecuteMock).not.toHaveBeenCalled();
+      expect(paymentAttemptUpdateMock).not.toHaveBeenCalled();
+    };
+
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it('applies a legitimate payment with a tip: the gateway charged principal plus tip and the attempt stores the same total', async () => {
+      mercadoPagoConfig.apiMode = 'orders';
+      applySnapshotOutcomeMock.mockResolvedValue({ kind: 'APPROVED' });
+
+      const result = await run(approved({ amount: '11800.00' }), {
+        orderId: 'order-1',
+        amount: new Prisma.Decimal(11800),
+        tipAmount: new Prisma.Decimal(1000),
+      });
+
+      expect(result).toEqual({ status: 'PROCESSED' });
+      expect(applySnapshotOutcomeMock).toHaveBeenCalledTimes(1);
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('applies a legitimate partial payment against its own amount, not the bill total', async () => {
+      mercadoPagoConfig.apiMode = 'orders';
+      applySnapshotOutcomeMock.mockResolvedValue({ kind: 'APPROVED' });
+
+      const result = await run(approved({ amount: '5000' }), {
+        orderId: 'order-1',
+        amount: new Prisma.Decimal(5000),
+      });
+
+      expect(result).toEqual({ status: 'PROCESSED' });
+      expect(applySnapshotOutcomeMock).toHaveBeenCalledTimes(1);
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('accepts equivalent number formats and a lower case currency from the provider', async () => {
+      const result = await run(
+        approved({ amount: '11800.0', currency: 'clp' }),
+        { status: PaymentAttemptStatus.SUCCEEDED },
+      );
+
+      expect(result).toEqual({ status: 'PROCESSED' });
+      expect(auditRecordMock).not.toHaveBeenCalled();
+    });
+
+    it('does not mark paid when the approved payment is for less than the attempt (tip dropped)', async () => {
+      const result = await run(approved({ amount: '10800' }));
+
+      expect(result).toEqual({ status: 'MISMATCH' });
+      expectNothingApplied();
+    });
+
+    it('does not mark paid when a partial attempt is matched by a payment for the whole bill', async () => {
+      const result = await run(approved({ amount: '20000' }), {
+        amount: new Prisma.Decimal(5000),
+      });
+
+      expect(result).toEqual({ status: 'MISMATCH' });
+      expectNothingApplied();
+    });
+
+    it.each([
+      ['a different currency', { currency: 'USD' }, 'CURRENCY'],
+      ['a missing currency', { currency: undefined }, 'CURRENCY'],
+      ['a missing amount', { amount: undefined }, 'AMOUNT'],
+      ['a non numeric amount', { amount: 'abc' }, 'AMOUNT'],
+      [
+        'another external reference',
+        { externalReference: 'attempt-2' },
+        'EXTERNAL_REFERENCE',
+      ],
+      [
+        'a missing external reference',
+        { externalReference: undefined },
+        'EXTERNAL_REFERENCE',
+      ],
+    ])(
+      'does not mark paid with %s and answers MISMATCH',
+      async (_label, override, reason) => {
+        const result = await run(approved(override));
+
+        expect(result).toEqual({ status: 'MISMATCH' });
+        expectNothingApplied();
+        expect(auditRecordMock).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({
+            action: 'PAYMENT_WEBHOOK_MISMATCH',
+            entityType: 'PaymentAttempt',
+            entityId: 'attempt-1',
+            restaurantId: 'restaurant-1',
+            actorStaffUserId: null,
+            after: expect.objectContaining({
+              mismatches: expect.arrayContaining([reason]) as string[],
+            }) as Record<string, unknown>,
+          }),
+        );
+        expect(paymentWebhookEventUpdateMock).toHaveBeenCalledWith({
+          where: { id: 'event-1' },
+          data: {
+            processedAt: expect.any(Date),
+            processError: expect.stringContaining(
+              'Discrepancia de seguridad',
+            ) as string,
+          },
+        });
+      },
+    );
+
+    it('also refuses to reconcile refunds or fail the attempt from a mismatched snapshot', async () => {
+      const result = await run(
+        approved({
+          outcome: 'REJECTED',
+          rawStatus: 'rejected',
+          amount: '1',
+          refunds: [{ reference: 'REF1', amount: '1', outcome: 'APPROVED' }],
+        }),
+      );
+
+      expect(result).toEqual({ status: 'MISMATCH' });
+      expectNothingApplied();
+    });
+
+    it('logs the mismatch and audits it without any personal data', async () => {
+      await run(approved({ amount: '1' }));
+
+      const logged = warnSpy.mock.calls
+        .map((call) => String(call[0]))
+        .join('\n');
+      expect(logged).toContain('webhook_mismatch');
+      expect(logged).toContain('attempt-1');
+      expect(logged).not.toContain(PAYER_EMAIL);
+      expect(JSON.stringify(auditRecordMock.mock.calls)).not.toContain(
+        PAYER_EMAIL,
+      );
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({
+          after: {
+            provider: 'MERCADO_PAGO',
+            mismatches: ['AMOUNT'],
+            expectedAmount: '11800',
+            receivedAmount: '1',
+            expectedCurrency: 'CLP',
+            receivedCurrency: 'CLP',
+            outcome: 'APPROVED',
+          },
+        }),
+      );
+    });
+
+    it('lets Mercado Pago get its 200 and does not retry: the mismatch is recorded as processed with an error, never thrown', async () => {
+      await expect(run(approved({ amount: '1' }))).resolves.toEqual({
+        status: 'MISMATCH',
+      });
+      expect(paymentWebhookEventUpdateMock).toHaveBeenCalledTimes(1);
+    });
+
+    describe('correlation through the external account', () => {
+      const runByAccount = (
+        accountRestaurantId: string,
+        snapshot: Record<string, unknown>,
+      ) => {
+        paymentWebhookEventFindUniqueMock.mockResolvedValue(null);
+        paymentAttemptFindFirstMock.mockResolvedValue(null);
+        findByExternalAccountIdMock.mockResolvedValue({
+          id: 'account-9',
+          restaurantId: accountRestaurantId,
+        });
+        getPaymentMock.mockResolvedValue(snapshot);
+        paymentAttemptFindUniqueMock.mockResolvedValue(pendingAttempt);
+        billFindUniqueMock.mockResolvedValue(billWithBranch);
+        paymentAttemptUpdateMock.mockResolvedValue({});
+
+        return service.execute({
+          body: {
+            id: 701,
+            type: 'payment',
+            user_id: 44444,
+            data: { id: '999999999' },
+          },
+          dataId: '999999999',
+        });
+      };
+
+      it('refuses a payment of another restaurant account that points at this restaurant attempt', async () => {
+        const result = await runByAccount('restaurant-2', approved());
+
+        expect(result).toEqual({ status: 'MISMATCH' });
+        expect(resolveAvailableMock).toHaveBeenCalledWith('restaurant-2');
+        expectNothingApplied();
+        expect(auditRecordMock).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({
+            restaurantId: 'restaurant-1',
+            after: expect.objectContaining({
+              mismatches: ['RESTAURANT'],
+            }) as Record<string, unknown>,
+          }),
+        );
+        expect(
+          warnSpy.mock.calls.map((call) => String(call[0])).join('\n'),
+        ).toContain('restaurant-2');
+      });
+
+      it('reports every discrepancy at once', async () => {
+        const result = await runByAccount(
+          'restaurant-2',
+          approved({ amount: '1', currency: 'USD' }),
+        );
+
+        expect(result).toEqual({ status: 'MISMATCH' });
+        expect(auditRecordMock).toHaveBeenCalledWith(
+          null,
+          expect.objectContaining({
+            after: expect.objectContaining({
+              mismatches: ['RESTAURANT', 'AMOUNT', 'CURRENCY'],
+            }) as Record<string, unknown>,
+          }),
+        );
+      });
+
+      it('applies a matching payment of the same restaurant account', async () => {
+        const result = await runByAccount(
+          'restaurant-1',
+          approved({ outcome: 'PENDING', rawStatus: 'in_process' }),
+        );
+
+        expect(result).toEqual({ status: 'PROCESSED' });
+        expect(auditRecordMock).not.toHaveBeenCalled();
+        expect(paymentAttemptUpdateMock).toHaveBeenCalledWith({
+          where: { id: 'attempt-1' },
+          data: { providerStatus: 'in_process', providerStatusDetail: null },
+        });
+      });
+    });
+  });
+});
+
+describe('findWebhookMismatches', () => {
+  const correlationFor = (
+    attempt: Record<string, unknown> = {},
+    accountRestaurantId = 'restaurant-1',
+    currency = 'CLP',
+  ) => ({
+    accountRestaurantId,
+    context: {
+      restaurantId: 'restaurant-1',
+      currency,
+      attempt: {
+        id: 'attempt-1',
+        amount: new Prisma.Decimal(11800),
+        ...attempt,
+      } as unknown as PaymentAttempt,
+    },
+  });
+  const snapshot = (overrides: Record<string, unknown> = {}) =>
+    ({
+      providerReference: 'p1',
+      outcome: 'APPROVED',
+      rawStatus: 'approved',
+      amount: '11800',
+      currency: 'CLP',
+      externalReference: 'attempt-1',
+      ...overrides,
+    }) as GatewayPaymentSnapshot;
+
+  it('returns nothing for a matching snapshot', () => {
+    expect(findWebhookMismatches(correlationFor(), snapshot())).toEqual([]);
+  });
+
+  it.each([
+    ['11800', true],
+    ['11800.00', true],
+    ['11800.004', true],
+    ['11799.99', false],
+    ['11800.01', false],
+    ['1.18e4', true],
+    ['', false],
+    ['NaN', false],
+  ])('compares the amount %s (match: %s)', (amount, expected) => {
+    expect(
+      findWebhookMismatches(correlationFor(), snapshot({ amount })).length ===
+        0,
+    ).toBe(expected);
+  });
+
+  it('compares decimals for currencies with cents', () => {
+    const attempt = { amount: new Prisma.Decimal('12.50') };
+
+    expect(
+      findWebhookMismatches(
+        correlationFor(attempt, 'restaurant-1', 'USD'),
+        snapshot({ amount: '12.5', currency: 'USD' }),
+      ),
+    ).toEqual([]);
+    expect(
+      findWebhookMismatches(
+        correlationFor(attempt, 'restaurant-1', 'USD'),
+        snapshot({ amount: '12.49', currency: 'USD' }),
+      ),
+    ).toEqual(['AMOUNT']);
+  });
+
+  it('skips the amount check only when the attempt has no amount to compare', () => {
+    expect(
+      findWebhookMismatches(
+        correlationFor({ amount: null }),
+        snapshot({ amount: undefined }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('flags a restaurant, currency and reference that do not belong to the attempt', () => {
+    expect(
+      findWebhookMismatches(
+        correlationFor({}, 'restaurant-2'),
+        snapshot({ currency: 'USD', externalReference: 'other' }),
+      ),
+    ).toEqual(['RESTAURANT', 'CURRENCY', 'EXTERNAL_REFERENCE']);
   });
 });

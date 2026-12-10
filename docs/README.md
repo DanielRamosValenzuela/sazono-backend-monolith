@@ -58,6 +58,9 @@
 62. [62 Importar, exportar y copiar cartas entre sucursales](62-importar-exportar-cartas.md)
 63. [63 Reinicio de acceso de emergencia (solo propietarios)](63-reinicio-de-acceso-de-emergencia.md)
 64. [64 Teléfono de contacto del restaurante](64-telefono-de-contacto-del-restaurante.md)
+65. [65 Endurecimiento de seguridad, paquete 1](65-endurecimiento-de-seguridad-paquete-1.md)
+66. [66 Endurecimiento de seguridad: dinero, Webpay y límites del QR (paquete 2)](66-endurecimiento-de-seguridad-paquete-2-dinero.md)
+67. [67 Endurecimiento de seguridad: producción estricta y reembolsos (paquetes 3 y 4)](67-endurecimiento-de-seguridad-paquete-3-4.md)
 
 Nota: los números 34, 36, 42 y 47 no existen en esta carpeta: son documentos de diseño del repositorio raíz (estado de cuenta mensual, preparación tributaria, combos y análisis de confirmaciones de UX). El contrato implementado de los estados de cuenta mensuales de plataforma, incluida la reemisión, está en el doc 14.
 

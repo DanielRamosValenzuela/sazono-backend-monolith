@@ -3,6 +3,8 @@ import { validateEnvironment } from './validate-environment';
 const base = {
   NODE_ENV: 'production',
   PRINTING_PAIRING_SECRET: 'p'.repeat(32),
+  PAYMENTS_ENCRYPTION_KEY: 'EKlKDjUNr1R6j5csePr/2aE14UEF7XAldGQ0sl4IFgw=',
+  PROXY_SHARED_SECRET: 'x'.repeat(32),
   JWT_ACCESS_TOKEN_SECRET: 'a'.repeat(40),
   JWT_REFRESH_TOKEN_SECRET: 'r'.repeat(40),
   SUPABASE_URL: 'https://example.supabase.co',

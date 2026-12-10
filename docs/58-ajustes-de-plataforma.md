@@ -25,7 +25,7 @@ Desde la ronda 6 los valores operativos de la plataforma se guardan en la base y
 | `mail.leadNotifyEmails` | `LEAD_NOTIFY_EMAILS` | lista de hasta 5 correos | vacía = administradores de plataforma activos |
 | `staffApp.minVersionCode` | `STAFF_APP_MIN_VERSION_CODE` | entero 0 a 1000000 | sensible y público; subirlo bloquea las tablets con versión menor |
 | `staffApp.latestVersionName` | `STAFF_APP_LATEST_VERSION_NAME` | texto hasta 20 | público |
-| `staffApp.downloadUrl` | `STAFF_APP_DOWNLOAD_URL` | URL `https` sin credenciales | público |
+| `staffApp.downloadUrl` | `STAFF_APP_DOWNLOAD_URL` | URL `https` sin credenciales | sensible (exige motivo) y público; un valor `http` del entorno se ignora (doc 65) |
 | `realtime.branchPulseEnabled` | `BRANCH_PULSE_ENABLED` | booleano | apagarlo es siempre seguro: las pantallas vuelven al sondeo |
 
 Todas las variables de entorno de la tabla siguen declaradas (siguen funcionando como respaldo). Se pueden quitar de Render sin romper nada una vez configuradas desde el panel. Para añadir un ajuste: una entrada en `src/modules/platform-settings/application/settings-registry.ts` (tipo, validación, etiquetas es/en, entorno de respaldo) y un cambio de consumidor; no hace falta migración.

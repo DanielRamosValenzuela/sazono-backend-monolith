@@ -3,6 +3,8 @@ import { validateEnvironment } from './validate-environment';
 const validProduction = {
   NODE_ENV: 'production',
   PRINTING_PAIRING_SECRET: 'p'.repeat(32),
+  PAYMENTS_ENCRYPTION_KEY: 'EKlKDjUNr1R6j5csePr/2aE14UEF7XAldGQ0sl4IFgw=',
+  PROXY_SHARED_SECRET: 'x'.repeat(32),
   JWT_ACCESS_TOKEN_SECRET: 'a'.repeat(40),
   JWT_REFRESH_TOKEN_SECRET: 'r'.repeat(40),
   SUPABASE_URL: 'https://example.supabase.co',
@@ -92,15 +94,22 @@ describe('validateEnvironment swagger default', () => {
     ).toBe(false);
   });
 
-  it('honours an explicit value in every environment', () => {
+  it('honours an explicit value outside production and refuses true in production', () => {
     expect(
-      validateEnvironment({ ...validProduction, SWAGGER_ENABLED: 'true' })
+      validateEnvironment({ NODE_ENV: 'development', SWAGGER_ENABLED: 'true' })
         .SWAGGER_ENABLED,
     ).toBe(true);
     expect(
       validateEnvironment({ NODE_ENV: 'development', SWAGGER_ENABLED: 'false' })
         .SWAGGER_ENABLED,
     ).toBe(false);
+    expect(
+      validateEnvironment({ ...validProduction, SWAGGER_ENABLED: 'false' })
+        .SWAGGER_ENABLED,
+    ).toBe(false);
+    expect(() =>
+      validateEnvironment({ ...validProduction, SWAGGER_ENABLED: 'true' }),
+    ).toThrow('SWAGGER_ENABLED no puede ser true');
   });
 });
 
@@ -128,17 +137,21 @@ describe('validateEnvironment simulated card terminals', () => {
     ).toBe(false);
   });
 
-  it('honours an explicit value in every environment', () => {
+  it('honours an explicit value outside production and refuses true in production', () => {
     expect(
-      validateEnvironment({
-        ...validProduction,
-        CARD_TERMINALS_ALLOW_SIMULATED: 'true',
-      }).CARD_TERMINALS_ALLOW_SIMULATED,
+      validateEnvironment({ CARD_TERMINALS_ALLOW_SIMULATED: 'true' })
+        .CARD_TERMINALS_ALLOW_SIMULATED,
     ).toBe(true);
     expect(
       validateEnvironment({ CARD_TERMINALS_ALLOW_SIMULATED: 'false' })
         .CARD_TERMINALS_ALLOW_SIMULATED,
     ).toBe(false);
+    expect(() =>
+      validateEnvironment({
+        ...validProduction,
+        CARD_TERMINALS_ALLOW_SIMULATED: 'true',
+      }),
+    ).toThrow('CARD_TERMINALS_ALLOW_SIMULATED no puede ser true');
   });
 });
 

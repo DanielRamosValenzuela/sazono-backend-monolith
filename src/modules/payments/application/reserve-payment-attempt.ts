@@ -8,6 +8,7 @@ import {
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { isUniqueViolation } from '../../orders/application/order-idempotency';
 import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
+import { assertNoRejectedAttemptBurst } from './assert-no-rejected-attempt-burst';
 import { billNotPayableException } from './bill-not-payable';
 import { PAYMENT_IN_PROGRESS_BODY } from './payment-attempt-idempotency';
 import { PAYABLE_PARTICIPANT_STATUSES } from './reconcile-bill-split';
@@ -53,6 +54,8 @@ export async function reservePaymentAttempt(
   prisma: PrismaService,
   input: ReservePaymentAttemptInput,
 ): Promise<PaymentAttempt> {
+  await assertNoRejectedAttemptBurst(prisma, input.billId);
+
   try {
     return await prisma.$transaction(async (tx) => {
       const bill =

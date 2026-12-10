@@ -150,6 +150,48 @@ describe('serializeLoggedRequest', () => {
       remoteAddress: '1.2.3.4',
     });
   });
+
+  it.each([
+    [
+      '/api/v1/qr/tables/Zx9-secretQrToken/menu',
+      '/api/v1/qr/tables/[token]/menu',
+    ],
+    [
+      '/api/v1/qr/tables/Zx9-secretQrToken/bill/splits/current/cancel?x=1',
+      '/api/v1/qr/tables/[token]/bill/splits/current/cancel',
+    ],
+    [
+      '/api/v1/qr/tables/Zx9-secretQrToken/orders/0b9f/pay/redirect',
+      '/api/v1/qr/tables/[token]/orders/0b9f/pay/redirect',
+    ],
+    [
+      '/api/v1/qr/split-participants/part-secret-token/pay',
+      '/api/v1/qr/split-participants/[token]/pay',
+    ],
+    [
+      '/api/v1/qr/split-participants/part-secret-token',
+      '/api/v1/qr/split-participants/[token]',
+    ],
+    ['/api/v1/QR/Tables/Zx9-secretQrToken', '/api/v1/QR/Tables/[token]'],
+  ])('masks the token segment of %s', (url, expected) => {
+    const serialized = serializeLoggedRequest({ method: 'GET', url });
+
+    expect(serialized.url).toBe(expected);
+    expect(JSON.stringify(serialized)).not.toMatch(/secret/i);
+  });
+
+  it('keeps staff routes that share a segment name readable', () => {
+    expect(
+      serializeLoggedRequest({ url: '/api/v1/floor/tables/9d1c/qr?x=1' }).url,
+    ).toBe('/api/v1/floor/tables/9d1c/qr');
+    expect(
+      serializeLoggedRequest({ url: '/api/v1/orders/9d1c/items' }).url,
+    ).toBe('/api/v1/orders/9d1c/items');
+  });
+
+  it('handles a missing url', () => {
+    expect(serializeLoggedRequest({}).url).toBe('');
+  });
 });
 
 describe('buildHttpLoggerOptions', () => {

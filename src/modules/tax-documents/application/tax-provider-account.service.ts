@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
+import { assertRestaurantOwner } from '../../../common/branch-access/restaurant-owner';
 import { SecretCipherService } from '../../../common/crypto/secret-cipher.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -99,9 +100,11 @@ export class TaxProviderAccountService {
     dto: PutTaxProviderDto,
     meta: RequestMeta,
   ): Promise<TaxProviderStateDto> {
-    const context = await this.branchAccess.ensureAccess(authUser, branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.ensureOwnerAccess(
+      authUser,
+      branchId,
+      'conectar el proveedor de documentos tributarios',
+    );
     const restaurant = await this.prisma.restaurant.findUniqueOrThrow({
       where: { id: context.restaurantId },
       select: {
@@ -264,9 +267,11 @@ export class TaxProviderAccountService {
     branchId: string,
     meta: RequestMeta,
   ): Promise<TaxProviderStateDto> {
-    const context = await this.branchAccess.ensureAccess(authUser, branchId, [
-      Role.ADMIN,
-    ]);
+    const context = await this.ensureOwnerAccess(
+      authUser,
+      branchId,
+      'desconectar el proveedor de documentos tributarios',
+    );
 
     await this.prisma.$transaction(async (tx) => {
       const result = await tx.restaurantTaxProviderAccount.updateMany({
@@ -330,6 +335,23 @@ export class TaxProviderAccountService {
         environment: account.environment,
       },
     };
+  }
+
+  private async ensureOwnerAccess(
+    authUser: JwtPayload,
+    branchId: string,
+    action: string,
+  ) {
+    const context = await this.branchAccess.ensureAccess(authUser, branchId, [
+      Role.ADMIN,
+    ]);
+
+    assertRestaurantOwner(
+      await this.branchAccess.getStaffContext(authUser),
+      action,
+    );
+
+    return context;
   }
 
   private async assertNoPendingInOtherEnvironment(

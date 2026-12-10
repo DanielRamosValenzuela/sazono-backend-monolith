@@ -32,6 +32,7 @@ import type {
 import { computeLineRefundAmount } from '../domain/refund-items';
 import {
   cashierRefundDayTotal,
+  effectiveCashierRefundLimit,
   refundBusinessDayWindow,
 } from './cashier-refund-day-total';
 import { enqueueCreditNoteForRefund } from '../../billing/application/create-pending-credit-note.service';
@@ -248,7 +249,10 @@ export class RefundPaymentService {
     let approvedByStaffUserId: string | null = null;
     let approvalInfo: { limit: string; requiredTotal: string } | null = null;
 
-    const limit = isAdmin ? null : (settings?.cashierRefundLimit ?? null);
+    const limit = effectiveCashierRefundLimit(
+      isAdmin,
+      settings?.cashierRefundLimit,
+    );
     const dayWindow = refundBusinessDayWindow(now, timeZone, startHour);
 
     const needsApproval = async (
@@ -265,8 +269,9 @@ export class RefundPaymentService {
         requiredTotal: requiredTotal.toString(),
       });
       return new ForbiddenException({
-        message:
-          'Este reembolso supera el limite diario del cajero. Requiere el PIN de un administrador.',
+        message: cap.isZero()
+          ? 'Los reembolsos del cajero requieren el PIN de un administrador.'
+          : 'Este reembolso supera el limite diario del cajero. Requiere el PIN de un administrador.',
         code: 'REFUND_NEEDS_APPROVAL',
         limit: cap.toString(),
         dayRefunded: dayTotal.toString(),

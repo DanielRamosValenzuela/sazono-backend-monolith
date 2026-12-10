@@ -14,6 +14,7 @@ import {
 import type { PaymentRefundsResponseDto } from '../presentation/http/dto/refunds.dto';
 import {
   cashierRefundDayTotal,
+  effectiveCashierRefundLimit,
   refundBusinessDayWindow,
 } from './cashier-refund-day-total';
 import {
@@ -95,9 +96,10 @@ export class ListPaymentRefundsService {
       });
     }
 
-    const cashierLimit = isAdmin
-      ? null
-      : (payment.bill.branch.settings?.cashierRefundLimit ?? null);
+    const cashierLimit = effectiveCashierRefundLimit(
+      isAdmin,
+      payment.bill.branch.settings?.cashierRefundLimit,
+    );
     const dayWindow = refundBusinessDayWindow(new Date(), timeZone, startHour);
     const [settings, refunds, dayTotal] = await Promise.all([
       this.prisma.branchSettings.findUnique({ where: { branchId } }),

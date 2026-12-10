@@ -17,7 +17,7 @@ import {
 } from '@prisma/client';
 import type { AuditService } from '../../common/audit/audit.service';
 import type { PrismaService } from '../../common/prisma/prisma.service';
-import { AuthService } from './auth.service';
+import { AuthService, PIN_SALT_ROUNDS } from './auth.service';
 import { LoginProfileType } from './dto/login.dto';
 import type { LoginAttemptsService } from './application/login-attempts.service';
 import { PasswordRejectedError } from './application/ports/auth-provider.port';
@@ -406,6 +406,7 @@ describe('AuthService PIN login', () => {
     staffUser: {
       findUnique: staffUserFindUniqueMock,
       update: staffUserUpdateMock,
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     $queryRaw: queryRawMock,
   } as unknown as PrismaService;
@@ -633,8 +634,9 @@ describe('AuthService.verifyStaffPin', () => {
     { attempts, locked_until: lockedUntil },
   ];
   const queryRawMock = jest.fn().mockResolvedValue(reserved(1));
+  const pinUpgradeMock = jest.fn().mockResolvedValue({ count: 1 });
   const prisma = {
-    staffUser: { update: staffUserUpdateMock },
+    staffUser: { update: staffUserUpdateMock, updateMany: pinUpgradeMock },
     $queryRaw: queryRawMock,
   } as unknown as PrismaService;
   const service = new AuthService(
@@ -814,6 +816,93 @@ describe('AuthService.verifyStaffPin', () => {
     ).resolves.toMatchObject({ outcome: 'INVALID' });
     expect(queryRawMock).not.toHaveBeenCalled();
   });
+
+  describe('hash cost upgrade', () => {
+    it('hashes new PINs at cost 12', () => {
+      expect(PIN_SALT_ROUNDS).toBe(12);
+    });
+
+    it.each([
+      ['cost 4', bcrypt.hashSync('1234', 4)],
+      ['cost 10', bcrypt.hashSync('1234', 10)],
+    ])(
+      'verifies an old %s hash and re-hashes it at cost 12 guarded by the old hash',
+      async (_label, oldHash) => {
+        await expect(
+          service.verifyStaffPin(
+            { ...subject, pinHash: oldHash },
+            '1234',
+            'LOGIN',
+          ),
+        ).resolves.toEqual({ outcome: 'OK' });
+
+        expect(pinUpgradeMock).toHaveBeenCalledTimes(1);
+        const args = pinUpgradeMock.mock.calls[0][0] as {
+          where: { id: string; pinHash: string };
+          data: Record<string, string>;
+        };
+        expect(args.where).toEqual({ id: 'staff-1', pinHash: oldHash });
+        expect(Object.keys(args.data)).toEqual(['pinHash']);
+        expect(bcrypt.getRounds(args.data.pinHash)).toBe(PIN_SALT_ROUNDS);
+        expect(bcrypt.compareSync('1234', args.data.pinHash)).toBe(true);
+      },
+    );
+
+    it('also upgrades on a correct approval PIN', async () => {
+      await service.verifyStaffPin(subject, '1234', 'APPROVAL');
+
+      expect(pinUpgradeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not re-hash a hash that already has the current cost', async () => {
+      await expect(
+        service.verifyStaffPin(
+          { ...subject, pinHash: bcrypt.hashSync('1234', PIN_SALT_ROUNDS) },
+          '1234',
+          'LOGIN',
+        ),
+      ).resolves.toEqual({ outcome: 'OK' });
+
+      expect(pinUpgradeMock).not.toHaveBeenCalled();
+    });
+
+    it('does not re-hash after a wrong PIN', async () => {
+      await service.verifyStaffPin(subject, '0000', 'LOGIN');
+
+      expect(pinUpgradeMock).not.toHaveBeenCalled();
+    });
+
+    it('does not re-hash a locked or PIN-less user', async () => {
+      await service.verifyStaffPin(
+        { ...subject, pinLockedUntil: new Date(Date.now() + 60_000) },
+        '1234',
+        'LOGIN',
+      );
+      await service.verifyStaffPin(
+        { ...subject, pinHash: null },
+        '1234',
+        'LOGIN',
+      );
+
+      expect(pinUpgradeMock).not.toHaveBeenCalled();
+    });
+
+    it('still lets the user in when the upgrade write fails', async () => {
+      pinUpgradeMock.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.verifyStaffPin(subject, '1234', 'LOGIN'),
+      ).resolves.toEqual({ outcome: 'OK' });
+    });
+
+    it('is a no-op when the PIN changed between the check and the write', async () => {
+      pinUpgradeMock.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.verifyStaffPin(subject, '1234', 'LOGIN'),
+      ).resolves.toEqual({ outcome: 'OK' });
+    });
+  });
 });
 
 describe('AuthService.setPin', () => {
@@ -897,6 +986,7 @@ describe('AuthService.setPin', () => {
       status: StaffUserStatus.ACTIVE,
     });
     expect(bcrypt.compareSync('4827', updateArgs.data.pinHash)).toBe(true);
+    expect(bcrypt.getRounds(updateArgs.data.pinHash)).toBe(PIN_SALT_ROUNDS);
     expect(signInWithPasswordMock).not.toHaveBeenCalled();
     expect(auditRecordMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -1203,6 +1293,7 @@ describe('AuthService restaurant status, lockout and sessions', () => {
       findMany: staffUserFindManyMock,
       findUnique: staffUserFindUniqueMock,
       update: staffUserUpdateMock,
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     $queryRaw: jest
       .fn()

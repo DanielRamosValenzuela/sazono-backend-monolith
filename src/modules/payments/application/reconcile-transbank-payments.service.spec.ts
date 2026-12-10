@@ -1,14 +1,17 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { PaymentAttemptStatus } from '@prisma/client';
 import type { PaymentAttempt } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import { UNRECONCILED_APPROVAL_FAILURE_REASON } from '../domain/redirect-failure-reasons';
+import { MANUAL_RECONCILIATION_FAILURE_REASON } from './approved-charge-compensation.service';
 import type { ConfirmRedirectPaymentService } from './confirm-redirect-payment.service';
 import { ReconcileTransbankPaymentsService } from './reconcile-transbank-payments.service';
 
 describe('ReconcileTransbankPaymentsService', () => {
   const findManyMock = jest.fn();
+  const findUniqueMock = jest.fn();
   const prisma = {
-    paymentAttempt: { findMany: findManyMock },
+    paymentAttempt: { findMany: findManyMock, findUnique: findUniqueMock },
   } as unknown as PrismaService;
 
   const reconcilePendingAttemptMock = jest.fn();
@@ -50,6 +53,10 @@ describe('ReconcileTransbankPaymentsService', () => {
         status: PaymentAttemptStatus.PENDING,
         providerReference: { not: null },
         createdAt: { lte: new Date('2026-07-27T12:20:00.000Z') },
+        OR: [
+          { failureReason: null },
+          { failureReason: { not: MANUAL_RECONCILIATION_FAILURE_REASON } },
+        ],
       },
       orderBy: { createdAt: 'asc' },
       take: 200,
@@ -73,6 +80,7 @@ describe('ReconcileTransbankPaymentsService', () => {
       rejected: 0,
       stillPending: 0,
       resolvedConcurrently: 0,
+      needsManualReview: 0,
     });
   });
 
@@ -92,6 +100,7 @@ describe('ReconcileTransbankPaymentsService', () => {
       rejected: 1,
       stillPending: 0,
       resolvedConcurrently: 0,
+      needsManualReview: 0,
     });
   });
 
@@ -119,16 +128,70 @@ describe('ReconcileTransbankPaymentsService', () => {
     expect(summary.stillPending).toBe(1);
   });
 
-  it('counts a ConflictException as resolved concurrently instead of a job failure', async () => {
+  it('counts a ConflictException as resolved concurrently when the attempt is no longer PENDING', async () => {
     const attempt = buildAttempt('attempt-5');
     findManyMock.mockResolvedValue([attempt]);
     reconcilePendingAttemptMock.mockRejectedValue(
       new ConflictException('El intento de pago ya fue resuelto.'),
     );
+    findUniqueMock.mockResolvedValue({
+      status: PaymentAttemptStatus.SUCCEEDED,
+    });
 
     const summary = await service.execute(10);
 
     expect(summary.resolvedConcurrently).toBe(1);
+    expect(summary.stillPending).toBe(0);
+  });
+
+  it('does not swallow a ConflictException while the attempt is still PENDING: it logs an error and counts it as pending', async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const attempt = buildAttempt('attempt-8');
+    findManyMock.mockResolvedValue([attempt]);
+    reconcilePendingAttemptMock.mockRejectedValue(
+      new ConflictException('El monto pagado supera el saldo pendiente.'),
+    );
+    findUniqueMock.mockResolvedValue({ status: PaymentAttemptStatus.PENDING });
+
+    const summary = await service.execute(10);
+
+    expect(summary.resolvedConcurrently).toBe(0);
+    expect(summary.stillPending).toBe(1);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('attempt-8'));
+    errorSpy.mockRestore();
+  });
+
+  it('tallies an approved charge that could be neither booked nor reversed as needing manual review and logs an error', async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const attempt = buildAttempt('attempt-9');
+    findManyMock.mockResolvedValue([attempt]);
+    reconcilePendingAttemptMock.mockResolvedValue({
+      kind: 'REJECTED',
+      failureReason: UNRECONCILED_APPROVAL_FAILURE_REASON,
+    });
+
+    const summary = await service.execute(10);
+
+    expect(summary.needsManualReview).toBe(1);
+    expect(summary.rejected).toBe(0);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('attempt-9'));
+    errorSpy.mockRestore();
+  });
+
+  it('is idempotent: a second run no longer sees the attempt that was reversed or flagged', async () => {
+    const attempt = buildAttempt('attempt-10');
+    findManyMock.mockResolvedValueOnce([attempt]).mockResolvedValueOnce([]);
+    reconcilePendingAttemptMock.mockResolvedValue({
+      kind: 'REJECTED',
+      failureReason: 'Cobro devuelto',
+    });
+
+    const first = await service.execute(10);
+    const second = await service.execute(10);
+
+    expect(first.rejected).toBe(1);
+    expect(second.scanned).toBe(0);
+    expect(reconcilePendingAttemptMock).toHaveBeenCalledTimes(1);
   });
 
   it('keeps processing remaining attempts when one of them throws an unexpected error', async () => {
@@ -157,6 +220,7 @@ describe('ReconcileTransbankPaymentsService', () => {
       rejected: 0,
       stillPending: 0,
       resolvedConcurrently: 0,
+      needsManualReview: 0,
     });
     expect(reconcilePendingAttemptMock).not.toHaveBeenCalled();
   });

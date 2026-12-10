@@ -10,7 +10,6 @@ import {
   BillStatus,
   BillSplitParticipantStatus,
   OrderStatus,
-  PaymentAttemptStatus,
   Prisma,
   TableStatus,
 } from '@prisma/client';
@@ -18,7 +17,6 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { computeOrderChargeDelta } from '../../orders/application/apply-order-charge-to-bill';
 import { ACTIVE_TABLE_SESSION_STATUSES } from '../../floor/domain/active-table-session-statuses';
 import { assertNever } from '../domain/assert-never';
-import { assertNoActiveTerminalCharge } from './assert-no-active-terminal-charge';
 import { assertSplitAllowsPartialPayment } from './assert-split-allows-partial-payment';
 import { assertQrOrderSessionActive } from './assert-qr-order-session-active';
 import { assertTipWithinLimit } from './assert-tip-within-limit';
@@ -33,7 +31,10 @@ import type {
   GatewayChargeOutcome,
   GatewayPendingChargeOutcome,
 } from './ports/payment-gateway.port';
-import { PARTICIPANT_NOT_PAYABLE_BODY } from './reserve-payment-attempt';
+import {
+  PARTICIPANT_NOT_PAYABLE_BODY,
+  reservePaymentAttempt,
+} from './reserve-payment-attempt';
 import { PAYMENT_IN_REVIEW_MESSAGE } from './require-settled-charge';
 import type {
   RedirectPaymentResponseDto,
@@ -135,17 +136,13 @@ export class StartRedirectPaymentService {
       dto.provider,
     );
 
-    await assertNoActiveTerminalCharge(this.prisma, order.billId);
-
-    const attempt = await this.prisma.paymentAttempt.create({
-      data: {
-        orderId: order.id,
-        billId: order.billId,
-        amount: paidAmount,
-        tipAmount: tipDelta,
-        provider: resolvedGateway.gateway.providerName,
-        status: PaymentAttemptStatus.PENDING,
-      },
+    const attempt = await reservePaymentAttempt(this.prisma, {
+      billId: order.billId,
+      orderId: order.id,
+      amount: paidAmount,
+      tipAmount: tipDelta,
+      provider: resolvedGateway.gateway.providerName,
+      checkPaymentInReview: true,
     });
 
     return this.beginRedirect(
@@ -272,17 +269,13 @@ export class StartRedirectPaymentService {
       dto.provider,
     );
 
-    await assertNoActiveTerminalCharge(this.prisma, bill.id);
-
-    const attempt = await this.prisma.paymentAttempt.create({
-      data: {
-        billId: bill.id,
-        billSplitParticipantId: participant.id,
-        amount: paidAmount,
-        tipAmount: tipDelta,
-        provider: resolvedGateway.gateway.providerName,
-        status: PaymentAttemptStatus.PENDING,
-      },
+    const attempt = await reservePaymentAttempt(this.prisma, {
+      billId: bill.id,
+      amount: paidAmount,
+      tipAmount: tipDelta,
+      provider: resolvedGateway.gateway.providerName,
+      participant: { id: participant.id, paidAmount: participant.paidAmount },
+      checkPaymentInReview: true,
     });
 
     return this.beginRedirect(
@@ -327,16 +320,13 @@ export class StartRedirectPaymentService {
       dto.provider,
     );
 
-    await assertNoActiveTerminalCharge(this.prisma, bill.id);
-
-    const attempt = await this.prisma.paymentAttempt.create({
-      data: {
-        billId: bill.id,
-        amount: paidAmount,
-        tipAmount: tipDelta,
-        provider: resolvedGateway.gateway.providerName,
-        status: PaymentAttemptStatus.PENDING,
-      },
+    const attempt = await reservePaymentAttempt(this.prisma, {
+      billId: bill.id,
+      amount: paidAmount,
+      tipAmount: tipDelta,
+      provider: resolvedGateway.gateway.providerName,
+      principalAmount: amount,
+      checkPaymentInReview: true,
     });
 
     return this.beginRedirect(

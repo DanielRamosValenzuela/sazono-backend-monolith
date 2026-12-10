@@ -67,6 +67,7 @@ function build() {
         state.lockedUntil = null;
         return Promise.resolve({});
       }),
+      updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
     },
     $queryRaw: jest.fn((sql: { values: unknown[] }) => {
       if (state.lockedUntil && state.lockedUntil > new Date()) {

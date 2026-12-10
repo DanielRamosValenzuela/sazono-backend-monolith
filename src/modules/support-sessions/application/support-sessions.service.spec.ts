@@ -140,6 +140,22 @@ describe('SupportSessionsService', () => {
       expect(result).not.toHaveProperty('refreshToken');
     });
 
+    it('signs the support token with HS256 only', async () => {
+      const result = await service.start(adminToken, dto, META);
+      const decoded = jwt.decode<{ header: { alg: string } }>(
+        result.accessToken,
+        { complete: true },
+      );
+
+      expect(decoded.header.alg).toBe('HS256');
+      expect(() =>
+        jwt.verify(result.accessToken, {
+          secret: SECRET,
+          algorithms: ['HS256'],
+        }),
+      ).not.toThrow();
+    });
+
     it('returns the contract shape and persists the same expiry as the token', async () => {
       const result = await service.start(adminToken, dto, META);
       const created = (

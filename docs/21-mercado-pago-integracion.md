@@ -234,6 +234,12 @@ cada `DEFERRED` con el marcador `webhook_deferred` para poder armar una alerta.
   restaurante via `PAYMENT_GATEWAY_RESOLVER` y usa
   `getPayment().externalReference` (el `attemptId` original enviado como
   `external_reference` al cobrar) para encontrar el `PaymentAttempt`.
+- **Verificacion contra el intento (doc 65)**: antes de aplicar nada, el monto, la
+  moneda y el `external_reference` del pago reconsultado deben coincidir con el
+  intento (`attempt.amount`, que ya incluye la propina; moneda del restaurante; id del
+  intento) y, en el camino por `user_id`, el restaurante de la cuenta debe ser el del
+  intento. Si algo no coincide no se marca pagado, se registra `PAYMENT_WEBHOOK_MISMATCH`
+  en `audit_logs` y un log `webhook_mismatch`, y Mercado Pago recibe 200 igual.
 - **Siempre** reconsulta `gateway.getPayment(dataId)` antes de decidir
   (reusa la respuesta si el fallback anterior ya tuvo que pedirla): la
   notificacion en si nunca trae el estado del pago para el topico `payment`,

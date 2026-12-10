@@ -58,6 +58,7 @@ describe('AuthService sessions', () => {
       findMany: staffUserFindManyMock,
       findUnique: staffUserFindUniqueMock,
       update: staffUserUpdateMock,
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   } as unknown as PrismaService;
 

@@ -64,11 +64,17 @@ export function resolveSupportSessionProps(
     : {};
 }
 
+const PUBLIC_TOKEN_PATH = /(\/qr\/(?:tables|split-participants)\/)[^/]+/gi;
+
+export function maskTokenSegments(path: string): string {
+  return path.replace(PUBLIC_TOKEN_PATH, '$1[token]');
+}
+
 export function serializeLoggedRequest(req: SerializedRequest) {
   return {
     id: req.id,
     method: req.method,
-    url: (req.url ?? '').split('?')[0],
+    url: maskTokenSegments((req.url ?? '').split('?')[0]),
     remoteAddress: req.remoteAddress,
   };
 }

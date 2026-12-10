@@ -17,6 +17,7 @@ import {
   supportSessionLimitError,
   supportSessionNotFoundError,
 } from '../../auth/application/impersonation.errors';
+import { JWT_ALGORITHM } from '../../auth/application/jwt-algorithm';
 import { RefreshSessionService } from '../../auth/application/refresh-session.service';
 import { LoginProfileType } from '../../auth/dto/login.dto';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
@@ -333,6 +334,7 @@ export class SupportSessionsService {
       secret:
         this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET') ??
         'change-me',
+      algorithm: JWT_ALGORITHM,
       expiresIn: SUPPORT_SESSION_TTL_SECONDS,
     });
   }

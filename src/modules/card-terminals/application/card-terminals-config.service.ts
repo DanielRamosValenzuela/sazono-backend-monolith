@@ -33,6 +33,20 @@ export class CardTerminalsConfigService {
     return this.config.get<boolean>('CARD_TERMINALS_ALLOW_SIMULATED') ?? true;
   }
 
+  get testModeAllowed(): boolean {
+    return this.config.get<string>('NODE_ENV') !== 'production';
+  }
+
+  assertTestModeAllowed(testMode: unknown): void {
+    if (testMode === true && !this.testModeAllowed) {
+      throw new BadRequestException({
+        message:
+          'El modo de prueba de los terminales de tarjeta no está permitido en producción.',
+        code: 'TERMINAL_TEST_MODE_DISABLED',
+      });
+    }
+  }
+
   assertAdapterAllowed(adapter: CardTerminalAdapter): void {
     if (adapter === CardTerminalAdapter.SIMULATED && !this.allowSimulated) {
       throw new BadRequestException({

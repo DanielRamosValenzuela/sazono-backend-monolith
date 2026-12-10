@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import { JwtService } from '@nestjs/jwt';
 
+import { JWT_ALGORITHM } from '../../modules/auth/application/jwt-algorithm';
+
 type TrackedRequest = {
   ip?: string;
   headers?: Record<string, string | string[] | undefined>;
@@ -132,9 +134,13 @@ export function createThrottleTracker(
   accessTokenSecret: string,
   refreshTokenSecret?: string,
 ) {
-  const jwtService = new JwtService({ secret: accessTokenSecret });
+  const verifyOptions = { algorithms: [JWT_ALGORITHM] };
+  const jwtService = new JwtService({
+    secret: accessTokenSecret,
+    verifyOptions,
+  });
   const refreshJwtService = refreshTokenSecret
-    ? new JwtService({ secret: refreshTokenSecret })
+    ? new JwtService({ secret: refreshTokenSecret, verifyOptions })
     : undefined;
 
   return (req: TrackedRequest): string => {

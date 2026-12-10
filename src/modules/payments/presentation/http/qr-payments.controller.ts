@@ -15,6 +15,7 @@ import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { QR_TOKEN_THROTTLE } from '../../../../common/http/qr-token-throttle-tracker';
 import { CancelBillSplitService } from '../../application/cancel-bill-split.service';
 import { CreateDinerBillSplitService } from '../../application/create-diner-bill-split.service';
 import { GetBillSplitParticipantService } from '../../application/get-bill-split-participant.service';
@@ -186,6 +187,7 @@ export class QrPaymentsController {
   }
 
   @Post('tables/:qrToken/orders/:orderId/pay')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Aprueba el prepago de una orden QR: carga la cuenta y enruta a estaciones. Endpoint publico.',
@@ -206,6 +208,7 @@ export class QrPaymentsController {
   }
 
   @Post('tables/:qrToken/orders/:orderId/pay/redirect')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Inicia el prepago de una orden QR con una pasarela de redireccion (ej. Transbank Webpay). Devuelve los datos para el form-POST hacia la pasarela. Endpoint publico.',
@@ -223,6 +226,7 @@ export class QrPaymentsController {
   }
 
   @Post('tables/:qrToken/bill/payments')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Paga total o parcialmente la cuenta abierta de la mesa desde el QR. Endpoint publico.',
@@ -241,6 +245,7 @@ export class QrPaymentsController {
   }
 
   @Post('tables/:qrToken/bill/payments/redirect')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Inicia el pago de la cuenta abierta de la mesa con una pasarela de redireccion (ej. Transbank Webpay). Devuelve los datos para el form-POST hacia la pasarela. Endpoint publico.',
@@ -264,6 +269,7 @@ export class QrPaymentsController {
   }
 
   @Post('split-participants/:participantToken/pay')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Paga la parte pendiente de un participante del split usando su token. Endpoint publico.',
@@ -282,6 +288,7 @@ export class QrPaymentsController {
   }
 
   @Post('split-participants/:participantToken/pay/redirect')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
       'Inicia el pago de la parte pendiente de un participante del split con una pasarela de redireccion (ej. Transbank Webpay). Devuelve los datos para el form-POST hacia la pasarela. Endpoint publico.',

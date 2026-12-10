@@ -1089,7 +1089,7 @@ Fragmento de la respuesta de un cajero con tope configurado:
 }
 ```
 
-`dailyLimit` es `null` para un `ADMIN`, para un `SUPERVISOR` sin rol `CASHIER` (no puede reembolsar) y cuando la sucursal no configuró `cashierRefundLimit`.
+`dailyLimit` es `null` para un `ADMIN` y para un `SUPERVISOR` sin rol `CASHIER` (no puede reembolsar). Si la sucursal no configuró `cashierRefundLimit`, un cajero recibe `dailyLimit` con `limit: "0"` (vacío equivale a 0: todo reembolso exige el PIN de un administrador).
 
 ### Contexto del participante de un split (doc 13)
 

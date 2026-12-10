@@ -139,6 +139,8 @@ export class CardTerminalsService {
     const externalId = dto.externalId?.trim() || null;
     const config = sanitizeTerminalConfig(dto.config);
 
+    this.terminalsConfig.assertTestModeAllowed(config.testMode);
+
     await this.assertLiveTerminalKnown(
       context.restaurantId,
       dto.adapter,
@@ -201,6 +203,12 @@ export class CardTerminalsService {
 
     if (dto.active === false) {
       await this.assertNoActiveCharge(terminalId);
+    }
+
+    if (dto.config !== undefined) {
+      this.terminalsConfig.assertTestModeAllowed(
+        sanitizeTerminalConfig(dto.config).testMode,
+      );
     }
 
     if (dto.externalId !== undefined || dto.config !== undefined) {

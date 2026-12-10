@@ -302,6 +302,24 @@ describe('PlatformSettingsService reads', () => {
       requiresReason: true,
       source: 'default',
     });
+    expect(byKey.get('staffApp.downloadUrl')).toMatchObject({
+      requiresReason: true,
+      sensitivity: 'high',
+    });
+    expect(byKey.get('staffApp.latestVersionName')).toMatchObject({
+      requiresReason: false,
+    });
+  });
+
+  it('ignores a non https download link coming from the environment', async () => {
+    const { service } = build({
+      env: { STAFF_APP_DOWNLOAD_URL: 'http://x.cl/app.apk' },
+    });
+
+    await service.refresh();
+
+    expect(service.get('staffApp.downloadUrl')).toBeNull();
+    expect(service.sourceOf('staffApp.downloadUrl')).toBe('default');
   });
 });
 
@@ -488,6 +506,96 @@ describe('PlatformSettingsService updates', () => {
       expect.anything(),
       expect.objectContaining({ reason: 'Nuevo dominio verificado' }),
     );
+  });
+
+  it('requires a reason to change the public staff app download link and stores it', async () => {
+    const { service, record, prisma } = build();
+    const change = {
+      key: 'staffApp.downloadUrl',
+      expectedVersion: 0,
+      value: 'https://play.google.com/store/apps/details?id=cl.sazono',
+    };
+
+    await expect(
+      service.update(ACTOR, { changes: [change] }, META),
+    ).rejects.toMatchObject({ response: { code: 'SETTING_REASON_REQUIRED' } });
+    await expect(
+      service.update(ACTOR, { changes: [change], reason: 'corto' }, META),
+    ).rejects.toMatchObject({ response: { code: 'SETTING_REASON_REQUIRED' } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+
+    await service.update(
+      ACTOR,
+      { changes: [change], reason: ' Pasamos a la tienda oficial ' },
+      META,
+    );
+
+    expect(record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ reason: 'Pasamos a la tienda oficial' }),
+    );
+  });
+
+  it('also requires a reason to reset the download link back to the environment value', async () => {
+    const { service, prisma } = build({
+      rows: [row('staffApp.downloadUrl', 'https://x.cl/app.apk', 2)],
+    });
+
+    await expect(
+      service.update(
+        ACTOR,
+        {
+          changes: [
+            { key: 'staffApp.downloadUrl', expectedVersion: 2, reset: true },
+          ],
+        },
+        META,
+      ),
+    ).rejects.toMatchObject({ response: { code: 'SETTING_REASON_REQUIRED' } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects an http download link before asking for the reason', async () => {
+    const { service } = build();
+
+    await expect(
+      service.update(
+        ACTOR,
+        {
+          changes: [
+            {
+              key: 'staffApp.downloadUrl',
+              expectedVersion: 0,
+              value: 'http://x.cl/app.apk',
+            },
+          ],
+          reason: 'Cambio de enlace de descarga',
+        },
+        META,
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'SETTING_INVALID_VALUE', rule: 'https_required' },
+    });
+  });
+
+  it('keeps the other staff app fields without a reason when only the version name changes', async () => {
+    const { service } = build();
+
+    await expect(
+      service.update(
+        ACTOR,
+        {
+          changes: [
+            {
+              key: 'staffApp.latestVersionName',
+              expectedVersion: 0,
+              value: '1.5.0',
+            },
+          ],
+        },
+        META,
+      ),
+    ).resolves.toBeDefined();
   });
 
   it('warns when the minimum app version goes up', async () => {

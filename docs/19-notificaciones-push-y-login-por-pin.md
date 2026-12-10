@@ -73,7 +73,8 @@ simplemente tiene `pinHash: null`.
 
 ### Endpoints (`AuthController`/`AuthService`)
 
-- `POST /auth/pin/set` (`JwtAuthGuard`): guarda `bcrypt.hash(pin, 10)` para el
+- `POST /auth/pin/set` (`JwtAuthGuard`): guarda `bcrypt.hash(pin, 12)` (costo `PIN_SALT_ROUNDS`; los PIN
+  guardados con costo 10 siguen validando y se re-hashean a 12 al primer PIN correcto, doc 65) para el
   `profileId` del token. Rechaza con `403` si el perfil autenticado no es `STAFF`.
 - `POST /auth/pin/login` (público, `@Throttle({ limit: 10, ttl: 60_000 })` además del
   `ThrottlerGuard` global): recibe `{ staffUserId, pin }`. El flujo:

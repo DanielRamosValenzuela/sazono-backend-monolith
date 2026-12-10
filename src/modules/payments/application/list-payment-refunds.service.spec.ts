@@ -219,7 +219,7 @@ describe('ListPaymentRefundsService', () => {
       });
     });
 
-    it('is null when the branch configured no cashier limit', async () => {
+    it('reports a limit of 0 to a cashier when the branch configured no cashier limit', async () => {
       const ctx = build([Role.CASHIER], {}, { limit: null });
 
       const result = await ctx.service.execute(
@@ -228,8 +228,11 @@ describe('ListPaymentRefundsService', () => {
         'payment-1',
       );
 
-      expect(result.dailyLimit).toBeNull();
-      expect(ctx.prisma.refund.aggregate).not.toHaveBeenCalled();
+      expect(result.dailyLimit).toEqual({
+        limit: '0',
+        used: '0',
+        remaining: '0',
+      });
     });
 
     it.each([[Role.ADMIN], [Role.SUPERVISOR]])(

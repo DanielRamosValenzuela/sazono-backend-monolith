@@ -18,6 +18,17 @@ export function refundBusinessDayWindow(
   };
 }
 
+export function effectiveCashierRefundLimit(
+  isAdmin: boolean,
+  configured: Prisma.Decimal | null | undefined,
+): Prisma.Decimal | null {
+  if (isAdmin) {
+    return null;
+  }
+
+  return configured ?? new Prisma.Decimal(0);
+}
+
 export async function cashierRefundDayTotal(
   client: Pick<Prisma.TransactionClient, 'refund'>,
   staffUserId: string,

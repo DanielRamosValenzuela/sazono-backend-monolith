@@ -8,9 +8,13 @@ La validación (`validateEnvironment`, enganchada en `ConfigModule.forRoot({ val
 
 - `JWT_ACCESS_TOKEN_SECRET` o `JWT_REFRESH_TOKEN_SECRET` tienen menos de 32 caracteres, empiezan con `change-me` (sin distinguir mayúsculas) o son iguales entre sí (`openssl rand -hex 32`).
 - Falta `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` o `DATABASE_URL` (una variable vacía o solo con espacios cuenta como faltante).
-- Faltan a la vez `PRINTING_PAIRING_SECRET` y `PAYMENTS_ENCRYPTION_KEY`: basta con una de las dos. `PRINTING_PAIRING_SECRET` firma los códigos de emparejamiento de impresión y, si no está, se usa `PAYMENTS_ENCRYPTION_KEY` (fuera de producción, sin ninguna de las dos, se usa un valor fijo de desarrollo).
+- Falta `PAYMENTS_ENCRYPTION_KEY`, no decodifica a 32 bytes en base64 o es un valor de ejemplo (casi todos sus bytes iguales, por ejemplo todo ceros). Se exige aunque no haya pasarela conectada.
+- Falta `PRINTING_PAIRING_SECRET` o es igual a `PAYMENTS_ENCRYPTION_KEY`. Ya no se usa la clave de cifrado como respaldo para firmar los códigos de emparejamiento de impresión (fuera de producción sí: sin ninguna de las dos se usa un valor fijo de desarrollo).
+- Falta `PROXY_SHARED_SECRET` (mínimo 32 caracteres, igual a `BACKEND_PROXY_SECRET` de la UI).
+- `PAYMENTS_QR_GATEWAY_REQUIRED=false` (aprobaría pagos QR sin cobrar), `CARD_TERMINALS_ALLOW_SIMULATED=true` o `SWAGGER_ENABLED=true`.
+- Está definida `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` (token de prueba de los terminales Point).
 
-El mensaje nombra las variables, nunca imprime sus valores, y junta los problemas de secretos JWT y de variables obligatorias en un solo error (`Configuración insegura para producción: ...`).
+El mensaje nombra las variables, nunca imprime sus valores, y junta todos los problemas de producción en un solo error (`Configuración insegura para producción: ...`). El detalle y la tabla de lo que debe fijar el dueño en Render están en `docs/67-endurecimiento-de-seguridad-paquete-3-4.md`. Todo esto solo vale con `NODE_ENV=production`: un QA sin esa variable sigue arrancando con los valores permisivos.
 
 Validaciones que cortan el arranque en cualquier entorno:
 
@@ -30,13 +34,13 @@ Defaults que dependen del entorno (se puede forzar con la variable explícita). 
 
 `BRANCH_PULSE_ENABLED` enciende el canal en vivo de sucursal (`GET /notifications/pulse`, espera de hasta 25 s por pantalla visible en `/staff` y `/staff/kitchen`). En producción viene apagado hasta que el dueño ponga `BRANCH_PULSE_ENABLED=true` en Render, después de confirmar el plan de Vercel del proxy (cada dispositivo mantiene una invocación abierta hasta 25 s). Apagado, el endpoint responde `{ enabled: false }` y las pantallas siguen con el sondeo. Estado en memoria de un solo proceso. Detalle en `docs/r5-d02-avisos-entre-roles.md`.
 
-Un QA que corra con `NODE_ENV=production` debe poner `SWAGGER_ENABLED=true` y `CARD_TERMINALS_ALLOW_SIMULATED=true` si quiere conservar `/docs` y los terminales simulados. Con la bandera en `false`, crear, reactivar o cobrar con un terminal `SIMULATED` responde 400 con `code: SIMULATED_TERMINALS_DISABLED`.
+Un QA que quiera conservar `/docs` y los terminales simulados debe correr SIN `NODE_ENV=production`: con esa variable, `SWAGGER_ENABLED=true` y `CARD_TERMINALS_ALLOW_SIMULATED=true` impiden el arranque. Con la bandera en `false`, crear, reactivar o cobrar con un terminal `SIMULATED` responde 400 con `code: SIMULATED_TERMINALS_DISABLED`.
 
 Otras variables que cambian el comportamiento en producción (el default del código vale en todos los entornos):
 
 | Variable | Default | Comportamiento |
 | --- | --- | --- |
-| `PAYMENTS_QR_GATEWAY_REQUIRED` | `true` | Con `true`, un pago QR de un restaurante sin pasarela utilizable se rechaza. Con `false` un restaurante sin pasarela conectada registra el pago QR sin cobro real (solo QA o demo) y en producción el arranque solo registra una advertencia: no falla. Un restaurante con cuenta conectada se rechaza igual sin checkout. Detalle en el doc 24 |
+| `PAYMENTS_QR_GATEWAY_REQUIRED` | `true` | Con `true`, un pago QR de un restaurante sin pasarela utilizable se rechaza. Con `false` un restaurante sin pasarela conectada registra el pago QR sin cobro real (solo QA o demo); con `NODE_ENV=production` el arranque falla si vale `false`. Un restaurante con cuenta conectada se rechaza igual sin checkout. Detalle en el doc 24 |
 | `CORS_ENABLED` y `CORS_ORIGIN` | `true` y `*` | En producción `CORS_ORIGIN=*` se ignora (ver "Cabeceras y CORS") |
 | `PROXY_SHARED_SECRET` | sin definir | Apagado: se usa la IP del socket. Definido (mínimo 32 caracteres) activa la IP real reenviada por la UI (ver la sección siguiente) |
 | `TRUST_PROXY_HOPS` | `0` (de 0 a 10) | Saltos de proxy confiables para `req.ip`; no se recomienda con una URL de backend pública |
@@ -44,16 +48,16 @@ Otras variables que cambian el comportamiento en producción (el default del có
 
 ## Referencia de variables de entorno
 
-Toda variable que lee el código está declarada y validada en `validate-environment.ts`, aparece en `.env.example` con su propósito y se describe aquí. Un valor vacío cuenta como no definido. Solo estas son obligatorias en producción: `JWT_ACCESS_TOKEN_SECRET`, `JWT_REFRESH_TOKEN_SECRET`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL` y una de `PRINTING_PAIRING_SECRET` o `PAYMENTS_ENCRYPTION_KEY`. Ninguna variable de las rondas 4 y 5 es obligatoria mientras su funcionalidad no se active (el spec `validate-environment.round5.spec.ts` arranca en producción con solo las obligatorias y comprueba que esta tabla, el código y `.env.example` listan las mismas variables).
+Toda variable que lee el código está declarada y validada en `validate-environment.ts`, aparece en `.env.example` con su propósito y se describe aquí. Un valor vacío cuenta como no definido. Solo estas son obligatorias en producción: `JWT_ACCESS_TOKEN_SECRET`, `JWT_REFRESH_TOKEN_SECRET`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `PAYMENTS_ENCRYPTION_KEY`, `PRINTING_PAIRING_SECRET` (distinta de la anterior) y `PROXY_SHARED_SECRET`; además hay valores prohibidos (ver "Configuración que falla cerrado en producción" y el doc 67). Ninguna variable de las rondas 4 y 5 es obligatoria mientras su funcionalidad no se active (el spec `validate-environment.round5.spec.ts` arranca en producción con solo las obligatorias y comprueba que esta tabla, el código y `.env.example` listan las mismas variables).
 
 La columna Producción dice qué debe poner el dueño en Render; "default" significa que no hace falta definirla.
 
 | Variable | Default | Qué hace | Producción |
 | --- | --- | --- | --- |
 | `NODE_ENV`, `PORT`, `API_PREFIX`, `LOG_LEVEL` | sin definir (fuera de producción), `3000`, `api`, `info` | Entorno, puerto, prefijo de rutas y nivel de log (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`) | `NODE_ENV=production`; el resto, default (Render inyecta `PORT`) |
-| `SWAGGER_ENABLED` | `true` fuera de producción, `false` en producción | Expone `/docs` | default |
+| `SWAGGER_ENABLED` | `true` fuera de producción, `false` en producción | Expone `/docs`; con `NODE_ENV=production` y `true` el arranque falla | default (o `false`) |
 | `CORS_ENABLED`, `CORS_ORIGIN` | `true`, `*` | CORS (ver "Cabeceras y CORS") | origen de la UI o `CORS_ENABLED=false` |
-| `TRUST_PROXY_HOPS`, `PROXY_SHARED_SECRET` | `0` (0 a 10), sin definir (mínimo 32 caracteres) | IP real del cliente detrás del proxy de la UI | `PROXY_SHARED_SECRET` igual a `BACKEND_PROXY_SECRET` de la UI |
+| `TRUST_PROXY_HOPS`, `PROXY_SHARED_SECRET` | `0` (0 a 10), sin definir (mínimo 32 caracteres) | IP real del cliente detrás del proxy de la UI | obligatoria: `PROXY_SHARED_SECRET` igual a `BACKEND_PROXY_SECRET` de la UI |
 | `THROTTLE_TTL_SECONDS`, `THROTTLE_LIMIT` | `60`, `100` | Límite de peticiones por ruta y cliente | subir `THROTTLE_LIMIT` si un local con varias tablets recibe 429 |
 | `JWT_ACCESS_TOKEN_SECRET`, `JWT_REFRESH_TOKEN_SECRET` | `change-me`, `change-me-refresh` (solo desarrollo) | Firman access y refresh tokens | obligatorias: secretos propios, distintos, de 32 caracteres o más |
 | `JWT_ACCESS_TOKEN_EXPIRES_IN`, `JWT_REFRESH_TOKEN_EXPIRES_IN` | `15m`, `30d` | Duración de los tokens. Formato: número con unidad opcional (`15m`, `8h`, `30d`, `3600`); otro formato impide el arranque. Cuando la variable falta manda el default de la validación (`15m`; el código ya no tiene un respaldo de `8h`); el `.env.example` la fija en `8h` solo como ejemplo | decisión del dueño: `8h` para una jornada sin renovaciones o `15m` con renovación automática de la UI |
@@ -68,22 +72,22 @@ La columna Producción dice qué debe poner el dueño en Render; "default" signi
 | `LEAD_NOTIFY_EMAILS` | sin definir (se avisa a los `platform_admin` activos) | Respaldo del ajuste `mail.leadNotifyEmails` del panel (hasta 5 correos que reciben el aviso de cada lead) | configurarlos en el panel |
 | `MAIL_REPLY_TO`, `MAIL_API_BASE_URL` | sin definir, `https://api.resend.com` | Respaldo del ajuste `mail.replyTo` y URL de la API de correo (`https` en producción; nunca editable desde el panel porque recibe la clave) | default |
 | `MAIL_TIMEOUT_MS`, `MAIL_WORKER_ENABLED`, `MAIL_WORKER_INTERVAL_MS`, `MAIL_WORKER_BATCH_SIZE`, `MAIL_MAX_ATTEMPTS`, `MAIL_RETRY_BASE_SECONDS` | `10000` (1000 a 60000), `true`, `10000` (2000 a 3600000), `10` (1 a 50), `6` (1 a 20), `30` (1 a 3600) | Ajuste del worker de la bandeja `email_outbox` | default |
-| `PAYMENTS_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM (32 bytes en base64) de los tokens de pasarela y de los tokens tributarios | obligatoria en cuanto se conecte una pasarela o un proveedor tributario (`openssl rand -base64 32`) |
-| `PAYMENTS_QR_GATEWAY_REQUIRED`, `PAYMENTS_APPLICATION_FEE_BPS` | `true`, `0` (0 a 10000) | Exige pasarela en el pago QR; comisión reservada en basis points | `true`; `0` |
+| `PAYMENTS_ENCRYPTION_KEY` | sin definir | Clave AES-256-GCM (32 bytes en base64) de los tokens de pasarela y de los tokens tributarios | obligatoria: 32 bytes en base64, no un valor de ejemplo (`openssl rand -base64 32`) |
+| `PAYMENTS_QR_GATEWAY_REQUIRED`, `PAYMENTS_APPLICATION_FEE_BPS` | `true`, `0` (0 a 10000) | Exige pasarela en el pago QR (con `false` el arranque en producción falla); comisión reservada en basis points | `true` (o sin definir); `0` |
 | `PAYMENTS_OAUTH_UI_RETURN_URL` | sin definir | Página de la UI a la que vuelve el OAuth de Mercado Pago | URL pública de `/admin/payments` si se activa Mercado Pago |
 | `MERCADOPAGO_ENABLED` | `false` | Activa Mercado Pago; con `true` exige `MERCADOPAGO_CLIENT_ID`, `MERCADOPAGO_CLIENT_SECRET`, `MERCADOPAGO_OAUTH_REDIRECT_URI`, `MERCADOPAGO_WEBHOOK_URL`, `MERCADOPAGO_WEBHOOK_SECRET`, `PAYMENTS_OAUTH_UI_RETURN_URL` y `PAYMENTS_ENCRYPTION_KEY` | las credenciales de producción del panel de Mercado Pago |
 | `MERCADOPAGO_ENVIRONMENT`, `MERCADOPAGO_API_MODE`, `MERCADOPAGO_OAUTH_PKCE_ENABLED`, `MERCADOPAGO_TIMEOUT_MS`, `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS` | sin definir (`sandbox` o `production`), `payments` (`orders`), `false`, `15000`, `300` | Ambiente, API usada para cobrar, PKCE, timeout y tolerancia anti-replay del webhook | `production`; `orders`; `false`; default; default |
-| `MERCADOPAGO_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_INTERVAL_MS`, `MERCADOPAGO_RECONCILIATION_MIN_AGE_MINUTES`, `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` | `true`, `300000`, `5`, sin definir | Conciliación de intentos `PENDING` y token de prueba de los terminales Point con `testMode` | default; el token solo en QA |
+| `MERCADOPAGO_RECONCILIATION_ENABLED`, `MERCADOPAGO_RECONCILIATION_INTERVAL_MS`, `MERCADOPAGO_RECONCILIATION_MIN_AGE_MINUTES`, `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` | `true`, `300000`, `5`, sin definir | Conciliación de intentos `PENDING` y token de prueba de los terminales Point con `testMode` (con `NODE_ENV=production` el token impide el arranque y `testMode` se rechaza con `TERMINAL_TEST_MODE_DISABLED`) | default; el token no se define en producción |
 | `TRANSBANK_ENABLED` | `false` | Activa Transbank; con `true` exige `TRANSBANK_MALL_COMMERCE_CODE`, `TRANSBANK_API_KEY` y `TRANSBANK_RETURN_URL` | los datos asignados por Transbank |
 | `TRANSBANK_ENVIRONMENT`, `TRANSBANK_TIMEOUT_MS`, `TRANSBANK_RECONCILIATION_ENABLED`, `TRANSBANK_RECONCILIATION_INTERVAL_MS`, `TRANSBANK_RECONCILIATION_MIN_AGE_MINUTES` | sin definir (`integration` o `production`), `15000`, `true`, `300000`, `10` | Ambiente, timeout y conciliación | `production`; el resto, default |
 | `REFUND_RECONCILIATION_ENABLED`, `REFUND_RECONCILIATION_INTERVAL_MS`, `REFUND_RECONCILIATION_MIN_AGE_MINUTES`, `REFUND_RECONCILIATION_MAX_ATTEMPTS`, `REFUND_RECONCILIATION_MAX_AGE_HOURS` | `true`, `120000`, `2`, `10`, `48` | Conciliación de reembolsos de pasarela pendientes | default |
 | `OPENFACTURA_SANDBOX_BASE_URL`, `OPENFACTURA_PRODUCTION_BASE_URL`, `OPENFACTURA_TIMEOUT_MS` | `https://dev-api.haulmer.com`, `https://api.haulmer.com`, `15000` | URLs del proveedor tributario (la API key va cifrada por restaurante) | default |
 | `TAX_DOCUMENTS_WORKER_ENABLED`, `TAX_DOCUMENTS_WORKER_INTERVAL_MS`, `TAX_DOCUMENTS_WORKER_BATCH_SIZE`, `TAX_DOCUMENTS_MAX_ATTEMPTS`, `TAX_DOCUMENTS_RETRY_BASE_SECONDS` | `true`, `15000`, `10`, `8`, `30` | Worker de emisión de boletas | default |
-| `CARD_TERMINALS_ALLOW_SIMULATED` | `true` fuera de producción, `false` en producción | Permite terminales `SIMULATED` | default (`true` solo en un QA con `NODE_ENV=production`) |
+| `CARD_TERMINALS_ALLOW_SIMULATED` | `true` fuera de producción, `false` en producción | Permite terminales `SIMULATED`; con `NODE_ENV=production` y `true` el arranque falla | default (o `false`) |
 | `CARD_TERMINAL_WORKER_ENABLED`, `CARD_TERMINAL_WORKER_INTERVAL_MS`, `CARD_TERMINAL_IDLE_INTERVAL_MS`, `CARD_TERMINAL_CHARGE_TIMEOUT_SECONDS`, `CARD_TERMINAL_SIMULATOR_DELAY_MS` | `true`, `4000`, `20000`, `120`, `4000` | Reconciliador de cobros con terminal de tarjeta | default |
 | `PRINTING_WORKER_ENABLED`, `PRINTING_WORKER_INTERVAL_MS`, `PRINTING_IDLE_INTERVAL_MS`, `PRINTING_RECONCILE_INTERVAL_MS`, `PRINTING_WORKER_BATCH_SIZE`, `PRINTING_MAX_ATTEMPTS`, `PRINTING_RETRY_BASE_SECONDS`, `PRINTING_PENDING_MAX_MINUTES` | `true`, `2000`, `10000`, `60000`, `10`, `6`, `5`, `360` | Worker de impresión y su reconciliador | default |
 | `PRINTING_TCP_ENABLED`, `PRINTING_TCP_CONNECT_TIMEOUT_MS`, `PRINTING_TCP_WRITE_TIMEOUT_MS` | `false`, `3000`, `5000` | Transporte TCP 9100 desde el backend (solo redes privadas) | `false` salvo impresoras en la red del backend |
-| `PRINTING_PAIRING_SECRET`, `PRINTING_PAIRING_TTL_MINUTES`, `PRINTING_LONGPOLL_MAX_SECONDS`, `PRINTING_DEVICE_POLL_FALLBACK_MS`, `PRINTING_WAKE_PUSH_ENABLED` | sin definir (mínimo 32 caracteres), `10`, `25`, `20000`, `true` | Emparejamiento y espera de los dispositivos de impresión | `PRINTING_PAIRING_SECRET` o `PAYMENTS_ENCRYPTION_KEY`; el resto, default |
+| `PRINTING_PAIRING_SECRET`, `PRINTING_PAIRING_TTL_MINUTES`, `PRINTING_LONGPOLL_MAX_SECONDS`, `PRINTING_DEVICE_POLL_FALLBACK_MS`, `PRINTING_WAKE_PUSH_ENABLED` | sin definir (mínimo 32 caracteres), `10`, `25`, `20000`, `true` | Emparejamiento y espera de los dispositivos de impresión | `PRINTING_PAIRING_SECRET` obligatoria y distinta de `PAYMENTS_ENCRYPTION_KEY`; el resto, default |
 | `KITCHEN_READY_VISIBLE_MINUTES`, `KITCHEN_STALE_TICKET_HOURS` | `10`, `12` | Minutos que un ticket `READY` sigue visible y horas tras las que un ticket sin terminar se oculta | default |
 | `PLATFORM_FEE_SCHEDULER_ENABLED`, `COUNTER_SESSIONS_SWEEP_ENABLED`, `READY_ORDERS_AUTO_DELIVER_ENABLED`, `QR_UNPAID_ORDERS_EXPIRE_ENABLED`, `PAYMENTS_MAINTENANCE_ENABLED` | `true` cada una | Jobs en proceso (ver "Jobs en proceso e instancias") | default con una sola instancia |
 

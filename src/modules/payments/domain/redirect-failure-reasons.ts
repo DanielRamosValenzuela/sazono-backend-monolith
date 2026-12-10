@@ -12,6 +12,8 @@ export const GENERIC_REJECTED_FAILURE_REASON =
   'El pago fue rechazado por el proveedor.';
 export const UNRECONCILED_APPROVAL_FAILURE_REASON =
   'El pago fue aprobado por el proveedor pero no se pudo reconciliar automaticamente. Contacta a soporte.';
+export const AUTO_REFUNDED_FAILURE_REASON =
+  'No pudimos registrar tu pago porque la cuenta cambio mientras pagabas. El cobro fue devuelto automaticamente.';
 export const NOT_FOUND_AT_PROVIDER_FAILURE_REASON =
   'La pasarela de pago no tiene un registro de esta transaccion. El intento se marca como fallido.';
 export const MISSING_PROVIDER_REFERENCE_FAILURE_REASON =

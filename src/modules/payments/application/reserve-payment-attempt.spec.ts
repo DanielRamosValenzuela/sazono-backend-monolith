@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import {
   BillSplitParticipantStatus,
   BillStatus,
@@ -7,8 +8,13 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { lockAndReadBill, lockBill } from '../../billing/application/lock-bill';
+import { assertNoRejectedAttemptBurst } from './assert-no-rejected-attempt-burst';
 import { type PaymentGuards, readPaymentGuards } from './read-payment-guards';
 import { reservePaymentAttempt } from './reserve-payment-attempt';
+
+jest.mock('./assert-no-rejected-attempt-burst', () => ({
+  assertNoRejectedAttemptBurst: jest.fn().mockResolvedValue(undefined),
+}));
 
 jest.mock('../../billing/application/lock-bill', () => ({
   lockBill: jest.fn().mockResolvedValue(undefined),
@@ -39,11 +45,10 @@ describe('reservePaymentAttempt', () => {
     bill: { findUnique: billFindUniqueMock },
     paymentAttempt: { create: attemptCreateMock },
   };
-  const prisma = {
-    $transaction: jest.fn((callback: (client: unknown) => unknown) =>
-      callback(tx),
-    ),
-  } as unknown as PrismaService;
+  const transactionMock = jest.fn((callback: (client: unknown) => unknown) =>
+    callback(tx),
+  );
+  const prisma = { $transaction: transactionMock } as unknown as PrismaService;
 
   const base = {
     billId: 'bill-1',
@@ -59,7 +64,36 @@ describe('reservePaymentAttempt', () => {
       remainingAmount: d(9000),
     });
     jest.mocked(readPaymentGuards).mockResolvedValue({ ...CLEAR_GUARDS });
+    jest.mocked(assertNoRejectedAttemptBurst).mockResolvedValue(undefined);
     attemptCreateMock.mockResolvedValue({ id: 'attempt-1' });
+  });
+
+  describe('rejected attempts brake', () => {
+    it('checks the brake for the bill before opening the transaction', async () => {
+      await reservePaymentAttempt(prisma, base);
+
+      expect(assertNoRejectedAttemptBurst).toHaveBeenCalledWith(
+        prisma,
+        'bill-1',
+      );
+      expect(
+        jest.mocked(assertNoRejectedAttemptBurst).mock.invocationCallOrder[0],
+      ).toBeLessThan(transactionMock.mock.invocationCallOrder[0]);
+    });
+
+    it('lets the 429 through untouched and creates nothing when the brake trips', async () => {
+      const blocked = new HttpException(
+        { statusCode: 429, code: 'PAYMENT_TEMPORARILY_BLOCKED' },
+        429,
+      );
+      jest.mocked(assertNoRejectedAttemptBurst).mockRejectedValueOnce(blocked);
+
+      await expect(reservePaymentAttempt(prisma, base)).rejects.toBe(blocked);
+
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(lockBill).not.toHaveBeenCalled();
+      expect(attemptCreateMock).not.toHaveBeenCalled();
+    });
   });
 
   it('locks the bill and reads every guard before creating the attempt', async () => {

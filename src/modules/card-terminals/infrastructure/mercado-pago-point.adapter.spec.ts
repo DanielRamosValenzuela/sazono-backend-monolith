@@ -15,7 +15,7 @@ const request = {
   },
 };
 
-function setup(token: string | null = 'TEST-TOKEN') {
+function setup(token: string | null = 'TEST-TOKEN', testModeAllowed = true) {
   const config = {
     get: jest.fn((key: string) =>
       key === 'MERCADOPAGO_POINT_TEST_ACCESS_TOKEN'
@@ -28,7 +28,7 @@ function setup(token: string | null = 'TEST-TOKEN') {
   };
   const adapter = new MercadoPagoPointAdapter(
     config as never,
-    { chargeTimeoutMs: 120_000 } as never,
+    { chargeTimeoutMs: 120_000, testModeAllowed } as never,
     accounts as never,
   );
 
@@ -108,6 +108,33 @@ describe('MercadoPagoPointAdapter', () => {
       TerminalNotDeliveredError,
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('en produccion rechaza el modo prueba sin enviar nada ni usar el token de prueba', async () => {
+    const fetchMock = mockFetch(201, { id: 'x' });
+    const { adapter, accounts } = setup('TEST-TOKEN', false);
+
+    const error = await adapter.start(request).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(TerminalNotDeliveredError);
+    expect((error as Error).message).toContain('producción');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(accounts.getValidAccessToken).not.toHaveBeenCalled();
+    await expect(adapter.poll(request)).rejects.toBeInstanceOf(
+      TerminalNotDeliveredError,
+    );
+  });
+
+  it('en produccion un terminal real sigue usando el token OAuth del restaurante', async () => {
+    mockFetch(201, { id: 'ORD9' });
+    const { adapter, accounts } = setup(null, false);
+
+    await adapter.start({
+      ...request,
+      terminal: { ...request.terminal, config: {} },
+    });
+
+    expect(accounts.getValidAccessToken).toHaveBeenCalledWith('r1');
   });
 
   it('consulta la orden y mapea el estado', async () => {

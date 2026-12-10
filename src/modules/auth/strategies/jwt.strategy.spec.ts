@@ -1,5 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import type { RefreshSessionService } from '../application/refresh-session.service';
 import { LoginProfileType } from '../dto/login.dto';
 import type { JwtPayload } from '../interfaces/jwt-payload.interface';
@@ -120,5 +121,60 @@ describe('JwtStrategy', () => {
     expect(() => strategy.validate({ ...payload, type: 'refresh' })).toThrow(
       UnauthorizedException,
     );
+  });
+
+  describe('algorithm pinning', () => {
+    const signer = new JwtService({ secret: 'test-secret' });
+    const supportClaims = {
+      ...payload,
+      profileId: OTHER_SID,
+      sid: OTHER_SID,
+      imp: { sessionId: OTHER_SID, platformAdminId: 'admin-1' },
+    };
+
+    function authenticate(token: string): Promise<'success' | 'fail'> {
+      return new Promise((resolve) => {
+        const probe = Object.assign(Object.create(strategy as object), {
+          success: () => resolve('success'),
+          fail: () => resolve('fail'),
+          error: () => resolve('fail'),
+        }) as { authenticate: (req: unknown) => void };
+
+        probe.authenticate({
+          headers: { authorization: `Bearer ${token}` },
+        });
+      });
+    }
+
+    it('accepts an HS256 access token and an HS256 support token', async () => {
+      const access = await signer.signAsync(payload, { algorithm: 'HS256' });
+      const impersonation = await signer.signAsync(supportClaims, {
+        algorithm: 'HS256',
+        expiresIn: 1800,
+      });
+
+      await expect(authenticate(access)).resolves.toBe('success');
+      await expect(authenticate(impersonation)).resolves.toBe('success');
+    });
+
+    it.each(['HS384', 'HS512'] as const)(
+      'rejects a token signed with %s even with the right secret',
+      async (algorithm) => {
+        const token = await signer.signAsync(payload, { algorithm });
+
+        await expect(authenticate(token)).resolves.toBe('fail');
+      },
+    );
+
+    it('rejects an unsigned token', async () => {
+      const unsigned = [
+        { alg: 'none', typ: 'JWT' },
+        payload as unknown as Record<string, unknown>,
+      ]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
+        .join('.');
+
+      await expect(authenticate(`${unsigned}.`)).resolves.toBe('fail');
+    });
   });
 });

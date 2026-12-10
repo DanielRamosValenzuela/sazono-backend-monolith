@@ -8,7 +8,9 @@ import {
   Post,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { buildVersionedControllerPath } from '../../../../common/http/api-version';
+import { QR_TOKEN_THROTTLE } from '../../../../common/http/qr-token-throttle-tracker';
 import { CancelQrOrderService } from '../../application/cancel-qr-order.service';
 import { CreateQrOrderService } from '../../application/create-qr-order.service';
 import { parseOrderIdempotencyKey } from '../../application/order-idempotency';
@@ -25,9 +27,10 @@ export class QrOrdersController {
   ) {}
 
   @Post('tables/:qrToken/orders')
+  @Throttle(QR_TOKEN_THROTTLE)
   @ApiOperation({
     summary:
-      'Crea una orden prepago desde el QR de la mesa. Queda en AWAITING_PAYMENT hasta aprobar el pago. El header Idempotency-Key es opcional: con la misma clave y el mismo pedido un reintento devuelve la orden ya creada; con la misma clave y otro pedido responde 409 IDEMPOTENCY_KEY_REUSED. Endpoint publico.',
+      'Crea una orden prepago desde el QR de la mesa. Queda en AWAITING_PAYMENT hasta aprobar el pago. El header Idempotency-Key es opcional: con la misma clave y el mismo pedido un reintento devuelve la orden ya creada; con la misma clave y otro pedido responde 409 IDEMPOTENCY_KEY_REUSED. Si la sesion de la mesa ya tiene 10 ordenes sin pagar responde 409 QR_PENDING_ORDERS_LIMIT. Endpoint publico.',
   })
   createQrOrder(
     @Param('qrToken') qrToken: string,

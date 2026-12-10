@@ -3,6 +3,7 @@ import type { PaymentAttempt } from '@prisma/client';
 import { OrderStatus, PaymentAttemptStatus, Prisma } from '@prisma/client';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
 import { ORDER_CREATED_EVENT } from '../../orders/domain/order-events';
+import type { ApprovedChargeCompensationService } from './approved-charge-compensation.service';
 import { ConfirmRedirectPaymentService } from './confirm-redirect-payment.service';
 import type { FinalizePaymentService } from './finalize-payment.service';
 import type { PaymentGatewayRegistry } from '../infrastructure/payment-gateway-registry.service';
@@ -58,6 +59,7 @@ describe('ConfirmRedirectPaymentService order created event', () => {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     bill: { findUniqueOrThrow: jest.fn().mockResolvedValue({}) },
+    paymentAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const transactionMock = jest.fn();
   const attemptFindFirstMock = jest.fn();
@@ -112,6 +114,9 @@ describe('ConfirmRedirectPaymentService order created event', () => {
       { execute: finalizeMock } as unknown as FinalizePaymentService,
       { execute: failMock },
       { emit: emitMock } as unknown as EventEmitter2,
+      {
+        execute: jest.fn().mockResolvedValue('UNCHANGED'),
+      } as unknown as ApprovedChargeCompensationService,
     );
   });
 

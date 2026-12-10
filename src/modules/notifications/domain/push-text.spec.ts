@@ -6,6 +6,7 @@ import {
   printJobFailed,
   printerOffline,
   printerOnline,
+  paymentNeedsReconciliation,
   taxDocumentStuck,
   ticketReady,
   ticketReported,
@@ -156,6 +157,14 @@ describe('push texts', () => {
     expect(taxDocumentStuck('en')).toEqual({
       title: 'Receipt not issued',
       body: 'A receipt could not be issued. Check Invoicing.',
+    });
+    expect(paymentNeedsReconciliation('es')).toEqual({
+      title: 'Cobro por conciliar',
+      body: 'Un cobro aprobado no se pudo registrar ni devolver. Revísalo con el proveedor de pagos.',
+    });
+    expect(paymentNeedsReconciliation('en')).toEqual({
+      title: 'Charge to reconcile',
+      body: 'An approved charge could not be recorded or refunded. Check it with the payment provider.',
     });
   });
 });

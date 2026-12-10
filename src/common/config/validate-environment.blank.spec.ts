@@ -6,6 +6,8 @@ import { validateEnvironment } from './validate-environment';
 const validProduction = {
   NODE_ENV: 'production',
   PRINTING_PAIRING_SECRET: 'p'.repeat(32),
+  PAYMENTS_ENCRYPTION_KEY: 'EKlKDjUNr1R6j5csePr/2aE14UEF7XAldGQ0sl4IFgw=',
+  PROXY_SHARED_SECRET: 'x'.repeat(32),
   JWT_ACCESS_TOKEN_SECRET: 'a'.repeat(40),
   JWT_REFRESH_TOKEN_SECRET: 'r'.repeat(40),
   SUPABASE_URL: 'https://example.supabase.co',
@@ -130,9 +132,15 @@ describe('validateEnvironment blank optional values', () => {
       validateEnvironment({
         ...validProduction,
         PRINTING_PAIRING_SECRET: '',
-        PAYMENTS_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+        PAYMENTS_ENCRYPTION_KEY: validProduction.PAYMENTS_ENCRYPTION_KEY,
       }),
-    ).not.toThrow();
+    ).toThrow('PRINTING_PAIRING_SECRET');
+    expect(() =>
+      validateEnvironment({ ...validProduction, PAYMENTS_ENCRYPTION_KEY: ' ' }),
+    ).toThrow('PAYMENTS_ENCRYPTION_KEY');
+    expect(() =>
+      validateEnvironment({ ...validProduction, PROXY_SHARED_SECRET: ' ' }),
+    ).toThrow('PROXY_SHARED_SECRET');
   });
 
   it('keeps the required variables of an enabled gateway even when they are blank', () => {

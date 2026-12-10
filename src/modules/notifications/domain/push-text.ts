@@ -167,6 +167,20 @@ export function printerOnline(
   );
 }
 
+export function paymentNeedsReconciliation(locale: PushLocale): PushText {
+  return pick(
+    locale,
+    {
+      title: 'Cobro por conciliar',
+      body: 'Un cobro aprobado no se pudo registrar ni devolver. Revísalo con el proveedor de pagos.',
+    },
+    {
+      title: 'Charge to reconcile',
+      body: 'An approved charge could not be recorded or refunded. Check it with the payment provider.',
+    },
+  );
+}
+
 export function taxDocumentStuck(locale: PushLocale): PushText {
   return pick(
     locale,

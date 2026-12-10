@@ -2,6 +2,7 @@ import { ConflictException, Logger } from '@nestjs/common';
 import { PaymentAttemptStatus, Prisma } from '@prisma/client';
 import type { AuditService } from '../../../common/audit/audit.service';
 import type { PrismaService } from '../../../common/prisma/prisma.service';
+import type { PushNotificationService } from '../../notifications/application/push-notification.service';
 import {
   ApprovedChargeCompensationService,
   AUTO_REFUND_FAILURE_REASON,
@@ -20,6 +21,7 @@ describe('ApprovedChargeCompensationService', () => {
   const failExecuteMock = jest.fn();
   const resolveAvailableMock = jest.fn();
   const refundMock = jest.fn();
+  const notifyBranchRolesMock = jest.fn();
   const errorSpy = jest.spyOn(Logger.prototype, 'error');
   const warnSpy = jest.spyOn(Logger.prototype, 'warn');
 
@@ -44,6 +46,9 @@ describe('ApprovedChargeCompensationService', () => {
     { record: auditRecordMock } as unknown as AuditService,
     { execute: failExecuteMock },
     resolver,
+    {
+      notifyBranchRoles: notifyBranchRolesMock,
+    } as unknown as PushNotificationService,
   );
 
   const input: CompensateApprovedChargeInput = {
@@ -89,6 +94,7 @@ describe('ApprovedChargeCompensationService', () => {
     billFindUniqueMock.mockResolvedValue({ branchId: 'branch-1' });
     failExecuteMock.mockResolvedValue(undefined);
     auditRecordMock.mockResolvedValue(undefined);
+    notifyBranchRolesMock.mockResolvedValue(undefined);
     transactionMock.mockImplementation(
       (callback: (client: unknown) => Promise<unknown>) => callback(tx),
     );
@@ -265,11 +271,119 @@ describe('ApprovedChargeCompensationService', () => {
   it('never throws: a failure while compensating is only logged', async () => {
     attemptUpdateManyMock.mockRejectedValue(new Error('pool timeout'));
 
-    await expect(service.execute(input)).resolves.toBeUndefined();
+    await expect(service.execute(input)).resolves.toBe('UNCHANGED');
 
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('attempt-1'),
       expect.any(String),
     );
+  });
+
+  describe('what the caller learns', () => {
+    it('answers REFUNDED when the gateway returned the money', async () => {
+      withRefund({ kind: 'REFUNDED' });
+
+      await expect(service.execute(input)).resolves.toBe('REFUNDED');
+      expect(notifyBranchRolesMock).not.toHaveBeenCalled();
+    });
+
+    it('answers MANUAL_RECONCILIATION when the refund could not be done', async () => {
+      withRefund({
+        kind: 'REJECTED',
+        retryable: false,
+        failureReason: 'Fuera de plazo',
+      });
+
+      await expect(service.execute(input)).resolves.toBe(
+        'MANUAL_RECONCILIATION',
+      );
+    });
+
+    it('answers UNCHANGED on a transient error so the reconciler retries', async () => {
+      await expect(
+        service.execute({ ...input, error: new Error('connection reset') }),
+      ).resolves.toBe('UNCHANGED');
+    });
+
+    it('answers UNCHANGED when another path already booked the payment', async () => {
+      attemptFindUniqueMock.mockResolvedValue({
+        status: PaymentAttemptStatus.SUCCEEDED,
+        failureReason: null,
+        payment: { id: 'payment-1' },
+      });
+
+      await expect(service.execute(input)).resolves.toBe('UNCHANGED');
+    });
+  });
+
+  describe('staff alert on manual reconciliation', () => {
+    it('warns the branch admins and supervisors after flagging the attempt', async () => {
+      withRefund({ kind: 'AMBIGUOUS' });
+
+      await service.execute(input);
+
+      expect(notifyBranchRolesMock).toHaveBeenCalledTimes(1);
+      const [branchId, roles, payload] = notifyBranchRolesMock.mock
+        .calls[0] as [
+        string,
+        string[],
+        (locale: 'es' | 'en') => {
+          title: string;
+          data: Record<string, string>;
+        },
+      ];
+
+      expect(branchId).toBe('branch-1');
+      expect(roles).toEqual(['ADMIN', 'SUPERVISOR']);
+      expect(payload('es')).toEqual(
+        expect.objectContaining({
+          title: 'Cobro por conciliar',
+          data: {
+            type: 'PAYMENT_CHARGE_ORPHANED',
+            attemptId: 'attempt-1',
+            billId: 'bill-1',
+          },
+        }),
+      );
+    });
+
+    it('warns the staff when the gateway account is gone and no refund was tried', async () => {
+      resolveAvailableMock.mockResolvedValue([]);
+
+      await service.execute(input);
+
+      expect(notifyBranchRolesMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('still reports MANUAL_RECONCILIATION when the push fails', async () => {
+      withRefund({ kind: 'AMBIGUOUS' });
+      notifyBranchRolesMock.mockRejectedValue(new Error('fcm caido'));
+
+      await expect(service.execute(input)).resolves.toBe(
+        'MANUAL_RECONCILIATION',
+      );
+
+      expect(auditRecordMock).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ action: 'PAYMENT_CHARGE_ORPHANED' }),
+      );
+    });
+
+    it('does not warn nor audit again for an attempt already flagged for manual reconciliation', async () => {
+      attemptFindUniqueMock.mockResolvedValue({
+        status: PaymentAttemptStatus.PENDING,
+        failureReason: MANUAL_RECONCILIATION_FAILURE_REASON,
+        payment: null,
+      });
+      withRefund({ kind: 'REFUNDED' });
+
+      await expect(service.execute(input)).resolves.toBe(
+        'MANUAL_RECONCILIATION',
+      );
+
+      expect(refundMock).not.toHaveBeenCalled();
+      expect(auditRecordMock).not.toHaveBeenCalled();
+      expect(notifyBranchRolesMock).not.toHaveBeenCalled();
+    });
   });
 });

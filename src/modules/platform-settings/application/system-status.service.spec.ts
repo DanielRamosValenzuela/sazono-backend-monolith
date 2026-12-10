@@ -162,6 +162,7 @@ describe('SystemStatusService', () => {
       MERCADOPAGO_WEBHOOK_SECRET: 'whsec',
       PAYMENTS_OAUTH_UI_RETURN_URL: 'https://ui.test/admin/payments',
       PAYMENTS_ENCRYPTION_KEY: 'k'.repeat(44),
+      PRINTING_PAIRING_SECRET: 'p'.repeat(40),
       FIREBASE_PROJECT_ID: 'p',
     };
     const full = await build(complete).getStatus();
@@ -175,5 +176,64 @@ describe('SystemStatusService', () => {
     expect(levelOf(full.checks, 'push.firebase')).toBe('warning');
     expect(levelOf(full.checks, 'payments.encryptionKey')).toBe('ok');
     expect(levelOf(full.checks, 'printing.pairingSecret')).toBe('ok');
+  });
+
+  it('warns when the pairing secret is missing or reuses the encryption key', async () => {
+    const key = 'k'.repeat(44);
+    const missing = await build({
+      ...secureEnv,
+      PAYMENTS_ENCRYPTION_KEY: key,
+    }).getStatus();
+    const reused = await build({
+      ...secureEnv,
+      PAYMENTS_ENCRYPTION_KEY: key,
+      PRINTING_PAIRING_SECRET: key,
+    }).getStatus();
+    const own = await build({
+      ...secureEnv,
+      PAYMENTS_ENCRYPTION_KEY: key,
+      PRINTING_PAIRING_SECRET: 'p'.repeat(40),
+    }).getStatus();
+
+    expect(levelOf(missing.checks, 'printing.pairingSecret')).toBe('warning');
+    expect(levelOf(reused.checks, 'printing.pairingSecret')).toBe('warning');
+    expect(levelOf(own.checks, 'printing.pairingSecret')).toBe('ok');
+  });
+
+  it('warns about QR payments without a gateway, simulated terminals and the Point test token', async () => {
+    const hardened = await build(secureEnv).getStatus();
+    const risky = await build({
+      ...secureEnv,
+      PAYMENTS_QR_GATEWAY_REQUIRED: false,
+      CARD_TERMINALS_ALLOW_SIMULATED: true,
+      MERCADOPAGO_POINT_TEST_ACCESS_TOKEN: 'APP_USR-secret-token',
+    }).getStatus();
+
+    for (const id of [
+      'security.qrGateway',
+      'security.simulatedTerminals',
+      'security.pointTestToken',
+    ]) {
+      expect(levelOf(hardened.checks, id)).toBe('ok');
+      expect(levelOf(risky.checks, id)).toBe('warning');
+    }
+
+    expect(JSON.stringify(risky.checks)).not.toContain('APP_USR-secret-token');
+  });
+
+  it('keeps every security check id of the previous versions', async () => {
+    const { checks } = await build(secureEnv).getStatus();
+    const ids = checks.map((check) => check.id);
+
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'security.production',
+        'security.jwtSecrets',
+        'security.proxySecret',
+        'security.swagger',
+        'printing.pairingSecret',
+        'payments.encryptionKey',
+      ]),
+    );
   });
 });
