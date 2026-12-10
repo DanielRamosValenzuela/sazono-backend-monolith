@@ -270,4 +270,13 @@ describe('redactAuditPayload', () => {
       expect(redactAuditPayload(once)).toEqual(once);
     }
   });
+
+  it('hides the restaurant contact phone in a change record but keeps a cleared value visible as null', () => {
+    expect(redactAuditPayload({ contactPhone: '+56912345678' })).toEqual({
+      contactPhone: REDACTED_VALUE,
+    });
+    expect(redactAuditPayload({ contactPhone: null })).toEqual({
+      contactPhone: null,
+    });
+  });
 });

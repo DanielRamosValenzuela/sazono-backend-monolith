@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { normalizeContactPhone } from '../../../common/validation/phone';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type { AuthProvider } from '../../auth/application/ports/auth-provider.port';
 import { normalizeRut } from '../../billing/domain/chilean-rut';
@@ -58,6 +59,7 @@ export class ListRestaurantsService {
       restaurantId: restaurant.id,
       name: restaurant.name,
       legalName: restaurant.legalName,
+      contactPhone: restaurant.contactPhone,
       slug: restaurant.slug,
       branchQuota: restaurant.branchQuota,
       status: restaurant.status,
@@ -98,6 +100,12 @@ export class ListRestaurantsService {
 
       if (rut) {
         where.OR.push({ taxId: rut });
+      }
+
+      const contactPhone = normalizeContactPhone(query.q);
+
+      if (contactPhone) {
+        where.OR.push({ contactPhone });
       }
 
       const authUserId = await this.findAuthUserId(query.q);

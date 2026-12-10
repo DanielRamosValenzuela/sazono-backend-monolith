@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
-export type EmailTemplateKey = 'LEAD_NOTIFICATION' | 'PASSWORD_RESET';
+export type EmailTemplateKey =
+  'LEAD_NOTIFICATION' | 'PASSWORD_RESET' | 'PLATFORM_PASSWORD_RESET_NOTICE';
 
 export type EmailLocale = 'es' | 'en';
 

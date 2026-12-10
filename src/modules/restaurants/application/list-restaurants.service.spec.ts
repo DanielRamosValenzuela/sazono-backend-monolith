@@ -18,6 +18,7 @@ describe('ListRestaurantsService', () => {
     id: 'restaurant-1',
     name: 'Belifest',
     legalName: null,
+    contactPhone: '+56912345678',
     slug: 'belifest',
     branchQuota: 1,
     status: RestaurantStatus.ACTIVE,
@@ -53,6 +54,7 @@ describe('ListRestaurantsService', () => {
     expect(result).toEqual([
       expect.objectContaining({
         restaurantId: 'restaurant-1',
+        contactPhone: '+56912345678',
         branchCount: 2,
         staffCount: 7,
       }),
@@ -125,6 +127,41 @@ describe('ListRestaurantsService', () => {
       where.OR.filter((clause: { taxId?: unknown }) => 'taxId' in clause),
     ).toHaveLength(1);
   });
+
+  it.each([
+    ['+56 9 1234 5678', '+56912345678'],
+    ['9 1234 5678', '+56912345678'],
+    ['(9) 1234-5678', '+56912345678'],
+    ['56912345678', '+56912345678'],
+    ['+1 415 555 0132', '+14155550132'],
+  ])(
+    'matches the stored contact phone exactly when q is %s',
+    async (q, stored) => {
+      await service.execute({ q });
+
+      const where = findManyMock.mock.calls[0][0].where;
+
+      expect(where.OR).toContainEqual({ contactPhone: stored });
+      expect(
+        where.OR.filter(
+          (clause: { contactPhone?: unknown }) => 'contactPhone' in clause,
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(['beli', 'pedro@miresto.cl', '---', '+'])(
+    'adds no contact phone match when q is not a phone (%s)',
+    async (q) => {
+      await service.execute({ q });
+
+      const where = findManyMock.mock.calls[0][0].where;
+
+      expect(where.OR.some((clause: object) => 'contactPhone' in clause)).toBe(
+        false,
+      );
+    },
+  );
 
   it('resolves a full email to the staff identity and matches its restaurants', async () => {
     findUserByEmailMock.mockResolvedValue({

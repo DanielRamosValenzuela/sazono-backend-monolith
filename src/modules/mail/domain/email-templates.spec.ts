@@ -98,6 +98,25 @@ describe('renderEmail PASSWORD_RESET', () => {
   });
 });
 
+describe('renderEmail PLATFORM_PASSWORD_RESET_NOTICE', () => {
+  it.each(['es', 'en'] as const)(
+    'renders %s without any credential or link',
+    (locale) => {
+      const email = renderEmail('PLATFORM_PASSWORD_RESET_NOTICE', locale, {});
+
+      expect(email.subject).toBe(
+        locale === 'es'
+          ? 'Tu contraseña de Sazono fue restablecida'
+          : 'Your Sazono password was reset',
+      );
+      expect(email.html).toContain(`lang="${locale}"`);
+      expect(email.html).not.toContain('http');
+      expect(email.text).not.toContain('http');
+      expect(email.text.length).toBeGreaterThan(80);
+    },
+  );
+});
+
 describe('renderEmail LEAD_NOTIFICATION', () => {
   it('renders the data table, the subject and the reply address', () => {
     const email = renderEmail('LEAD_NOTIFICATION', 'es', leadPayload);

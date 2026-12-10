@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { PHONE_PATTERN } from '../../../../../common/validation/phone';
 import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 const trim = ({ value }: { value: unknown }): unknown =>
@@ -32,7 +33,7 @@ export class CreateLeadDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
-  @Matches(/^(\+?[0-9 ()-]{6,30})?$/, {
+  @Matches(PHONE_PATTERN, {
     message: 'phone debe ser un telefono valido.',
   })
   phone?: string;

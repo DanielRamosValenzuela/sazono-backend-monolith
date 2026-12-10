@@ -13,6 +13,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { IsContactPhone } from '../../../../../common/validation/phone';
 import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 import {
   RESTAURANT_CURRENCIES,
@@ -69,6 +70,16 @@ export class UpdateRestaurantDto {
   @IsString()
   @MaxLength(20)
   taxId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Telefono de contacto del negocio. Se guarda en forma canonica (+56912345678). Envia null o una cadena vacia para limpiar.',
+    example: '+56912345678',
+  })
+  @IsOptional()
+  @IsContactPhone()
+  contactPhone?: string | null;
 
   @ApiPropertyOptional({
     nullable: true,

@@ -244,6 +244,7 @@ model Restaurant {
   economicActivityCode Int?                           @map("economic_activity_code")
   legalCommune         String?                        @map("legal_commune")
   legalCity            String?                        @map("legal_city")
+  contactPhone         String?                        @map("contact_phone")
   taxProviderAccounts  RestaurantTaxProviderAccount[]
   feeStatements        PlatformFeeStatement[]
   taxDocuments         TaxDocument[]

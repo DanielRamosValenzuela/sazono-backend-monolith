@@ -24,6 +24,7 @@ const DEFAULT_LIMIT = 50;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 const SUPPORT_SESSION_ACTION_PREFIX = 'SUPPORT_SESSION_';
+const PLATFORM_STAFF_PASSWORD_RESET_ACTION = 'PLATFORM_STAFF_PASSWORD_RESET';
 
 type CursorPosition = { createdAt: Date; id: string };
 
@@ -93,8 +94,11 @@ function billIdsOf(row: {
   return ids.filter((id): id is string => id !== null);
 }
 
-function isSupportSessionRow(row: { action: string }): boolean {
-  return row.action.startsWith(SUPPORT_SESSION_ACTION_PREFIX);
+function isOperatorDisclosedRow(row: { action: string }): boolean {
+  return (
+    row.action.startsWith(SUPPORT_SESSION_ACTION_PREFIX) ||
+    row.action === PLATFORM_STAFF_PASSWORD_RESET_ACTION
+  );
 }
 
 function omitInternalNotes(
@@ -187,7 +191,7 @@ export class ListAuditLogsService {
     const operatorIds = [
       ...new Set(
         page.flatMap((row) =>
-          isSupportSessionRow(row) && row.actorPlatformAdminId
+          isOperatorDisclosedRow(row) && row.actorPlatformAdminId
             ? [row.actorPlatformAdminId]
             : [],
         ),
@@ -257,7 +261,7 @@ export class ListAuditLogsService {
         const after = redactAuditPayload(row.after);
         const reason = redactAuditPayload(row.reason);
         const billId = billIdsOf(row).find((id) => billLabels.has(id));
-        const isSupportSession = isPlatform && isSupportSessionRow(row);
+        const isDisclosed = isPlatform && isOperatorDisclosedRow(row);
 
         return {
           auditLogId: row.id,
@@ -269,13 +273,13 @@ export class ListAuditLogsService {
           actorName:
             isStaff && row.actorStaffUserId
               ? (actorNames.get(row.actorStaffUserId) ?? null)
-              : isSupportSession && row.actorPlatformAdminId
+              : isDisclosed && row.actorPlatformAdminId
                 ? (operatorNames.get(row.actorPlatformAdminId) ?? null)
                 : null,
           actorRole: isStaff ? row.actorRole : null,
           actorKind,
           reason:
-            (!isPlatform || isSupportSession) && typeof reason === 'string'
+            (!isPlatform || isDisclosed) && typeof reason === 'string'
               ? reason
               : null,
           before: isPlatform ? omitInternalNotes(before) : (before ?? null),

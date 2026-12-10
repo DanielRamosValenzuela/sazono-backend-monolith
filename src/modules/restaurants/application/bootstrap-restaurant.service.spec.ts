@@ -110,6 +110,57 @@ describe('BootstrapRestaurantService', () => {
     expect(deleteUserMock).toHaveBeenCalledWith('auth-1');
   });
 
+  describe('contact phone', () => {
+    const createdData = async (
+      contactPhone: string | undefined,
+    ): Promise<Record<string, unknown>> => {
+      let data: Record<string, unknown> = {};
+      createUserMock.mockResolvedValue({
+        authUserId: 'auth-1',
+        email: dto.admin.email,
+      });
+      transactionMock.mockImplementation(
+        (callback: (tx: unknown) => Promise<unknown>) =>
+          callback({
+            restaurant: {
+              create: jest
+                .fn()
+                .mockImplementation(
+                  ({ data: input }: { data: Record<string, unknown> }) => {
+                    data = input;
+                    return Promise.resolve({ id: 'restaurant-1', ...input });
+                  },
+                ),
+            },
+            staffUser: {
+              create: jest.fn().mockResolvedValue({
+                id: 'staff-1',
+                firstName: dto.admin.firstName,
+                lastName: dto.admin.lastName,
+              }),
+            },
+          }),
+      );
+
+      await service.execute({
+        ...dto,
+        restaurant: { ...dto.restaurant, contactPhone },
+      });
+
+      return data;
+    };
+
+    it('stores the canonical phone', async () => {
+      expect((await createdData('+56 9 1234 5678')).contactPhone).toBe(
+        '+56912345678',
+      );
+    });
+
+    it.each([undefined, '', '   '])('stores null for %j', async (value) => {
+      expect((await createdData(value)).contactPhone).toBeNull();
+    });
+  });
+
   describe('slug generation and races', () => {
     const arrangeCreate = (slugCapture: { slug?: string }) => {
       createUserMock.mockResolvedValue({

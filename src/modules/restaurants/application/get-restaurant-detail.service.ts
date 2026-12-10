@@ -216,6 +216,7 @@ export class GetRestaurantDetailService {
       name: restaurant.name,
       legalName: restaurant.legalName,
       taxId: restaurant.taxId,
+      contactPhone: restaurant.contactPhone,
       businessActivity: restaurant.businessActivity,
       legalAddress: restaurant.legalAddress,
       legalCommune: restaurant.legalCommune,

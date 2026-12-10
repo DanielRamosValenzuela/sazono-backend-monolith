@@ -493,6 +493,39 @@ describe('ListAuditLogsService', () => {
       });
     });
 
+    it('shows the platform staff password reset row to the owner with the operator first name and the reason', async () => {
+      platformAdminFindManyMock.mockResolvedValue([
+        { id: 'platform-1', firstName: 'Camila' },
+      ]);
+      auditLogFindManyMock.mockResolvedValue([
+        customRow({
+          actorStaffUserId: null,
+          actorPlatformAdminId: 'platform-1',
+          actorRole: null,
+          branchId: null,
+          action: 'PLATFORM_STAFF_PASSWORD_RESET',
+          entityType: 'StaffUser',
+          entityId: 'staff-1',
+          reason: 'Admin sin acceso a su correo; verificado por videollamada',
+          before: null,
+          after: { method: 'TEMPORARY_PASSWORD' },
+        }),
+      ]);
+
+      const [item] = (await service.execute(authUser, branchId, {})).items;
+
+      expect(item).toMatchObject({
+        actorKind: 'PLATFORM',
+        actorStaffUserId: null,
+        actorName: 'Camila',
+        actorRole: null,
+        reason: 'Admin sin acceso a su correo; verificado por videollamada',
+        entityType: 'StaffUser',
+        after: { method: 'TEMPORARY_PASSWORD' },
+      });
+      expect(JSON.stringify(item)).not.toContain('platform-1');
+    });
+
     it('never queries platform admins when the page has no support session rows', async () => {
       auditLogFindManyMock.mockResolvedValue([
         customRow({

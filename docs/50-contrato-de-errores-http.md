@@ -278,3 +278,18 @@ Rutas `/platform/admins` (solo propietarios, doc 61). Forma estándar `{ statusC
 | `PLATFORM_ADMIN_EMAIL_IN_USE` | 409 | alta con un correo que ya tiene una identidad (administrador o staff); nunca se vincula en silencio |
 | `PASSWORD_REJECTED` | 400 | alta: el proveedor de identidad rechazó la contraseña por débil |
 | `AUTH_IDENTITY_REJECTED` | 400 | alta: el proveedor rechazó la cuenta por otra razón de cliente |
+
+## Reinicio de acceso de emergencia (ronda 7)
+
+Ruta `POST /restaurants/:restaurantId/staff/:staffUserId/password-reset` (solo propietarios, doc 63). Forma estándar `{ statusCode, error, code, message }`; el diálogo de la UI traduce estos códigos con `RestaurantDetail.accessReset.errors.*`; el resto sigue por `ApiErrors.codes`.
+
+| Código | Estado | Cuándo |
+| --- | --- | --- |
+| `PLATFORM_OWNER_REQUIRED` | 403 | quien llama no es propietario activo: SUPPORT, propietario desactivado o degradado (la guarda y el servicio lo revisan, el servicio sin caché) |
+| `STAFF_USER_NOT_FOUND` | 404 | el empleado no existe en ese restaurante (un id de otro restaurante responde igual, sin decir que existe) |
+| `STAFF_RESET_USER_INACTIVE` | 409 | el empleado no está `ACTIVE` (invitado o desactivado) |
+| `STAFF_IDENTITY_SHARED` | 409 | la identidad de acceso también pertenece a otro restaurante o a una cuenta de plataforma; la persona debe cambiar su clave desde su propio perfil. Se revisa antes de leer el correo |
+| `STAFF_RESET_EMAIL_MISMATCH` | 400 | `confirmEmail` no coincide (sin distinguir mayúsculas ni espacios) con el correo real de la cuenta; el mensaje no revela el correo real |
+| `PASSWORD_REJECTED` | 400 | el proveedor de identidad rechazó la clave generada (no debería ocurrir con las 12 letras y números del servidor) |
+| `VALIDATION_FAILED` | 400 | `reason` fuera de 10 a 500 caracteres (ya recortado), `confirmEmail` vacío o de más de 254, cualquier campo desconocido (por ejemplo `newPassword`: la clave no se puede elegir) o un id de la ruta que no es uuid |
+| `RATE_LIMITED` | 429 | más de 5 llamadas por minuto del mismo administrador |

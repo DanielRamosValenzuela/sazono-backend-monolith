@@ -75,6 +75,7 @@ Aplicarla en QA exige el OK del dueño (`prisma migrate deploy`, previa copia o 
 | `GET /restaurants/:restaurantId/attention`, `GET .../activity`, `GET .../fee-summary` | sí | sí |
 | `PATCH /restaurants/:restaurantId` | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `POST /restaurants/bootstrap` | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
+| `POST /restaurants/:restaurantId/staff/:staffUserId/password-reset` (doc 63) | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `GET /leads`, `GET /leads/summary` | sí | sí |
 | `PATCH /leads/:leadId` (cambiar estado) | sí | no (403 `PLATFORM_OWNER_REQUIRED`) |
 | `GET /platform/settings`, `GET /platform/settings/history` | sí | sí (solo lectura) |
@@ -102,6 +103,7 @@ Sin parámetros devuelve un arreglo de hasta 200; con `q`, `status`, `limit` u `
 | nombre, razón social y slug | como antes |
 | RUT | el texto tal como se escribió contra `taxId`, y además igualdad exacta con el RUT normalizado cuando `q` es un RUT válido en cualquier formato (`76086428-5`, `76.086.428-5`, con espacios). `Restaurant.taxId` se guarda normalizado con puntos |
 | nombre de sucursal | `branches.some.name contains q` |
+| teléfono de contacto | igualdad exacta con `contactPhone` cuando `q`, normalizado con la misma función que al guardar (`+56 9 1234 5678`, `9 1234-5678` y `56912345678` dan `+56912345678`), tiene forma de teléfono. Un trozo de número no casa. Ver [64](64-telefono-de-contacto-del-restaurante.md) |
 | correo | **solo** si `q` tiene forma completa de correo (`algo@dominio.tld`): se resuelve la identidad exacta con `AuthProvider.findUserByEmail` y se buscan los restaurantes donde esa identidad es staff. Un trozo (`pedro@`, `@x.cl`) nunca llama al proveedor. Si la consulta falla se ignora en silencio y la búsqueda sigue con las otras claves (nunca se registra `q`) |
 
 Aviso de costo: si el SQL de `findUserByEmail` sobre `auth.users` falla, el proveedor cae a `scanUserByEmail` (recorre todos los usuarios de Supabase por páginas). Hoy ese camino es alcanzable desde el cuadro de búsqueda de un SUPPORT con un correo completo; no se bloqueó.
@@ -183,7 +185,7 @@ Sin parámetros. Reutiliza `GetBranchAttentionService.loadCached` (la misma fuen
 ```
 
 - `operatorFirstName`: solo el nombre de pila (segunda consulta a `platform_admins`); `null` si el operador ya no existe. Nunca el id, el apellido, la ip ni el user agent.
-- `changes`: una entrada por clave del `after` auditado que esté en `AUDITED_FIELDS` (`name`, `legalName`, `taxId`, `businessActivity`, `legalAddress`, `legalCommune`, `legalCity`, `economicActivityCode`, `slug`, `branchQuota`, `defaultLanguage`, `timezone`, `currency`, `status`) y cuyo valor sea texto, número o `null`; lo demás se descarta. No hay campo `reason`: `RESTAURANT_UPDATED` no lo guarda.
+- `changes`: una entrada por clave del `after` auditado que esté en `AUDITED_FIELDS` (`name`, `legalName`, `taxId`, `contactPhone` (el valor sale oculto, ver [64](64-telefono-de-contacto-del-restaurante.md)), `businessActivity`, `legalAddress`, `legalCommune`, `legalCity`, `economicActivityCode`, `slug`, `branchQuota`, `defaultLanguage`, `timezone`, `currency`, `status`) y cuyo valor sea texto, número o `null`; lo demás se descarta. No hay campo `reason`: `RESTAURANT_UPDATED` no lo guarda.
 
 ### Resumen de comisión: `GET /api/v1/restaurants/:restaurantId/fee-summary`
 

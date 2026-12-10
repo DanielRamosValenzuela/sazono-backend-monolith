@@ -15,7 +15,7 @@ export class ListRestaurantsQueryDto {
   @ApiPropertyOptional({
     example: 'sazono',
     description:
-      'Busca por nombre, razon social, slug, RUT (con o sin puntos), nombre de sucursal o el correo completo de una persona del equipo (solo coincidencia exacta).',
+      'Busca por nombre, razon social, slug, RUT (con o sin puntos), nombre de sucursal, el correo completo de una persona del equipo o el telefono de contacto (solo coincidencia exacta, con o sin +56, espacios o guiones).',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
@@ -56,6 +56,14 @@ export class RestaurantSummaryResponseDto {
 
   @ApiProperty({ nullable: true, required: false })
   legalName!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    example: '+56912345678',
+    description: 'Telefono de contacto del negocio, en forma canonica.',
+  })
+  contactPhone!: string | null;
 
   @ApiProperty({ example: 'sazono-bistro' })
   slug!: string;

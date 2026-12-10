@@ -1,12 +1,10 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { randomInt } from 'node:crypto';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchAccessService } from '../../../common/branch-access/branch-access.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
@@ -24,33 +22,12 @@ import type {
   ResetStaffPasswordResponseDto,
 } from '../presentation/http/dto/staff.dto';
 import { findManageableStaffUser } from './find-manageable-staff-user';
+import {
+  assertIdentityBelongsOnlyToRestaurant,
+  generateTemporaryPassword,
+} from './staff-credential-reset';
 
-export const SHARED_IDENTITY_CODE = 'STAFF_IDENTITY_SHARED';
 export const PASSWORD_REJECTED_CODE = 'PASSWORD_REJECTED';
-
-const GENERATED_PASSWORD_LENGTH = 12;
-const GENERATED_PASSWORD_ALPHABET =
-  'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-
-function generatePassword(): string {
-  let password: string;
-
-  do {
-    password = Array.from(
-      { length: GENERATED_PASSWORD_LENGTH },
-      () =>
-        GENERATED_PASSWORD_ALPHABET[
-          randomInt(GENERATED_PASSWORD_ALPHABET.length)
-        ],
-    ).join('');
-  } while (
-    !/[a-z]/.test(password) ||
-    !/[A-Z]/.test(password) ||
-    !/\d/.test(password)
-  );
-
-  return password;
-}
 
 @Injectable()
 export class ResetStaffPasswordService {
@@ -84,13 +61,14 @@ export class ResetStaffPasswordService {
       { allowSelf: false },
     );
 
-    await this.assertIdentityBelongsOnlyToThisRestaurant(
+    await assertIdentityBelongsOnlyToRestaurant(
+      this.prisma,
       target.authUserId,
       context.restaurantId,
     );
 
     const generated = dto.newPassword === undefined;
-    const password = dto.newPassword ?? generatePassword();
+    const password = dto.newPassword ?? generateTemporaryPassword();
 
     try {
       await this.authProvider.updatePassword(target.authUserId, password);
@@ -131,28 +109,5 @@ export class ResetStaffPasswordService {
       staffUserId: target.id,
       temporaryPassword: generated ? password : null,
     };
-  }
-
-  private async assertIdentityBelongsOnlyToThisRestaurant(
-    authUserId: string,
-    restaurantId: string,
-  ): Promise<void> {
-    const [otherRestaurants, platformProfiles] = await Promise.all([
-      this.prisma.staffUser.count({
-        where: {
-          authUserId,
-          restaurantId: { not: restaurantId },
-        },
-      }),
-      this.prisma.platformAdmin.count({ where: { authUserId } }),
-    ]);
-
-    if (otherRestaurants > 0 || platformProfiles > 0) {
-      throw new ConflictException({
-        message:
-          'Esta cuenta también pertenece a otro restaurante. La persona debe cambiar su contraseña desde su propio perfil.',
-        code: SHARED_IDENTITY_CODE,
-      });
-    }
   }
 }

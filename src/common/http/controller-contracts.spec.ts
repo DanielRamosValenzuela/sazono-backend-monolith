@@ -179,6 +179,7 @@ describe('controller contracts', () => {
       'PlatformStatementsController.reissue',
       'PlatformStatementsController.updateStatus',
       'PlatformSupportSessionsController.list',
+      'RestaurantStaffCredentialsController.resetPassword',
       'RestaurantsController.bootstrap',
       'RestaurantsController.updateRestaurant',
     ];

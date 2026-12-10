@@ -15,6 +15,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IsContactPhone } from '../../../../../common/validation/phone';
 import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
 
 export const RESTAURANT_LANGUAGES = ['es', 'en'] as const;
@@ -43,6 +44,16 @@ class RestaurantBootstrapInputDto {
   @IsOptional()
   @TrimmedString({ max: 160, allowEmpty: true })
   legalName?: string;
+
+  @ApiProperty({
+    example: '+56912345678',
+    required: false,
+    description:
+      'Telefono de contacto del negocio. Se guarda en forma canonica (+56912345678). Vacio equivale a no enviarlo.',
+  })
+  @IsOptional()
+  @IsContactPhone()
+  contactPhone?: string;
 
   @ApiProperty({ example: 'es', enum: RESTAURANT_LANGUAGES })
   @IsIn(RESTAURANT_LANGUAGES)

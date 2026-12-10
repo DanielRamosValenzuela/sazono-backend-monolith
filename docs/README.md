@@ -56,6 +56,8 @@
 60. [60 Soporte: "Ver como" (sesión de solo lectura)](60-soporte-ver-como.md)
 61. [61 Equipo de plataforma (alta, roles y desactivación)](61-equipo-de-plataforma.md)
 62. [62 Importar, exportar y copiar cartas entre sucursales](62-importar-exportar-cartas.md)
+63. [63 Reinicio de acceso de emergencia (solo propietarios)](63-reinicio-de-acceso-de-emergencia.md)
+64. [64 Teléfono de contacto del restaurante](64-telefono-de-contacto-del-restaurante.md)
 
 Nota: los números 34, 36, 42 y 47 no existen en esta carpeta: son documentos de diseño del repositorio raíz (estado de cuenta mensual, preparación tributaria, combos y análisis de confirmaciones de UX). El contrato implementado de los estados de cuenta mensuales de plataforma, incluida la reemisión, está en el doc 14.
 

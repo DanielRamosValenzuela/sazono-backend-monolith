@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { normalizeContactPhone } from '../../../common/validation/phone';
 import { normalizeRut } from '../../billing/domain/chilean-rut';
 import type { RestaurantSummaryResponseDto } from '../presentation/http/dto/list-restaurants.dto';
 import type { UpdateRestaurantDto } from '../presentation/http/dto/update-restaurant.dto';
@@ -18,6 +19,7 @@ const AUDITED_SELECT = {
   name: true,
   legalName: true,
   taxId: true,
+  contactPhone: true,
   businessActivity: true,
   legalAddress: true,
   legalCommune: true,
@@ -70,6 +72,10 @@ export class UpdateRestaurantService {
       }
 
       data.taxId = taxId;
+    }
+
+    if (dto.contactPhone !== undefined) {
+      data.contactPhone = normalizeContactPhone(dto.contactPhone);
     }
 
     if (dto.businessActivity !== undefined) {
@@ -195,6 +201,7 @@ export class UpdateRestaurantService {
       restaurantId: updatedRestaurant.id,
       name: updatedRestaurant.name,
       legalName: updatedRestaurant.legalName,
+      contactPhone: updatedRestaurant.contactPhone,
       slug: updatedRestaurant.slug,
       branchQuota: updatedRestaurant.branchQuota,
       status: updatedRestaurant.status,

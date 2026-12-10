@@ -40,6 +40,7 @@ describe('GetRestaurantDetailService', () => {
     name: 'Belifest',
     legalName: null,
     taxId: null,
+    contactPhone: '+56912345678',
     businessActivity: null,
     legalAddress: null,
     legalCommune: null,
@@ -116,6 +117,23 @@ describe('GetRestaurantDetailService', () => {
     expect(refreshGroupByMock).not.toHaveBeenCalled();
     expect(outboxFindManyMock).not.toHaveBeenCalled();
     expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns the contact phone, or null when the restaurant has none', async () => {
+    findUniqueMock.mockResolvedValue(restaurantRow([]));
+
+    expect(
+      (await service.execute('restaurant-1', PLATFORM_ADMIN_ID)).contactPhone,
+    ).toBe('+56912345678');
+
+    findUniqueMock.mockResolvedValue({
+      ...restaurantRow([]),
+      contactPhone: null,
+    });
+
+    expect(
+      (await service.execute('restaurant-1', PLATFORM_ADMIN_ID)).contactPhone,
+    ).toBeNull();
   });
 
   it('resolves every staff email with a single batched lookup', async () => {
@@ -557,6 +575,8 @@ describe('GetRestaurantDetailService', () => {
       expect(line).not.toContain('ana@sazonodemo.cl');
       expect(line).not.toContain('Ana');
       expect(line).not.toContain('secret-hash');
+      expect(line).not.toContain('56912345678');
+      expect(line).not.toContain('contactPhone');
     });
   });
 });

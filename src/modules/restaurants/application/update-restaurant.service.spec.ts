@@ -13,6 +13,7 @@ const storedRestaurant = {
   name: 'N',
   legalName: null,
   taxId: null,
+  contactPhone: null,
   businessActivity: null,
   legalAddress: null,
   legalCommune: null,
@@ -58,6 +59,7 @@ describe('UpdateRestaurantService', () => {
       id: 'r1',
       name: 'N',
       legalName: null,
+      contactPhone: null,
       slug: 's',
       branchQuota: 1,
       status: 'ACTIVE',
@@ -99,6 +101,76 @@ describe('UpdateRestaurantService', () => {
       );
       expect(update).not.toHaveBeenCalled();
       expect(recordMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('contact phone', () => {
+    it.each([
+      ['+56 9 1234 5678', '+56912345678'],
+      ['9 1234-5678', '+56912345678'],
+      ['(2) 2345 6789', '+56223456789'],
+      ['+1 (415) 555-0132', '+14155550132'],
+    ])('stores %s as %s and audits it', async (input, canonical) => {
+      await run({ contactPhone: input });
+
+      expect(update.mock.calls[0][0].data).toEqual({ contactPhone: canonical });
+      expect(
+        (recordMock.mock.calls[0] as [unknown, Record<string, unknown>])[1],
+      ).toMatchObject({
+        before: { contactPhone: null },
+        after: { contactPhone: canonical },
+      });
+    });
+
+    it.each([null, '', '   '])('clears the phone with %j', async (value) => {
+      findUnique.mockResolvedValue({
+        ...storedRestaurant,
+        contactPhone: '+56912345678',
+      });
+
+      await run({ contactPhone: value });
+
+      expect(update.mock.calls[0][0].data).toEqual({ contactPhone: null });
+      expect(
+        (recordMock.mock.calls[0] as [unknown, Record<string, unknown>])[1],
+      ).toMatchObject({
+        before: { contactPhone: '+56912345678' },
+        after: { contactPhone: null },
+      });
+    });
+
+    it('writes no audit row when the canonical phone did not change', async () => {
+      findUnique.mockResolvedValue({
+        ...storedRestaurant,
+        contactPhone: '+56912345678',
+      });
+
+      await run({ contactPhone: '9 1234 5678' });
+
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(recordMock).not.toHaveBeenCalled();
+    });
+
+    it('does not touch the phone when it is not sent, and returns it', async () => {
+      update.mockResolvedValue({
+        id: 'r1',
+        name: 'Nuevo',
+        legalName: null,
+        contactPhone: '+56912345678',
+        slug: 's',
+        branchQuota: 1,
+        status: 'ACTIVE',
+        currency: 'CLP',
+        timezone: 'America/Santiago',
+        defaultLanguage: 'es',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        _count: { branches: 0, staffUsers: 0 },
+      });
+
+      const result = await run({ name: 'Nuevo' });
+
+      expect(update.mock.calls[0][0].data).toEqual({ name: 'Nuevo' });
+      expect(result.contactPhone).toBe('+56912345678');
     });
   });
 

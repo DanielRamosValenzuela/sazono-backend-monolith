@@ -2,6 +2,7 @@ import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { slugify } from '../../../common/slug/slugify';
+import { normalizeContactPhone } from '../../../common/validation/phone';
 import { isDuplicateEmailError } from '../../auth/application/auth-provider-errors';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type {
@@ -56,6 +57,7 @@ export class BootstrapRestaurantService {
           data: {
             name: dto.restaurant.name,
             legalName: dto.restaurant.legalName,
+            contactPhone: normalizeContactPhone(dto.restaurant.contactPhone),
             slug,
             branchQuota: dto.restaurant.branchQuota ?? 1,
             defaultLanguage: dto.restaurant.defaultLanguage,

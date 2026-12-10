@@ -484,6 +484,7 @@ describe('HTTP integration (sin base de datos real)', () => {
           name: 'Casa Sur',
           legalName: null,
           taxId: '76.086.428-5',
+          contactPhone: '+56912345678',
           businessActivity: null,
           legalAddress: null,
           legalCommune: null,
@@ -561,8 +562,10 @@ describe('HTTP integration (sin base de datos real)', () => {
           restaurantId: RESTAURANT_ID,
           route: 'GET /restaurants/:restaurantId',
         });
+        expect(JSON.stringify(logSpy.mock.calls)).not.toContain('56912345678');
         logSpy.mockRestore();
 
+        expect(response.body).toMatchObject({ contactPhone: '+56912345678' });
         expect(staff).toMatchObject({
           staffUserId: 'staff-9',
           isRestaurantOwner: true,

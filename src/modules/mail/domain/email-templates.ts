@@ -181,6 +181,41 @@ function renderPasswordReset(
   };
 }
 
+const PLATFORM_PASSWORD_RESET_NOTICE_COPY = {
+  es: {
+    subject: 'Tu contraseña de Sazono fue restablecida',
+    heading: 'Tu contraseña fue restablecida',
+    body: 'El equipo de Sazono restableció la contraseña de tu cuenta después de verificar tu identidad. Tu contraseña anterior ya no sirve y se cerraron tus sesiones abiertas. Entra con la contraseña temporal que te entregó el equipo y cámbiala de inmediato desde tu perfil.',
+    warning:
+      'Si no reconoces este cambio, escríbenos de inmediato por los canales de contacto de Sazono.',
+    footer:
+      'Este correo se envió automáticamente. No respondas a este mensaje.',
+  },
+  en: {
+    subject: 'Your Sazono password was reset',
+    heading: 'Your password was reset',
+    body: 'The Sazono team reset the password of your account after verifying your identity. Your previous password no longer works and your open sessions were closed. Sign in with the temporary password the team gave you and change it right away from your profile.',
+    warning:
+      'If you do not recognize this change, contact us right away through the Sazono contact channels.',
+    footer: 'This email was sent automatically. Please do not reply to it.',
+  },
+} as const;
+
+function renderPlatformPasswordResetNotice(locale: EmailLocale): RenderedEmail {
+  const copy = PLATFORM_PASSWORD_RESET_NOTICE_COPY[locale];
+
+  return {
+    subject: copy.subject,
+    html: layout({
+      locale,
+      heading: copy.heading,
+      footer: copy.footer,
+      bodyHtml: `${paragraph(copy.body)}${paragraph(copy.warning, true)}`,
+    }),
+    text: `${copy.heading}\n\n${copy.body}\n\n${copy.warning}\n\n${copy.footer}\n`,
+  };
+}
+
 function leadRows(payload: Record<string, unknown>) {
   const message = optionalString(payload, 'message');
 
@@ -264,6 +299,10 @@ export function renderEmail(
 
   if (template === 'LEAD_NOTIFICATION') {
     return renderLeadNotification(payload);
+  }
+
+  if (template === 'PLATFORM_PASSWORD_RESET_NOTICE') {
+    return renderPlatformPasswordResetNotice(locale === 'en' ? 'en' : 'es');
   }
 
   throw new EmailTemplateError(

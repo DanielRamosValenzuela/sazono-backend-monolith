@@ -69,6 +69,31 @@ describe('BootstrapRestaurantDto', () => {
     }
   });
 
+  it('accepts an optional contact phone and rejects garbage', async () => {
+    for (const contactPhone of ['+56 9 1234 5678', '9 1234-5678', '']) {
+      expect(
+        await fieldsOf(BootstrapRestaurantDto, {
+          ...validBootstrap(),
+          restaurant: { name: 'X', contactPhone },
+        }),
+      ).toEqual([]);
+    }
+
+    for (const contactPhone of [
+      'abc',
+      '12345',
+      '------',
+      '+'.padEnd(40, '1'),
+    ]) {
+      expect(
+        await fieldsOf(BootstrapRestaurantDto, {
+          ...validBootstrap(),
+          restaurant: { name: 'X', contactPhone },
+        }),
+      ).toEqual(['restaurant']);
+    }
+  });
+
   it('rejects blank admin names and trims the valid ones', async () => {
     const blank = {
       ...validBootstrap(),
@@ -93,6 +118,10 @@ describe('UpdateRestaurantDto', () => {
       { timezone: 'America/Santiago', currency: 'USD', defaultLanguage: 'en' },
       { legalName: null },
       { branchQuota: 5 },
+      { contactPhone: '+56 9 1234 5678' },
+      { contactPhone: null },
+      { contactPhone: '' },
+      { contactPhone: '   ' },
     ]) {
       expect(await fieldsOf(UpdateRestaurantDto, body)).toEqual([]);
     }
@@ -108,10 +137,30 @@ describe('UpdateRestaurantDto', () => {
       ['name', 'a'.repeat(121)],
       ['legalName', 'a'.repeat(161)],
       ['slug', 'a'.repeat(61)],
+      ['contactPhone', 'llamame'],
+      ['contactPhone', '12345'],
+      ['contactPhone', '------'],
+      ['contactPhone', 56912345678],
     ] as const) {
       expect(await fieldsOf(UpdateRestaurantDto, { [field]: value })).toEqual([
         field,
       ]);
     }
+  });
+});
+
+describe('UpdateRestaurantDto contact phone transform', () => {
+  it('trims the phone and keeps null as null', async () => {
+    const padded = plainToInstance(UpdateRestaurantDto, {
+      contactPhone: ' +56 9 1234 5678 ',
+    });
+    const cleared = plainToInstance(UpdateRestaurantDto, {
+      contactPhone: null,
+    });
+
+    expect(await validate(padded)).toEqual([]);
+    expect(padded.contactPhone).toBe('+56 9 1234 5678');
+    expect(await validate(cleared)).toEqual([]);
+    expect(cleared.contactPhone).toBeNull();
   });
 });

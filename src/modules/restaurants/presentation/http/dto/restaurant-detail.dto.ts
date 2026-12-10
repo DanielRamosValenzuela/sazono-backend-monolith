@@ -151,6 +151,15 @@ export class RestaurantDetailResponseDto {
   @ApiProperty({ nullable: true, required: false, example: '76.086.428-5' })
   taxId!: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    required: false,
+    example: '+56912345678',
+    description:
+      'Telefono de contacto del negocio, en forma canonica. Lo ven todos los roles de plataforma.',
+  })
+  contactPhone!: string | null;
+
   @ApiProperty({ nullable: true, required: false })
   businessActivity!: string | null;
 
