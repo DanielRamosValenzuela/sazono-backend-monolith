@@ -1,11 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
+  Patch,
   Post,
   Req,
+  UploadedFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -14,6 +17,7 @@ import type { Request } from 'express';
 import { SupportSessionViewService } from '../../common/branch-access/support-session-view.service';
 import { buildVersionedControllerPath } from '../../common/http/api-version';
 import { ipOnlyThrottleTracker } from '../../common/http/ip-throttle-tracker';
+import { ImageUpload } from '../menus/presentation/http/image-upload.decorator';
 import { CurrentAuthUser } from './decorators/current-auth-user.decorator';
 import {
   AuthResponseDto,
@@ -29,11 +33,13 @@ import {
   ResetResponseDto,
 } from './dto/password-recovery.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import type { RequestMeta } from './interfaces/request-meta.interface';
 import { AuthService } from './auth.service';
 import { PasswordRecoveryService } from './application/password-recovery.service';
+import { ProfileService } from './application/profile.service';
 
 const MAX_IP_LENGTH = 200;
 
@@ -61,6 +67,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly passwordRecoveryService: PasswordRecoveryService,
+    private readonly profileService: ProfileService,
     private readonly supportView: SupportSessionViewService,
   ) {}
 
@@ -130,6 +137,47 @@ export class AuthController {
     }
 
     return this.authService.getCurrentUser(user, { verifyFamily: true });
+  }
+
+  @Patch('me')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Actualiza nombre, apellido y teléfono del perfil autenticado.',
+  })
+  updateMe(
+    @CurrentAuthUser() user: JwtPayload,
+    @Body() dto: UpdateProfileDto,
+  ): Promise<AuthenticatedProfileDto> {
+    return this.profileService.update(user, dto);
+  }
+
+  @Post('me/avatar')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ImageUpload()
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Sube (o reemplaza) la foto de perfil. Campo multipart "file", JPEG/PNG/WEBP hasta 5MB; se guarda como WebP cuadrado de 256 px.',
+  })
+  uploadAvatar(
+    @CurrentAuthUser() user: JwtPayload,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ): Promise<AuthenticatedProfileDto> {
+    return this.profileService.uploadAvatar(user, file);
+  }
+
+  @Delete('me/avatar')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Quita la foto de perfil.' })
+  removeAvatar(
+    @CurrentAuthUser() user: JwtPayload,
+  ): Promise<AuthenticatedProfileDto> {
+    return this.profileService.removeAvatar(user);
   }
 
   @Post('password/change')

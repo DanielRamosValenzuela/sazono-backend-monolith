@@ -52,6 +52,16 @@ export class AuthenticatedProfileDto {
   @ApiProperty()
   lastName!: string;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'URL pública de la foto de perfil, o null si no tiene.',
+  })
+  avatarUrl?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  phone?: string | null;
+
   @ApiProperty({ format: 'uuid', required: false, nullable: true })
   restaurantId!: string | null;
 

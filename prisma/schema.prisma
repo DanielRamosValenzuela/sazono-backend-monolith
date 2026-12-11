@@ -333,6 +333,8 @@ model StaffUser {
   restaurantId              String                @map("restaurant_id") @db.Uuid
   firstName                 String                @map("first_name")
   lastName                  String                @map("last_name")
+  avatarUrl                 String?               @map("avatar_url")
+  phone                     String?
   status                    StaffUserStatus       @default(INVITED)
   pinHash                   String?               @map("pin_hash")
   pinSetAt                  DateTime?             @map("pin_set_at") @db.Timestamptz(3)
@@ -390,6 +392,8 @@ model PlatformAdmin {
   authUserId      String              @map("auth_user_id") @db.Uuid
   firstName       String              @map("first_name")
   lastName        String              @map("last_name")
+  avatarUrl       String?             @map("avatar_url")
+  phone           String?
   status          PlatformAdminStatus @default(INVITED)
   role            PlatformRole        @default(OWNER) @map("role")
   createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)

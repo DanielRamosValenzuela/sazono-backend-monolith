@@ -11,6 +11,7 @@ import { LoginAttemptsService } from './application/login-attempts.service';
 import { JWT_ALGORITHM } from './application/jwt-algorithm';
 import { RefreshSessionService } from './application/refresh-session.service';
 import { PasswordRecoveryService } from './application/password-recovery.service';
+import { ProfileService } from './application/profile.service';
 import { AUTH_PROVIDER } from './application/ports/auth-provider.port';
 import { SupabaseAuthProvider } from './infrastructure/providers/supabase-auth.provider';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -51,6 +52,7 @@ export function buildJwtModuleOptions(
     LoginAttemptsService,
     RefreshSessionService,
     PasswordRecoveryService,
+    ProfileService,
     JwtStrategy,
     SupabaseAuthProvider,
     {

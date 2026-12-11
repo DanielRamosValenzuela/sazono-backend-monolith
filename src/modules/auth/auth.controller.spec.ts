@@ -7,6 +7,7 @@ import {
 import { ipOnlyThrottleTracker } from '../../common/http/ip-throttle-tracker';
 import type { SupportSessionViewService } from '../../common/branch-access/support-session-view.service';
 import type { PasswordRecoveryService } from './application/password-recovery.service';
+import type { ProfileService } from './application/profile.service';
 import { AuthController } from './auth.controller';
 import type { AuthService } from './auth.service';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
@@ -93,6 +94,7 @@ describe('AuthController me', () => {
   const controller = new AuthController(
     { getCurrentUser } as unknown as AuthService,
     {} as unknown as PasswordRecoveryService,
+    {} as unknown as ProfileService,
     { profile } as unknown as SupportSessionViewService,
   );
 

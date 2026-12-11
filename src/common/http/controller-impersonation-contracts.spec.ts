@@ -68,7 +68,10 @@ const JWT_ONLY_ROUTES = [
   'AuthController.changePassword',
   'AuthController.logoutAll',
   'AuthController.me',
+  'AuthController.removeAvatar',
   'AuthController.setPin',
+  'AuthController.updateMe',
+  'AuthController.uploadAvatar',
 ];
 
 function controllerFiles(directory: string): string[] {
