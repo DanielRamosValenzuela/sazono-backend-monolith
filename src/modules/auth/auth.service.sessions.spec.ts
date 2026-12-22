@@ -49,7 +49,9 @@ describe('AuthService sessions', () => {
   const staffUserUpdateMock = jest.fn();
   const executeRawMock = jest.fn();
   const queryRawMock = jest.fn();
+  const deviceTokenDeleteManyMock = jest.fn();
   const prisma = {
+    staffDeviceToken: { deleteMany: deviceTokenDeleteManyMock },
     $executeRaw: executeRawMock,
     $queryRaw: queryRawMock,
     restaurant: { findUnique: restaurantFindUniqueMock },
@@ -590,6 +592,10 @@ describe('AuthService sessions', () => {
 
       await service.logoutAll(staffUser, META);
 
+      expect(deviceTokenDeleteManyMock).toHaveBeenCalledWith({
+        where: { staffUser: { authUserId: 'auth-1' } },
+      });
+
       expect(revokeAllForAuthUserMock).toHaveBeenCalledWith(
         'auth-1',
         'LOGOUT_ALL',
@@ -619,6 +625,7 @@ describe('AuthService sessions', () => {
         META,
       );
 
+      expect(deviceTokenDeleteManyMock).not.toHaveBeenCalled();
       expect(auditRecordMock).toHaveBeenCalledWith(
         null,
         expect.objectContaining({

@@ -291,6 +291,12 @@ export class AuthService {
     );
     const isStaff = user.profileType === LoginProfileType.STAFF;
 
+    if (isStaff) {
+      await this.prisma.staffDeviceToken.deleteMany({
+        where: { staffUser: { authUserId: user.sub } },
+      });
+    }
+
     await this.auditService.record(null, {
       restaurantId: user.restaurantId ?? null,
       branchId: null,
