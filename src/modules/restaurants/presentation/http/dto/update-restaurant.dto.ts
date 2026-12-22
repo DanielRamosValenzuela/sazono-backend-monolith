@@ -6,6 +6,7 @@ import {
   IsInt,
   IsNotEmpty,
   IsOptional,
+  ValidateIf,
   IsString,
   IsTimeZone,
   Matches,
@@ -20,6 +21,7 @@ import {
   RESTAURANT_LANGUAGES,
   RESTAURANT_MAX_BRANCH_QUOTA,
 } from './bootstrap-restaurant.dto';
+import { RESTAURANT_COUNTRIES } from '../../../domain/country';
 
 export class UpdateRestaurantDto {
   @ApiPropertyOptional({ example: 'Sazono Bistro', maxLength: 120 })
@@ -130,6 +132,11 @@ export class UpdateRestaurantDto {
   @IsString()
   @IsTimeZone()
   timezone?: string;
+
+  @ApiPropertyOptional({ example: 'CL', enum: RESTAURANT_COUNTRIES })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(RESTAURANT_COUNTRIES)
+  country?: string;
 
   @ApiPropertyOptional({ example: 'CLP', enum: RESTAURANT_CURRENCIES })
   @IsOptional()

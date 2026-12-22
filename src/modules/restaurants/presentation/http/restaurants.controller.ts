@@ -64,7 +64,7 @@ export class RestaurantsController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Busca restaurantes activos por fragmento de nombre, primero los que empiezan igual (para encontrar tu URL de login). Sin autenticacion.',
+      'Busca restaurantes activos por nombre, tolerando guiones, tildes y errores de tipeo; primero los que empiezan igual (para encontrar tu URL de login). Sin autenticacion.',
   })
   search(
     @Query() query: SearchRestaurantsQueryDto,

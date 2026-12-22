@@ -63,6 +63,7 @@ export class ListRestaurantsService {
       slug: restaurant.slug,
       branchQuota: restaurant.branchQuota,
       status: restaurant.status,
+      country: restaurant.country,
       currency: restaurant.currency,
       timezone: restaurant.timezone,
       defaultLanguage: restaurant.defaultLanguage,

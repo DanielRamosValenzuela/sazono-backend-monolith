@@ -1,3 +1,4 @@
+import { DEFAULT_COUNTRY, taxIdLabel } from '../../restaurants/domain/country';
 import { formatLocalDateTime } from './business-day';
 import { sanitizeText } from './receipt-builder';
 import type {
@@ -14,7 +15,12 @@ export const DEFAULT_SUGGESTED_TIP_PERCENT = 10;
 export const MAX_REASON_LENGTH = 120;
 
 export type BillDocumentContext = {
-  restaurant: { name: string; legalName: string | null; taxId: string | null };
+  restaurant: {
+    name: string;
+    legalName: string | null;
+    taxId: string | null;
+    country?: string;
+  };
   branch: { name: string; address: string | null };
   timezone: string;
   now: Date;
@@ -187,7 +193,9 @@ function headerLinesOf(ctx: BillDocumentContext): string[] {
   const address = sanitizeText(ctx.branch.address ?? '');
 
   if (taxId.length > 0) {
-    lines.push(`RUT ${taxId}`);
+    lines.push(
+      `${taxIdLabel(ctx.restaurant.country ?? DEFAULT_COUNTRY)} ${taxId}`,
+    );
   }
 
   lines.push(sanitizeText(ctx.branch.name));

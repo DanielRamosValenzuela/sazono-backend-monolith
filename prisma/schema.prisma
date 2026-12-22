@@ -236,6 +236,7 @@ model Restaurant {
   defaultLanguage      String                         @default("es") @map("default_language")
   timezone             String                         @default("America/Santiago")
   currency             String                         @default("CLP")
+  country              String                         @default("CL")
   status               RestaurantStatus               @default(ACTIVE)
   platformFeeBps       Int                            @default(100) @map("platform_fee_bps")
   taxId                String?                        @map("tax_id")

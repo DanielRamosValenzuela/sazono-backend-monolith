@@ -9,7 +9,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { BranchTimezoneService } from '../../../common/branch-access/branch-timezone.service';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { normalizeContactPhone } from '../../../common/validation/phone';
-import { normalizeRut } from '../../billing/domain/chilean-rut';
+import { normalizeTaxId } from '../domain/country';
 import type { RestaurantSummaryResponseDto } from '../presentation/http/dto/list-restaurants.dto';
 import type { UpdateRestaurantDto } from '../presentation/http/dto/update-restaurant.dto';
 
@@ -30,6 +30,7 @@ const AUDITED_SELECT = {
   defaultLanguage: true,
   timezone: true,
   currency: true,
+  country: true,
   status: true,
 } satisfies Prisma.RestaurantSelect;
 
@@ -63,15 +64,11 @@ export class UpdateRestaurantService {
     }
 
     if (dto.taxId !== undefined) {
-      const taxId = dto.taxId?.trim() ? normalizeRut(dto.taxId) : null;
+      data.taxId = dto.taxId?.trim() || null;
+    }
 
-      if (dto.taxId?.trim() && taxId === null) {
-        throw new BadRequestException(
-          'El RUT no es valido: revisa el numero y el digito verificador.',
-        );
-      }
-
-      data.taxId = taxId;
+    if (dto.country !== undefined) {
+      data.country = dto.country;
     }
 
     if (dto.contactPhone !== undefined) {
@@ -151,6 +148,28 @@ export class UpdateRestaurantService {
           });
         }
 
+        const country = dto.country ?? existing.country;
+        const countryChanged = country !== existing.country;
+        const submittedTaxId =
+          data.taxId === undefined && countryChanged
+            ? existing.taxId
+            : data.taxId;
+
+        if (
+          typeof submittedTaxId === 'string' &&
+          (countryChanged || submittedTaxId !== existing.taxId)
+        ) {
+          const taxId = normalizeTaxId(country, submittedTaxId);
+
+          if (taxId === null) {
+            throw new BadRequestException(
+              'El RUT no es valido: revisa el numero y el digito verificador.',
+            );
+          }
+
+          data.taxId = taxId;
+        }
+
         const updated = await this.persist(tx, restaurantId, data);
         const before: Record<string, AuditScalar> = {};
         const after: Record<string, AuditScalar> = {};
@@ -205,6 +224,7 @@ export class UpdateRestaurantService {
       slug: updatedRestaurant.slug,
       branchQuota: updatedRestaurant.branchQuota,
       status: updatedRestaurant.status,
+      country: updatedRestaurant.country,
       currency: updatedRestaurant.currency,
       timezone: updatedRestaurant.timezone,
       defaultLanguage: updatedRestaurant.defaultLanguage,

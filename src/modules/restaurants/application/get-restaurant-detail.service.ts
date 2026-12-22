@@ -227,6 +227,7 @@ export class GetRestaurantDetailService {
       branchCount: restaurant.branches.length,
       platformFeeBps: restaurant.platformFeeBps,
       status: restaurant.status,
+      country: restaurant.country,
       currency: restaurant.currency,
       timezone: restaurant.timezone,
       defaultLanguage: restaurant.defaultLanguage,

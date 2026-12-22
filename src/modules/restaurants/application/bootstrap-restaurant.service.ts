@@ -1,8 +1,14 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { slugify } from '../../../common/slug/slugify';
 import { normalizeContactPhone } from '../../../common/validation/phone';
+import { DEFAULT_COUNTRY, normalizeTaxId } from '../domain/country';
 import { isDuplicateEmailError } from '../../auth/application/auth-provider-errors';
 import { AUTH_PROVIDER } from '../../auth/application/ports/auth-provider.port';
 import type {
@@ -28,6 +34,16 @@ export class BootstrapRestaurantService {
   async execute(
     dto: BootstrapRestaurantDto,
   ): Promise<BootstrapRestaurantResponseDto> {
+    const country = dto.restaurant.country ?? DEFAULT_COUNTRY;
+    const rawTaxId = dto.restaurant.taxId?.trim();
+    const taxId = rawTaxId ? normalizeTaxId(country, rawTaxId) : null;
+
+    if (rawTaxId && taxId === null) {
+      throw new BadRequestException(
+        'El RUT no es valido: revisa el numero y el digito verificador.',
+      );
+    }
+
     let authIdentity: AuthenticatedIdentity;
     try {
       authIdentity = await this.authProvider.createUser({
@@ -57,6 +73,8 @@ export class BootstrapRestaurantService {
           data: {
             name: dto.restaurant.name,
             legalName: dto.restaurant.legalName,
+            country,
+            taxId,
             contactPhone: normalizeContactPhone(dto.restaurant.contactPhone),
             slug,
             branchQuota: dto.restaurant.branchQuota ?? 1,

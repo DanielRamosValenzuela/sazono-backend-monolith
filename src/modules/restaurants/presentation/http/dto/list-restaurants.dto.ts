@@ -77,6 +77,9 @@ export class RestaurantSummaryResponseDto {
   @ApiProperty({ example: 'CLP' })
   currency!: string;
 
+  @ApiProperty({ example: 'CL' })
+  country!: string;
+
   @ApiProperty({ example: 'America/Santiago' })
   timezone!: string;
 

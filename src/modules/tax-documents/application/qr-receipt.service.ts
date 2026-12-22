@@ -10,6 +10,7 @@ import type {
   QrReceiptResponseDto,
   QrReceiptPaymentCategory,
 } from '../presentation/http/dto/qr-receipt.dto';
+import { taxIdLabel } from '../../restaurants/domain/country';
 import { TaxDocumentsService } from './tax-documents.service';
 
 const RECEIPT_DOCUMENT_STATUSES = [
@@ -61,6 +62,7 @@ export class QrReceiptService {
       status: bill.status,
       restaurantName: bill.branch.restaurant.name,
       restaurantTaxId: bill.branch.restaurant.taxId,
+      restaurantTaxIdLabel: taxIdLabel(bill.branch.restaurant.country),
       branchName: bill.branch.name,
       billNumber: bill.number,
       paidAt: paidAt?.toISOString() ?? null,
@@ -143,7 +145,9 @@ export class QrReceiptService {
         branch: {
           select: {
             name: true,
-            restaurant: { select: { name: true, taxId: true } },
+            restaurant: {
+              select: { name: true, taxId: true, country: true },
+            },
           },
         },
         billItems: {

@@ -124,7 +124,13 @@ const BRANCH_SELECT = {
   address: true,
   settings: { select: { tipDefaultPercent: true } },
   restaurant: {
-    select: { name: true, legalName: true, taxId: true, timezone: true },
+    select: {
+      name: true,
+      legalName: true,
+      taxId: true,
+      country: true,
+      timezone: true,
+    },
   },
 } satisfies Prisma.BranchSelect;
 
@@ -191,6 +197,7 @@ function documentContext(
       name: branch.restaurant.name,
       legalName: branch.restaurant.legalName,
       taxId: branch.restaurant.taxId,
+      country: branch.restaurant.country,
     },
     branch: { name: branch.name, address: branch.address },
     timezone: branch.restaurant.timezone || DEFAULT_TIMEZONE,

@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { IsContactPhone } from '../../../../../common/validation/phone';
 import { TrimmedString } from '../../../../../common/validation/trimmed-string.decorator';
+import { RESTAURANT_COUNTRIES } from '../../../domain/country';
 
 export const RESTAURANT_LANGUAGES = ['es', 'en'] as const;
 export const RESTAURANT_CURRENCIES = [
@@ -44,6 +45,25 @@ class RestaurantBootstrapInputDto {
   @IsOptional()
   @TrimmedString({ max: 160, allowEmpty: true })
   legalName?: string;
+
+  @ApiProperty({
+    example: 'CL',
+    required: false,
+    enum: RESTAURANT_COUNTRIES,
+  })
+  @IsOptional()
+  @IsIn(RESTAURANT_COUNTRIES)
+  country?: string;
+
+  @ApiProperty({
+    example: '77.072.745-6',
+    required: false,
+    maxLength: 20,
+    description: 'ID tributario. En Chile se valida como RUT.',
+  })
+  @IsOptional()
+  @TrimmedString({ max: 20, allowEmpty: true })
+  taxId?: string;
 
   @ApiProperty({
     example: '+56912345678',

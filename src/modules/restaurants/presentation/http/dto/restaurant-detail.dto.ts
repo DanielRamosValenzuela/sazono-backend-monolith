@@ -197,6 +197,9 @@ export class RestaurantDetailResponseDto {
   @ApiProperty({ enum: RestaurantStatus, enumName: 'RestaurantStatus' })
   status!: RestaurantStatus;
 
+  @ApiProperty({ example: 'CL' })
+  country!: string;
+
   @ApiProperty({ example: 'CLP' })
   currency!: string;
 

@@ -26,7 +26,7 @@ function billRow(overrides: Record<string, unknown> = {}) {
     remainingAmount: d(0),
     branch: {
       name: 'Casa Matriz',
-      restaurant: { name: 'Belifest', taxId: '76.795.561-8' },
+      restaurant: { name: 'Belifest', taxId: '76.795.561-8', country: 'CL' },
     },
     billItems: [
       { description: 'Pisco sour', quantity: 2, totalPrice: d(12000) },
@@ -131,6 +131,7 @@ describe('QrReceiptService.getReceipt', () => {
       status: BillStatus.PAID,
       restaurantName: 'Belifest',
       restaurantTaxId: '76.795.561-8',
+      restaurantTaxIdLabel: 'RUT',
       branchName: 'Casa Matriz',
       billNumber: 41,
       paidAt: '2026-11-19T20:10:00.000Z',

@@ -24,6 +24,7 @@ const storedRestaurant = {
   defaultLanguage: 'es',
   timezone: 'America/Santiago',
   currency: 'CLP',
+  country: 'CL',
   status: 'ACTIVE',
 };
 
@@ -93,6 +94,30 @@ describe('UpdateRestaurantService', () => {
         taxId: null,
         legalAddress: null,
       });
+    });
+
+    it('keeps an unchanged stored RUT even if it is invalid', async () => {
+      findUnique.mockResolvedValue({
+        ...storedRestaurant,
+        taxId: '12.345.678-9',
+      });
+
+      await run({ name: 'N2', taxId: '12.345.678-9' });
+
+      expect(update).toHaveBeenCalled();
+    });
+
+    it('rejects moving a foreign tax id to Chile', async () => {
+      findUnique.mockResolvedValue({
+        ...storedRestaurant,
+        country: 'AR',
+        taxId: '30-71234567-8',
+      });
+
+      await expect(run({ country: 'CL' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(update).not.toHaveBeenCalled();
     });
 
     it('rejects an invalid RUT', async () => {

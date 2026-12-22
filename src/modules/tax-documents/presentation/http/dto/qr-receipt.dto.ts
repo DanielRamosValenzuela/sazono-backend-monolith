@@ -52,6 +52,9 @@ export class QrReceiptResponseDto {
   @ApiProperty({ nullable: true })
   restaurantTaxId!: string | null;
 
+  @ApiProperty({ example: 'RUT' })
+  restaurantTaxIdLabel!: string;
+
   @ApiProperty()
   branchName!: string;
 
