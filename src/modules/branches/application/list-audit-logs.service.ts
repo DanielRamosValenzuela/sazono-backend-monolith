@@ -101,6 +101,8 @@ function isOperatorDisclosedRow(row: { action: string }): boolean {
   );
 }
 
+const INTERNAL_AUDIT_KEYS = ['notes', 'platformFeeReason'];
+
 function omitInternalNotes(
   value: Prisma.JsonValue | undefined,
 ): Prisma.JsonValue | null {
@@ -113,7 +115,7 @@ function omitInternalNotes(
   }
 
   return Object.fromEntries(
-    Object.entries(value).filter(([key]) => key !== 'notes'),
+    Object.entries(value).filter(([key]) => !INTERNAL_AUDIT_KEYS.includes(key)),
   );
 }
 

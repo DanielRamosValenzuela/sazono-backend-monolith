@@ -418,6 +418,7 @@ describe('ListAuditLogsService', () => {
           after: {
             status: 'PAID',
             notes: 'privado',
+            platformFeeReason: 'privado',
             period: '2026-11',
             feeAmount: '1200',
           },

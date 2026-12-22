@@ -130,6 +130,33 @@ describe('PlatformStatementsService', () => {
     expect(result.totals.feeAmount).toBe('8000.00');
   });
 
+  it.each([
+    ['2026-09', 100, '10000.00'],
+    ['2026-10', 150, '15000.00'],
+  ])(
+    'charges %s with the rate in force that month',
+    async (period, bps, fee) => {
+      const { service, prisma } = build({
+        payments: [{ key: 'branch-1', gross: '1000000', tips: '0' }],
+      });
+      prisma.restaurant.findMany.mockResolvedValue([
+        {
+          ...RESTAURANT,
+          feeRates: [
+            {
+              effectiveMonth: new Date('2026-10-01T00:00:00.000Z'),
+              feeBps: 150,
+            },
+          ],
+        },
+      ]);
+
+      const result = await service.list(period);
+
+      expect(result.rows[0]).toMatchObject({ feeBps: bps, feeAmount: fee });
+    },
+  );
+
   it('counts discounts of paid bills without payments (courtesy)', async () => {
     const { service, prisma } = build({
       payments: [{ key: 'branch-1', gross: '1000000', tips: '0' }],

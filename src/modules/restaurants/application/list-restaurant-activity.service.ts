@@ -11,7 +11,12 @@ import { AUDITED_FIELDS } from './update-restaurant.service';
 
 type Scalar = string | number | null;
 
-const auditedFields: readonly string[] = AUDITED_FIELDS;
+const auditedFields: readonly string[] = [
+  ...AUDITED_FIELDS,
+  'platformFee',
+  'platformFeeFrom',
+  'platformFeeReason',
+];
 
 const asRecord = (value: Prisma.JsonValue | null): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : {};

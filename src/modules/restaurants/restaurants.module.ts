@@ -15,6 +15,7 @@ import { ListRestaurantActivityService } from './application/list-restaurant-act
 import { ListRestaurantsService } from './application/list-restaurants.service';
 import { PlatformResetStaffPasswordService } from './application/platform-reset-staff-password.service';
 import { SearchRestaurantsService } from './application/search-restaurants.service';
+import { SetRestaurantPlatformFeeService } from './application/set-restaurant-platform-fee.service';
 import { UpdateRestaurantService } from './application/update-restaurant.service';
 import { RestaurantInsightsController } from './presentation/http/restaurant-insights.controller';
 import { RestaurantStaffCredentialsController } from './presentation/http/restaurant-staff-credentials.controller';
@@ -38,6 +39,7 @@ import { RestaurantsController } from './presentation/http/restaurants.controlle
     GetRestaurantFeeSummaryService,
     GetRestaurantBySlugService,
     SearchRestaurantsService,
+    SetRestaurantPlatformFeeService,
     UpdateRestaurantService,
     JwtAuthGuard,
     ProfileTypeGuard,

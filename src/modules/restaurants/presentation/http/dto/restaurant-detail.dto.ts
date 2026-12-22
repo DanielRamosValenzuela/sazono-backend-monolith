@@ -194,6 +194,15 @@ export class RestaurantDetailResponseDto {
   })
   platformFeeBps!: number;
 
+  @ApiProperty({
+    example: '2027-01',
+    description: 'Mes desde el que regiria un cambio de comision.',
+  })
+  platformFeeNextMonth!: string;
+
+  @ApiProperty({ example: 150, nullable: true, type: Number })
+  platformFeeScheduledBps!: number | null;
+
   @ApiProperty({ enum: RestaurantStatus, enumName: 'RestaurantStatus' })
   status!: RestaurantStatus;
 

@@ -27,6 +27,7 @@ import {
   type FrozenPeriodFigures,
   type LivePeriodFigures,
 } from '../domain/fee-calculation';
+import { feeBpsForPeriod, type FeeRate } from '../domain/fee-rate';
 
 const ZERO = new Prisma.Decimal(0);
 const MAX_CARRY_MONTHS = 12;
@@ -72,6 +73,7 @@ type RestaurantRecord = {
   taxId: string | null;
   timezone: string;
   platformFeeBps: number;
+  feeRates?: FeeRate[];
   status: RestaurantStatus;
   createdAt: Date;
 };
@@ -259,7 +261,7 @@ export class PlatformStatementsService {
     period: string,
   ): Promise<StatementDetailResponse> {
     this.assertPeriod(period);
-    const restaurant = await this.requireRestaurant(restaurantId);
+    const restaurant = await this.requireRestaurant(restaurantId, period);
     const stored = (await this.loadStored(period, [restaurant])).get(
       restaurant.id,
     );
@@ -367,7 +369,7 @@ export class PlatformStatementsService {
     actorPlatformAdminId: string,
   ): Promise<StatementRow> {
     this.assertPeriod(period);
-    const restaurant = await this.requireRestaurant(restaurantId);
+    const restaurant = await this.requireRestaurant(restaurantId, period);
     const stored = await this.prisma.platformFeeStatement.findUnique({
       where: {
         restaurantId_periodMonth: {
@@ -454,7 +456,7 @@ export class PlatformStatementsService {
   ): Promise<StatementRow> {
     this.assertPeriod(period);
     this.assertClosed(period);
-    const restaurant = await this.requireRestaurant(restaurantId);
+    const restaurant = await this.requireRestaurant(restaurantId, period);
     const stored = await this.prisma.platformFeeStatement.findUnique({
       where: {
         restaurantId_periodMonth: {
@@ -591,7 +593,24 @@ export class PlatformStatementsService {
     return !!stored && stored.status !== 'DRAFT';
   }
 
-  private async requireRestaurant(id: string): Promise<RestaurantRecord> {
+  private withPeriodFee<T extends RestaurantRecord>(
+    restaurant: T,
+    period: string,
+  ): T {
+    return {
+      ...restaurant,
+      platformFeeBps: feeBpsForPeriod(
+        period,
+        restaurant.platformFeeBps,
+        restaurant.feeRates,
+      ),
+    };
+  }
+
+  private async requireRestaurant(
+    id: string,
+    period: string,
+  ): Promise<RestaurantRecord> {
     const restaurant = await this.prisma.restaurant.findUnique({
       where: { id },
       select: this.restaurantSelect,
@@ -604,7 +623,7 @@ export class PlatformStatementsService {
       });
     }
 
-    return restaurant;
+    return this.withPeriodFee(restaurant, period);
   }
 
   private readonly restaurantSelect = {
@@ -614,6 +633,7 @@ export class PlatformStatementsService {
     taxId: true,
     timezone: true,
     platformFeeBps: true,
+    feeRates: { select: { effectiveMonth: true, feeBps: true } },
     status: true,
     createdAt: true,
   } as const;
@@ -689,7 +709,9 @@ export class PlatformStatementsService {
       }
     }
 
-    return all.filter((r) => keep.has(r.id));
+    return all
+      .filter((r) => keep.has(r.id))
+      .map((r) => this.withPeriodFee(r, period));
   }
 
   private async loadStored(

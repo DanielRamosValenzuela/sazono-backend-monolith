@@ -10,6 +10,12 @@ import type {
   RestaurantDetailResponseDto,
   RestaurantDetailStaffResetEmailDto,
 } from '../presentation/http/dto/restaurant-detail.dto';
+import {
+  currentFeePeriod,
+  feeBpsForPeriod,
+  nextFeePeriod,
+  type FeeRate,
+} from '../../platform-billing/domain/fee-rate';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -17,6 +23,25 @@ const READ_ROUTE = 'GET /restaurants/:restaurantId';
 
 const futureIso = (date: Date | null, now: number) =>
   date && date.getTime() > now ? date.toISOString() : null;
+
+function scheduledFeeBps(restaurant: {
+  timezone: string;
+  platformFeeBps: number;
+  feeRates?: FeeRate[];
+}): number | null {
+  const current = feeBpsForPeriod(
+    currentFeePeriod(restaurant.timezone),
+    restaurant.platformFeeBps,
+    restaurant.feeRates,
+  );
+  const next = feeBpsForPeriod(
+    nextFeePeriod(restaurant.timezone),
+    restaurant.platformFeeBps,
+    restaurant.feeRates,
+  );
+
+  return next === current ? null : next;
+}
 
 @Injectable()
 export class GetRestaurantDetailService {
@@ -47,6 +72,12 @@ export class GetRestaurantDetailService {
           },
           orderBy: {
             createdAt: 'asc',
+          },
+        },
+        feeRates: {
+          select: {
+            effectiveMonth: true,
+            feeBps: true,
           },
         },
         staffUsers: {
@@ -225,7 +256,13 @@ export class GetRestaurantDetailService {
       slug: restaurant.slug,
       branchQuota: restaurant.branchQuota,
       branchCount: restaurant.branches.length,
-      platformFeeBps: restaurant.platformFeeBps,
+      platformFeeBps: feeBpsForPeriod(
+        currentFeePeriod(restaurant.timezone),
+        restaurant.platformFeeBps,
+        restaurant.feeRates,
+      ),
+      platformFeeNextMonth: nextFeePeriod(restaurant.timezone),
+      platformFeeScheduledBps: scheduledFeeBps(restaurant),
       status: restaurant.status,
       country: restaurant.country,
       currency: restaurant.currency,

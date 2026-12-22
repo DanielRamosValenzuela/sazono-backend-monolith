@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -21,6 +22,11 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { ProfileTypeGuard } from '../../../auth/guards/profile-type.guard';
 import type { JwtPayload } from '../../../auth/interfaces/jwt-payload.interface';
 import { BootstrapRestaurantService } from '../../application/bootstrap-restaurant.service';
+import { SetRestaurantPlatformFeeService } from '../../application/set-restaurant-platform-fee.service';
+import {
+  RestaurantPlatformFeeResponseDto,
+  SetRestaurantPlatformFeeDto,
+} from './dto/restaurant-platform-fee.dto';
 import { GetPlatformMetricsService } from '../../application/get-platform-metrics.service';
 import { GetRestaurantBySlugService } from '../../application/get-restaurant-by-slug.service';
 import { GetRestaurantDetailService } from '../../application/get-restaurant-detail.service';
@@ -57,6 +63,7 @@ export class RestaurantsController {
     private readonly updateRestaurantService: UpdateRestaurantService,
     private readonly getRestaurantBySlugService: GetRestaurantBySlugService,
     private readonly searchRestaurantsService: SearchRestaurantsService,
+    private readonly setRestaurantPlatformFeeService: SetRestaurantPlatformFeeService,
     private readonly platformAccess: PlatformAccessService,
   ) {}
 
@@ -140,6 +147,26 @@ export class RestaurantsController {
     @Body() dto: UpdateRestaurantDto,
   ): Promise<RestaurantSummaryResponseDto> {
     return this.updateRestaurantService.execute(
+      restaurantId,
+      dto,
+      authUser.profileId,
+    );
+  }
+
+  @Put(':restaurantId/platform-fee')
+  @RequirePlatformOwner()
+  @UseGuards(JwtAuthGuard, ProfileTypeGuard)
+  @RequireProfileType(LoginProfileType.PLATFORM_ADMIN)
+  @ApiOperation({
+    summary:
+      'Programa la comision de plataforma de un restaurante desde el mes siguiente, con motivo. No cambia lo ya vendido.',
+  })
+  setPlatformFee(
+    @CurrentAuthUser() authUser: JwtPayload,
+    @Param('restaurantId', ParseUUIDPipe) restaurantId: string,
+    @Body() dto: SetRestaurantPlatformFeeDto,
+  ): Promise<RestaurantPlatformFeeResponseDto> {
+    return this.setRestaurantPlatformFeeService.execute(
       restaurantId,
       dto,
       authUser.profileId,

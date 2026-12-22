@@ -181,6 +181,7 @@ describe('controller contracts', () => {
       'PlatformSupportSessionsController.list',
       'RestaurantStaffCredentialsController.resetPassword',
       'RestaurantsController.bootstrap',
+      'RestaurantsController.setPlatformFee',
       'RestaurantsController.updateRestaurant',
     ];
     const SUPPORT_CAN_USE = [
