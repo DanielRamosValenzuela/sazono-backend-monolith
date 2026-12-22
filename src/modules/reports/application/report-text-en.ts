@@ -199,6 +199,7 @@ export const EN_TIP_PAYOUT_STATUS_LABELS: Record<string, string> = {
   NO_CARD_TIPS: 'No card tips',
   PENDING: 'Within term',
   OVERDUE: 'Overdue',
+  DELIVERED: 'Delivered',
 };
 
 export const EN_PAYMENT_STATUS_LABELS: Record<string, string> = {

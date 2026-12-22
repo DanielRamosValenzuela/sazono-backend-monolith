@@ -114,6 +114,7 @@ const STAFF_PROFILE_INCLUDE = {
 } as const;
 
 export const PIN_SALT_ROUNDS = 12;
+export const STAFF_PASSWORD_CHANGED_ACTION = 'STAFF_PASSWORD_CHANGED';
 const PIN_FRESH_PASSWORD_WINDOW_SECONDS = 10 * 60;
 const PIN_MAX_FAILED_ATTEMPTS = 5;
 const PIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -376,6 +377,20 @@ export class AuthService {
       identity.authUserId,
       SessionRevokeReason.PASSWORD_CHANGED,
     );
+
+    if (user.profileType === LoginProfileType.STAFF) {
+      await this.auditService.record(null, {
+        restaurantId: user.restaurantId ?? null,
+        branchId: null,
+        actorStaffUserId: user.profileId,
+        actorRole: null,
+        action: STAFF_PASSWORD_CHANGED_ACTION,
+        entityType: 'StaffUser',
+        entityId: user.profileId,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+    }
 
     const payload: JwtPayload = {
       sub: user.sub,

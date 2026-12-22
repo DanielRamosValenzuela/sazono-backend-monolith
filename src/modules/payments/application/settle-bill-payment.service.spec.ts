@@ -43,6 +43,11 @@ jest.mock('./reserve-payment-attempt', () => ({
     ) => client.paymentAttempt.create({ data: input }),
   ),
 }));
+jest.mock('./attribute-tip', () => ({
+  attributeTip: jest
+    .fn()
+    .mockResolvedValue({ tipStaffUserId: null, tipAgreementId: null }),
+}));
 jest.mock('./reconcile-bill-split', () => ({
   reconcileBillSplit: jest.fn().mockResolvedValue(false),
 }));

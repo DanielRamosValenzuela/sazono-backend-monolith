@@ -31,6 +31,7 @@ import { MenusModule } from './modules/menus/menus.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { TipLedgerModule } from './modules/tip-ledger/tip-ledger.module';
 import { TaxDocumentsModule } from './modules/tax-documents/tax-documents.module';
 import { CardTerminalsModule } from './modules/card-terminals/card-terminals.module';
 import { PrintingModule } from './modules/printing/printing.module';
@@ -98,6 +99,7 @@ import { SupportSessionsModule } from './modules/support-sessions/support-sessio
     CardTerminalsModule,
     PaymentsModule,
     CashModule,
+    TipLedgerModule,
     PlatformBillingModule,
     PlatformAdminsModule,
     PlatformSettingsModule,

@@ -36,7 +36,8 @@ import { CAJA_UNASSIGNED_LABEL } from './report-types';
 
 export const CARD_TIP_PAYOUT_BUSINESS_DAYS = 7;
 
-export type TipPayoutStatus = 'NO_CARD_TIPS' | 'PENDING' | 'OVERDUE';
+export type TipPayoutStatus =
+  'NO_CARD_TIPS' | 'PENDING' | 'OVERDUE' | 'DELIVERED';
 
 export type TipWaiterRow = {
   staffId: string | null;
@@ -139,6 +140,7 @@ type WaiterAccumulator = {
   otherTip: Prisma.Decimal;
   cardPending: Prisma.Decimal;
   cardOverdue: Prisma.Decimal;
+  cardDelivered: Prisma.Decimal;
   oldestCardDate: string | null;
 };
 
@@ -182,6 +184,7 @@ export function buildTips(
         otherTip: ZERO,
         cardPending: ZERO,
         cardOverdue: ZERO,
+        cardDelivered: ZERO,
         oldestCardDate: null,
       };
       waiters.set(key, waiter);
@@ -231,6 +234,9 @@ export function buildTips(
     const total = new Prisma.Decimal(record.total_tip);
 
     waiter.cardTip = waiter.cardTip.add(card);
+    waiter.cardDelivered = waiter.cardDelivered.add(
+      record.card_tip_delivered ?? 0,
+    );
     waiter.cashTip = waiter.cashTip.add(cash);
     waiter.otherTip = waiter.otherTip.add(total.sub(card).sub(cash));
 
@@ -263,7 +269,9 @@ export function buildTips(
       const due = waiter.oldestCardDate
         ? addBusinessDays(waiter.oldestCardDate, CARD_TIP_PAYOUT_BUSINESS_DAYS)
         : null;
-      let payoutStatus: TipPayoutStatus = 'NO_CARD_TIPS';
+      let payoutStatus: TipPayoutStatus = waiter.cardDelivered.gt(0)
+        ? 'DELIVERED'
+        : 'NO_CARD_TIPS';
 
       if (waiter.oldestCardDate) {
         payoutStatus = waiter.cardOverdue.gt(0) ? 'OVERDUE' : 'PENDING';

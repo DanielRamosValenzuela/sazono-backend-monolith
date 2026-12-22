@@ -79,6 +79,7 @@ export type TipPayoutRecord = {
   paid_day: string;
   card_tip: Prisma.Decimal.Value;
   card_tip_owed: Prisma.Decimal.Value;
+  card_tip_delivered?: Prisma.Decimal.Value;
   cash_tip: Prisma.Decimal.Value;
   total_tip: Prisma.Decimal.Value;
 };
@@ -421,11 +422,18 @@ export class ReportsInsightsPrismaRepository {
         w.waiter_id::text AS staff_id,
         ${businessBucketSql(Prisma.sql`p.paid_at`, filter, DAY_FORMAT)} AS paid_day,
         COALESCE(SUM(p.tip_amount) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip,
-        COALESCE(SUM(p.tip_amount - p.refunded_tip_amount) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip_owed,
+        COALESCE(SUM(GREATEST(p.tip_amount - p.refunded_tip_amount - COALESCE(d.covered, 0), 0)) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip_owed,
+        COALESCE(SUM(d.covered) FILTER (WHERE p.method::text IN (${Prisma.join(CARD_TIP_METHODS)})), 0) AS card_tip_delivered,
         COALESCE(SUM(p.tip_amount) FILTER (WHERE p.method::text = 'CASH'), 0) AS cash_tip,
         COALESCE(SUM(p.tip_amount), 0) AS total_tip
       FROM (${waiterBillsSql(filter)}) w
       JOIN payments p ON p.bill_id = w.id AND ${paidPaymentConditionSql(filter)} AND p.tip_amount > 0
+      LEFT JOIN LATERAL (
+        SELECT SUM(sp.amount) AS covered
+        FROM tip_settlement_payments sp
+        JOIN tip_settlements s ON s.id = sp.settlement_id
+        WHERE sp.payment_id = p.id AND s.voided_at IS NULL
+      ) d ON TRUE
       GROUP BY w.waiter_id, 2
       ORDER BY 2 ASC, 1 ASC NULLS LAST
     `);

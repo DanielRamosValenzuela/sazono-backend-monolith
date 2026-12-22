@@ -28,6 +28,7 @@ import {
 } from './staff-credential-reset';
 
 export const PASSWORD_REJECTED_CODE = 'PASSWORD_REJECTED';
+export const STAFF_PASSWORD_RESET_ACTION = 'STAFF_PASSWORD_RESET';
 
 @Injectable()
 export class ResetStaffPasswordService {
@@ -99,7 +100,7 @@ export class ResetStaffPasswordService {
       branchId: null,
       actorStaffUserId: context.staffUserId,
       actorRole: Role.ADMIN,
-      action: 'STAFF_PASSWORD_RESET',
+      action: STAFF_PASSWORD_RESET_ACTION,
       entityType: 'StaffUser',
       entityId: target.id,
       after: { generated },

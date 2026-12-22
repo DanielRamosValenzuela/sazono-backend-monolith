@@ -7,6 +7,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { lockBill } from '../../billing/application/lock-bill';
+import { attributeTip } from './attribute-tip';
 import {
   cashSessionRequiredError,
   findCashSessionContext,
@@ -66,6 +67,13 @@ export class FinalizePaymentService {
 
     const cashSessionId = await this.resolveCashSessionId(tx, input);
 
+    const tipAttribution = input.tipAmount?.gt(0)
+      ? {
+          ...(await attributeTip(tx, input.billId)),
+          tipAssignedAt: new Date(),
+        }
+      : {};
+
     return tx.payment.create({
       data: {
         billId: input.billId,
@@ -85,6 +93,7 @@ export class FinalizePaymentService {
         cashSessionId,
         source: input.source ?? null,
         gatewayMeta: input.gatewayMeta ?? Prisma.DbNull,
+        ...tipAttribution,
       },
     });
   }

@@ -27,6 +27,7 @@ export const TIP_PAYOUT_STATUS_LABELS: Record<string, string> = {
   NO_CARD_TIPS: 'Sin propinas con tarjeta',
   PENDING: 'En plazo',
   OVERDUE: 'Vencida',
+  DELIVERED: 'Entregada',
 };
 
 export const PAYMENT_STATUS_LABELS: Record<string, string> = {

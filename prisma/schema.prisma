@@ -297,6 +297,8 @@ model Branch {
   stationTickets      StationTicket[]
   staffAlerts         StaffAlert[]
   reportSavedViews    ReportSavedView[]
+  tipAgreements       TipAgreement[]
+  tipSettlements      TipSettlement[]
 
   @@index([restaurantId])
   @@map("branches")
@@ -320,6 +322,7 @@ model BranchSettings {
   tipDefaultPercent       Int      @default(0) @map("tip_default_percent") @db.SmallInt
   tipPresets              Int[]    @default([0, 5, 10]) @map("tip_presets") @db.SmallInt
   openingHours            Json?    @map("opening_hours")
+  tipZoneAttribution      Boolean  @default(false) @map("tip_zone_attribution")
   branch                  Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   defaultMenu             Menu?    @relation("BranchDefaultMenu", fields: [defaultMenuId], references: [id], onDelete: SetNull)
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -365,6 +368,14 @@ model StaffUser {
   cashSessionsClosed        CashSession[]         @relation("CashSessionClosedBy")
   createdAlerts             StaffAlert[]          @relation("StaffAlertCreatedBy")
   reportSavedViews          ReportSavedView[]
+  tipPayments               Payment[]             @relation("PaymentTipStaff")
+  tipAgreementsCreated      TipAgreement[]        @relation("TipAgreementCreatedBy")
+  tipAgreementsActivated    TipAgreement[]        @relation("TipAgreementActivatedBy")
+  tipAgreementsEnded        TipAgreement[]        @relation("TipAgreementEndedBy")
+  tipMemberships            TipAgreementMember[]
+  tipSettlementsCreated     TipSettlement[]       @relation("TipSettlementCreatedBy")
+  tipSettlementsVoided      TipSettlement[]       @relation("TipSettlementVoidedBy")
+  tipSettlementLines        TipSettlementLine[]
   createdAt                 DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                 DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -928,6 +939,9 @@ model Payment {
   refundedTipAmount      Decimal               @default(0) @map("refunded_tip_amount") @db.Decimal(12, 2)
   disputed               Boolean               @default(false)
   cashSessionId          String?               @map("cash_session_id") @db.Uuid
+  tipStaffUserId         String?               @map("tip_staff_user_id") @db.Uuid
+  tipAgreementId         String?               @map("tip_agreement_id") @db.Uuid
+  tipAssignedAt          DateTime?             @map("tip_assigned_at") @db.Timestamptz(3)
   bill                   Bill                  @relation(fields: [billId], references: [id], onDelete: Cascade)
   billSplitParticipant   BillSplitParticipant? @relation(fields: [billSplitParticipantId], references: [id], onDelete: SetNull)
   paymentAttempt         PaymentAttempt?       @relation(fields: [paymentAttemptId], references: [id], onDelete: SetNull)
@@ -935,6 +949,9 @@ model Payment {
   refunds                Refund[]
   cashMovements          CashMovement[]
   cashSession            CashSession?          @relation(fields: [cashSessionId], references: [id], onDelete: Restrict)
+  tipStaffUser           StaffUser?            @relation("PaymentTipStaff", fields: [tipStaffUserId], references: [id], onDelete: SetNull)
+  tipAgreement           TipAgreement?         @relation(fields: [tipAgreementId], references: [id], onDelete: SetNull)
+  tipSettlementPayments  TipSettlementPayment[]
   createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -945,6 +962,8 @@ model Payment {
   @@index([staffUserId, paidAt])
   @@index([cashSessionId])
   @@index([billId, status, paidAt])
+  @@index([tipStaffUserId])
+  @@index([tipAgreementId])
   @@map("payments")
 }
 
@@ -1172,6 +1191,7 @@ model CashMovement {
   refund         Refund?          @relation(fields: [refundId], references: [id], onDelete: Restrict)
   staffUser      StaffUser        @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
   cashSession    CashSession?     @relation(fields: [cashSessionId], references: [id], onDelete: Restrict)
+  tipSettlements TipSettlement[]
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([branchId, staffUserId, idempotencyKey])
@@ -1826,4 +1846,94 @@ model SupportSession {
   @@index([restaurantId, startedAt])
   @@index([platformAdminId, endedAt, expiresAt])
   @@map("support_sessions")
+}
+
+model TipAgreement {
+  id                     String               @id @default(uuid()) @db.Uuid
+  branchId               String               @map("branch_id") @db.Uuid
+  version                Int
+  scope                  String
+  splitMethod            String               @map("split_method")
+  status                 String               @default("PENDING")
+  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdByStaffUserId   String               @map("created_by_staff_user_id") @db.Uuid
+  activatedAt            DateTime?            @map("activated_at") @db.Timestamptz(3)
+  activatedByStaffUserId String?              @map("activated_by_staff_user_id") @db.Uuid
+  endedAt                DateTime?            @map("ended_at") @db.Timestamptz(3)
+  endedByStaffUserId     String?              @map("ended_by_staff_user_id") @db.Uuid
+  branch                 Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdBy              StaffUser            @relation("TipAgreementCreatedBy", fields: [createdByStaffUserId], references: [id], onDelete: Restrict)
+  activatedBy            StaffUser?           @relation("TipAgreementActivatedBy", fields: [activatedByStaffUserId], references: [id], onDelete: SetNull)
+  endedBy                StaffUser?           @relation("TipAgreementEndedBy", fields: [endedByStaffUserId], references: [id], onDelete: SetNull)
+  members                TipAgreementMember[]
+  payments               Payment[]
+  settlements            TipSettlement[]
+
+  @@unique([branchId, version])
+  @@map("tip_agreements")
+}
+
+model TipAgreementMember {
+  agreementId String       @map("agreement_id") @db.Uuid
+  staffUserId String       @map("staff_user_id") @db.Uuid
+  percent     Decimal?     @db.Decimal(5, 2)
+  acceptedAt  DateTime?    @map("accepted_at") @db.Timestamptz(3)
+  agreement   TipAgreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+  staffUser   StaffUser    @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+
+  @@id([agreementId, staffUserId])
+  @@index([staffUserId])
+  @@map("tip_agreement_members")
+}
+
+model TipSettlement {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  branchId             String                 @map("branch_id") @db.Uuid
+  kind                 String
+  agreementId          String?                @map("agreement_id") @db.Uuid
+  method               String
+  cashMovementId       String?                @map("cash_movement_id") @db.Uuid
+  total                Decimal                @db.Decimal(12, 2)
+  note                 String?
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdByStaffUserId String                 @map("created_by_staff_user_id") @db.Uuid
+  voidedAt             DateTime?              @map("voided_at") @db.Timestamptz(3)
+  voidedByStaffUserId  String?                @map("voided_by_staff_user_id") @db.Uuid
+  voidReason           String?                @map("void_reason")
+  branch               Branch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  agreement            TipAgreement?          @relation(fields: [agreementId], references: [id], onDelete: NoAction)
+  cashMovement         CashMovement?          @relation(fields: [cashMovementId], references: [id], onDelete: Restrict)
+  createdBy            StaffUser              @relation("TipSettlementCreatedBy", fields: [createdByStaffUserId], references: [id], onDelete: Restrict)
+  voidedBy             StaffUser?             @relation("TipSettlementVoidedBy", fields: [voidedByStaffUserId], references: [id], onDelete: Restrict)
+  payments             TipSettlementPayment[]
+  lines                TipSettlementLine[]
+
+  @@index([branchId, createdAt])
+  @@map("tip_settlements")
+}
+
+model TipSettlementPayment {
+  settlementId String        @map("settlement_id") @db.Uuid
+  paymentId    String        @map("payment_id") @db.Uuid
+  amount       Decimal       @db.Decimal(12, 2)
+  settlement   TipSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  payment      Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@id([settlementId, paymentId])
+  @@index([paymentId])
+  @@map("tip_settlement_payments")
+}
+
+model TipSettlementLine {
+  id             String        @id @default(uuid()) @db.Uuid
+  settlementId   String        @map("settlement_id") @db.Uuid
+  staffUserId    String        @map("staff_user_id") @db.Uuid
+  amount         Decimal       @db.Decimal(12, 2)
+  acknowledgedAt DateTime?     @map("acknowledged_at") @db.Timestamptz(3)
+  settlement     TipSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  staffUser      StaffUser     @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+
+  @@unique([settlementId, staffUserId])
+  @@index([staffUserId])
+  @@map("tip_settlement_lines")
 }

@@ -122,6 +122,20 @@ const RAW_SQL_INVARIANTS = [
     columns: '(branch_id, lower(btrim(name)))',
     where: [],
   },
+  {
+    name: 'tip_agreements_one_active_per_branch',
+    table: 'tip_agreements',
+    unique: true,
+    columns: '(branch_id)',
+    where: ["'active'"],
+  },
+  {
+    name: 'tip_agreements_one_pending_per_branch',
+    table: 'tip_agreements',
+    unique: true,
+    columns: '(branch_id)',
+    where: ["'pending'"],
+  },
 ];
 
 const IGNORED_TABLES = new Set(['_prisma_migrations']);

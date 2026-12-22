@@ -377,6 +377,20 @@ describe('buildTips', () => {
     });
   });
 
+  it('marks card tips already handed over as delivered, not overdue', () => {
+    const result = buildTips(
+      days,
+      [{ ...payouts[0], card_tip_owed: '0', card_tip_delivered: '600' }],
+      '2026-07-25',
+    );
+
+    expect(result.byWaiter[0]).toMatchObject({
+      cardTipOverdue: '0',
+      cardTipPending: '0',
+      payoutStatus: 'DELIVERED',
+    });
+  });
+
   it('keeps card tips pending while the due date has not passed', () => {
     const result = buildTips(days, payouts, '2026-07-24');
 

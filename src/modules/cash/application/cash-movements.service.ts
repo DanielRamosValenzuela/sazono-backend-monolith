@@ -159,6 +159,69 @@ export class CashMovementsService {
     return { movements: records.map(toDto) };
   }
 
+  async recordTipMovement(
+    tx: Prisma.TransactionClient,
+    input: {
+      branchId: string;
+      staffUserId: string;
+      type: 'TIP_PAYOUT' | 'CASH_IN';
+      amount: Prisma.Decimal;
+      reason: string;
+      preferredSessionId?: string | null;
+    },
+  ): Promise<{ id: string }> {
+    const { branchId, staffUserId, type } = input;
+    let sessionId: string | null = null;
+
+    if (input.preferredSessionId) {
+      const open = await tx.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT id::text AS id FROM cash_sessions WHERE id = ${input.preferredSessionId}::uuid AND branch_id = ${branchId}::uuid AND status = 'OPEN' FOR SHARE`,
+      );
+      sessionId = open[0]?.id ?? null;
+    }
+
+    if (!sessionId) {
+      if (type === CashMovementType.TIP_PAYOUT) {
+        await this.lockOwnDrawer(tx, branchId, staffUserId);
+      }
+
+      sessionId = await findOpenCashSessionId(tx, branchId, staffUserId);
+    }
+
+    if (!sessionId) {
+      throw new ConflictException({
+        message: 'Debes abrir tu caja antes de mover efectivo de propinas.',
+        code: 'CASH_SESSION_REQUIRED',
+      });
+    }
+
+    if (type === CashMovementType.TIP_PAYOUT) {
+      await this.ensureDrawerCovers(tx, sessionId, input.amount.abs());
+    }
+
+    return tx.cashMovement.create({
+      data: {
+        branchId,
+        type,
+        amount: signedMovementAmount(type, input.amount),
+        reason: input.reason,
+        cashSessionId: sessionId,
+        staffUserId,
+      },
+      select: { id: true },
+    });
+  }
+
+  private async lockOwnDrawer(
+    tx: Prisma.TransactionClient,
+    branchId: string,
+    staffUserId: string,
+  ): Promise<void> {
+    await tx.$queryRaw(
+      Prisma.sql`SELECT 1 FROM cash_sessions WHERE branch_id = ${branchId}::uuid AND cashier_staff_user_id = ${staffUserId}::uuid AND status = 'OPEN' FOR UPDATE`,
+    );
+  }
+
   private async record(
     context: { staffUserId: string; restaurantId: string; roles: Role[] },
     branchId: string,
@@ -203,9 +266,7 @@ export class CashMovementsService {
           type === CashMovementType.CASH_OUT && !explicitSessionId;
 
         if (capsDrawer) {
-          await tx.$queryRaw(
-            Prisma.sql`SELECT 1 FROM cash_sessions WHERE branch_id = ${branchId}::uuid AND cashier_staff_user_id = ${context.staffUserId}::uuid AND status = 'OPEN' FOR UPDATE`,
-          );
+          await this.lockOwnDrawer(tx, branchId, context.staffUserId);
         }
 
         const sessionId = await this.resolveSession(

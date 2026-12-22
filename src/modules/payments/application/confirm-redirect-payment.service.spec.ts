@@ -49,6 +49,11 @@ jest.mock('../../billing/application/refresh-bill-discounts', () => ({
     ),
 }));
 
+jest.mock('./attribute-tip', () => ({
+  attributeTip: jest
+    .fn()
+    .mockResolvedValue({ tipStaffUserId: null, tipAgreementId: null }),
+}));
 jest.mock('../../billing/application/enqueue-boleta');
 
 describe('ConfirmRedirectPaymentService', () => {

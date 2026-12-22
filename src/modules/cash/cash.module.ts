@@ -16,5 +16,6 @@ import { CashController } from './presentation/http/cash.controller';
     JwtAuthGuard,
     ProfileTypeGuard,
   ],
+  exports: [CashMovementsService],
 })
 export class CashModule {}
